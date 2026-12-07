@@ -48,7 +48,7 @@
 
 import { chevron, paintIcons } from './icons'
 import { adopt, type TreeBlob } from './treeblob'
-import { openInlineRow, type NameEditorHandle, type NameEditorOptions } from './inline-edit'
+import { openInlineRow, splitExt, type NameEditorHandle, type NameEditorOptions } from './inline-edit'
 
 /**
  * §3.3, errata 2 (Y5).  The pool is `ceil(clientHeight / --row-h) + 2*OVERSCAN + 1`
@@ -226,8 +226,10 @@ const SECRET = 128
 /* §0.55 E108: an EPUB row's own ink, distinct from a secret note's ice-blue.
  * Read from the blob's kind bit at paint time — no path set, no restore pass. */
 const BOOK = 256
-const CLS: string[] = new Array<string>(512)
-for (let m = 0; m < 512; m++) {
+/* E112: an attachment row's own ink, read from the blob's kind like BOOK. */
+const ATTACHMENT = 512
+const CLS: string[] = new Array<string>(1024)
+for (let m = 0; m < 1024; m++) {
   CLS[m] =
     'tr' +
     (m & CHEV ? ' d' : '') +
@@ -238,7 +240,8 @@ for (let m = 0; m < 512; m++) {
     (m & DRAG ? ' is-drag' : '') +
     (m & DROP ? ' is-drop' : '') +
     (m & SECRET ? ' is-secret' : '') +
-    (m & BOOK ? ' is-book' : '')
+    (m & BOOK ? ' is-book' : '') +
+    (m & ATTACHMENT ? ' is-attachment' : '')
 }
 
 /**
@@ -261,6 +264,11 @@ interface PoolRow extends HTMLDivElement {
    *  `.data`, because the row now has a child before it — the `<svg class=
    *  "chev">` chevron — and a `textContent` write would take it with it. */
   __t: Text
+  /** E112: the text node inside the row's `<span class="tr-tag">` — an
+   *  attachment's lowercased extension, `''` on every other row (tree.css
+   *  hides the span while it is empty).  Written through `.data` for the same
+   *  reason as `__t`: a `textContent` write would allocate a node per scroll. */
+  __g: Text
 }
 
 /** What the tree asks of the rest of the app.  Every member is optional. */
@@ -269,7 +277,9 @@ export interface TreeHost {
   scroller: HTMLElement
   /** `.sz` — the sizer.  Defaults to `scroller.querySelector('.sz')`. */
   sizer?: HTMLElement
-  /** A file row was activated.  `path` keeps its `.md` (§1.1 `VaultPath`). */
+  /** A file row was activated.  `path` is the exact on-disk rel, extension
+   *  and case included (§1.1 `VaultPath`) — a note, a book or an attachment;
+   *  the host routes on it. */
   openNote?(path: string): void
   /** §7.3 case 5, via spec-04 §6.3: the open note is gone from the fresh blob. */
   onActiveVanished?(path: string): void
@@ -491,11 +501,13 @@ export function createTree(host: TreeHost): TreeController {
    * whatever now holds the index. */
   let secretPaths = new Set<string>()
   const secretNodes = new Set<number>()
-  /** FILES in the current snapshot (notes and books, not folders). Re-counted
-   *  in `restore()`, so it is current after every snapshot without a second
-   *  walk.  User ruling, 2026-09-14 [C]: a vault holding exactly one note draws NO
-   *  active fill — Obsidian highlights its single row (`is-active` at the hover
-   *  value, measured live on 1.13.7), and this deliberately differs. */
+  /** FILES in the current snapshot — notes, books and attachments, not
+   *  folders: an attachment beside one note is a second row the fill tells
+   *  apart.  Re-counted in `restore()`, so it is current after every snapshot
+   *  without a second walk.  User ruling, 2026-09-14 [C]: a vault holding
+   *  exactly one file draws NO active fill — Obsidian highlights its single
+   *  row (`is-active` at the hover value, measured live on 1.13.7), and this
+   *  deliberately differs. */
   let fileCount = 0
 
   /* ── drag-to-move (Obsidian's file-explorer drop, transcribed) ────────────
@@ -645,10 +657,20 @@ export function createTree(host: TreeHost): TreeController {
         ;(el as unknown as { draggable: boolean }).draggable = true
       } catch {}
       el.setAttribute('draggable', 'true')
-      // §0.50 E98: chevron first, label second. Every row carries the chevron;
+      // §0.50 E98: chevron first, label last. Every row carries the chevron;
       // tree.css shows it only on `.d`. See icons.ts's `chevron()` for why it
       // is an element and not a mask.
       el.appendChild(chevron(document))
+      // E112: the extension tag (Obsidian's `.nav-file-tag`) sits BETWEEN
+      // them: tree.css floats it right, and a float only shortens the line
+      // that follows it, so a long title ellipsises left of the tag.  Every
+      // row carries one; it is empty, and hidden, on all but attachments.
+      const tag = document.createElement('span')
+      tag.className = 'tr-tag'
+      tag.setAttribute('aria-hidden', 'true')
+      el.__g = document.createTextNode('')
+      tag.appendChild(el.__g)
+      el.appendChild(tag)
       el.__t = document.createTextNode('')
       el.appendChild(el.__t)
       el.__n = -1
@@ -929,13 +951,15 @@ export function createTree(host: TreeHost): TreeController {
 
   /**
    * `path`'s final component is `name` plus a known display extension, where
-   * `name` is the row's DISPLAY stem (notes and books both strip theirs).  A
-   * PREFILTER only: every caller confirms with `blob.pathOf(i) === path`, which
-   * carries the row's exact extension and case.
+   * `name` is the row's `nameOf` (notes and books strip theirs; an attachment
+   * keeps its whole name, so its remainder is empty — E112).  A PREFILTER
+   * only: every caller confirms with `blob.pathOf(i) === path`, which carries
+   * the row's exact extension and case.
    */
   function endsWithSeg(path: string, name: string): boolean {
     const at = path.lastIndexOf('/') + 1
     if (!path.startsWith(name, at)) return false
+    if (path.length === at + name.length) return true
     const ext = path.slice(at + name.length).toLowerCase()
     return ext === '.md' || ext === '.epub'
   }
@@ -963,7 +987,13 @@ export function createTree(host: TreeHost): TreeController {
     const y = yOf(v)
     const d = blob.depth[n]!
     if (el.__n !== n) {
-      el.__t.data = blob.nameOf(n)
+      // E112: an attachment draws its basename and its extension as a tag;
+      // every other row its name and no tag.  The tag is compared before it
+      // is written, so a note-only vault never writes it on a scroll.
+      const att = blob.isAttachment(n)
+      el.__t.data = att ? blob.stemOf(n) : blob.nameOf(n)
+      const tag = att ? blob.tagOf(n) : ''
+      if (el.__g.data !== tag) el.__g.data = tag
       el.__n = n
     }
     if (el.__y !== y) {
@@ -1027,7 +1057,8 @@ export function createTree(host: TreeHost): TreeController {
       (dragNodes.has(n) ? DRAG : 0) |
       (n === dropNode ? DROP : 0) |
       (secretNodes.has(n) ? SECRET : 0) |
-      (blob.isBook(n) ? BOOK : 0)
+      (blob.isBook(n) ? BOOK : 0) |
+      (blob.isAttachment(n) ? ATTACHMENT : 0)
     if (el.__m !== m) {
       el.className = CLS[m]!
       // An empty folder is still a treeitem and still toggles; it simply has
@@ -1865,14 +1896,12 @@ export function createTree(host: TreeHost): TreeController {
     return cut < 0 ? '' : path.slice(0, cut)
   }
 
-  /** Display name for the ghost/action: files strip `.md`/`.epub`, folders do not. */
+  /** Display name for the ghost/action: a file's title is its basename
+   *  without the last extension — the same `splitExt` rule the row draws
+   *  (`.md`, `.epub`, or an attachment's own, E112); folders keep theirs. */
   function shortNameOf(path: string, isDir: boolean): string {
     const base = path.slice(path.lastIndexOf('/') + 1)
-    if (isDir) return base
-    const lower = base.toLowerCase()
-    if (base.length > 3 && lower.endsWith('.md')) return base.slice(0, -3)
-    if (base.length > 5 && lower.endsWith('.epub')) return base.slice(0, -5)
-    return base
+    return isDir ? base : splitExt(base).stem
   }
 
   /** Obsidian's `xA`: drop entries that are descendants of another dragged

@@ -24,7 +24,7 @@
 
 import assert from 'node:assert/strict'
 import { test, before, after } from 'node:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -73,10 +73,21 @@ esbuild.buildSync({
   entryPoints: [join(ROOT, 'src', 'treeblob.ts')],
   outfile: outFile,
   format: 'esm',
-  bundle: false,
+  // treeblob.ts imports splitExt from ./inline-edit; bundle it in.
+  bundle: true,
 })
 const { adopt } = await import(pathToFileURL(outFile).href)
 const { decodeNote } = await import(pathToFileURL(join(ROOT, 'src', 'note_frame.js')).href)
+/* ipc.ts too, for command 30: its frame is decoded there, not in note_frame.js. */
+const ipcFile = join(outDir, 'ipc.mjs')
+esbuild.buildSync({
+  entryPoints: [join(ROOT, 'src', 'ipc.ts')],
+  outfile: ipcFile,
+  format: 'esm',
+  bundle: true,
+  platform: 'neutral',
+})
+const IPC = await import(pathToFileURL(ipcFile).href)
 
 const addon = loadAddon()
 const cmd = nativeCommands(addon)
@@ -113,8 +124,8 @@ before(() => {
 after(() => {
   // `AppState` holds a watcher thread per open vault; dropping the vault stops
   // it. There is no `close_vault` command, so the process simply exits -- which
-  // is what the app does too. (§1.3 is twenty-ONE since §0.30 E70's
-  // `forget_vault`, which closes nothing: it edits a list.)
+  // is what the app does too. (§1.3's `forget_vault` closes nothing: it edits
+  // a list.)
 })
 
 // ASYNC ADDON: tree_snapshot runs off the event loop (spawn_blocking), so every
@@ -473,4 +484,55 @@ test('commands 28/29: read_epub is RAW and import_epub MOVES the source', async 
   const again = await addon.importEpub(second, 'Notes')
   assert.equal(again.path, 'Notes/Holes 1.epub')
   assert.equal(existsSync(second), false)
+})
+
+test('command 30: read_file frames any non-note, decoded by the REAL ipc.ts, and the blob carries it as an attachment', async () => {
+  const v = join(work, 'attach')
+  mkdirSync(join(v, 'Sub'), { recursive: true })
+  writeFileSync(join(v, 'Note.md'), '# n\n')
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3])
+  writeFileSync(join(v, 'Sub', 'photo.png'), png)
+  writeFileSync(join(v, 'README'), 'read me\n')
+  const info = await cmd.open_vault({ path: v })
+  // The page's bridge, over the same envelope app-main.mjs's cairn:invoke returns.
+  globalThis.cairn = { invoke: (c, a) => toEnvelope(() => cmd[c](a ?? {})) }
+  try {
+    assert.equal(info.nNotes, 1, 'an attachment is not a note')
+    const blob = await snapshot()
+    const at = (p) => Array.from({ length: blob.n }, (_, i) => i).find((i) => blob.pathOf(i) === p)
+    const photo = at('Sub/photo.png')
+    const readme = at('README')
+    assert.ok(photo !== undefined && readme !== undefined, 'both attachments are tree entries')
+    assert.deepEqual([blob.isAttachment(photo), blob.stemOf(photo), blob.tagOf(photo)], [true, 'photo', 'png'])
+    assert.deepEqual([blob.isAttachment(readme), blob.stemOf(readme), blob.tagOf(readme)], [true, 'README', ''])
+    assert.equal(blob.isAttachment(at('Note.md')), false)
+
+    const r = await IPC.readFile('Sub/photo.png', 1 << 20)
+    assert.equal(r.size, png.length)
+    assert.deepEqual(Buffer.from(r.bytes), png)
+    const stat = statSync(join(v, 'Sub', 'photo.png'))
+    assert.equal(r.mtimeMs, Math.floor(stat.mtimeMs), 'mtime_ms is the fstat mtime in ms')
+    const head = await IPC.readFile('Sub/photo.png', 4)
+    assert.deepEqual([head.size, Buffer.from(head.bytes)], [png.length, png.subarray(0, 4)])
+    const stat0 = await IPC.readFile('Sub/photo.png', 0)
+    assert.deepEqual([stat0.size, stat0.bytes.byteLength], [png.length, 0], 'max_bytes 0 is a stat')
+    // A number napi would wrap arrives clamped: 2**32+3 must not read 3 bytes.
+    assert.equal((await IPC.readFile('Sub/photo.png', 2 ** 32 + 3)).bytes.byteLength, png.length)
+
+    const kind = (p) => p.then(() => 'ok', (e) => e.kind)
+    assert.equal(await kind(IPC.readFile('Note.md', 64)), 'invalidPath', 'a note goes through read_note')
+    assert.equal(await kind(IPC.readFile('Sub', 64)), 'notFound', 'a folder is not a file')
+    assert.equal(await kind(IPC.readFile('../x.png', 64)), 'invalidPath')
+    assert.equal(await kind(IPC.readFile('Sub/none.png', 64)), 'notFound')
+    // Commands 8 and 9 refuse an attachment, and the file is untouched (G8).
+    assert.equal(await kind(IPC.readNote('README')), 'invalidPath')
+    const wn = await toEnvelope(() => cmd.write_note({
+      path: 'README', text: new TextEncoder().encode('x'), flags: 0, baseMtimeMs: null, create: false,
+    }))
+    assert.deepEqual([wn.ok, wn.error && wn.error.kind], [false, 'invalidPath'])
+    assert.equal(readFileSync(join(v, 'README'), 'utf8'), 'read me\n')
+  } finally {
+    delete globalThis.cairn
+    await cmd.open_vault({ path: VAULT })
+  }
 })

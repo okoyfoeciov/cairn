@@ -1,8 +1,8 @@
 /**
  * src/ipc.ts
  * Owner: 02 (MOVED from 06 — CONTRACT.md §6.4, M41).
- * Spec: CONTRACT.md §1.1 (conventions), §1.2 (transport), §1.3 (the twenty-
- * nine commands), §1.4 (the event table), §1.5 (the wire types), §2.3 (the exact
+ * Spec: CONTRACT.md §1.1 (conventions), §1.2 (transport), §1.3 (the thirty
+ * commands), §1.4 (the event table), §1.5 (the wire types), §2.3 (the exact
  * `write_note` call), §5.11 (emitGeometryReport).
  *
  * THE ONLY MODULE IN THE APP THAT TALKS TO THE SHELL.  Every other frontend
@@ -18,7 +18,7 @@
  * it and the redirect plugin is gone with it.
  * ============================================================================
  *
- * The command table is CLOSED AT TWENTY-NINE.  `list_tree`, `set_expanded`,
+ * The command table is CLOSED AT THIRTY (E112 added `read_file`).  `list_tree`, `set_expanded`,
  * `reveal`, `tree_load`, `fs_*`, `vault_*`, `tree_set_sort` and `scan_vault`
  * DO NOT EXIST.  Adding a command touches `core/napi/src/lib.rs`
  * and `electron-shell/native.mjs` — both owner 07's — and one logic module,
@@ -57,6 +57,7 @@ import { decodeNote } from './note_frame.js'
 import type {
   CreateResult,
   DeleteResult,
+  FileRead,
   NoteRead,
   RecentVault,
   RenameResult,
@@ -79,6 +80,7 @@ export type {
   DeleteResult,
   EpubBookmark,
   FileGroup,
+  FileRead,
   NoteRead,
   RecentVault,
   RenameResult,
@@ -132,8 +134,11 @@ const IPC_TIMEOUT_MS = 30_000
  *  open for minutes); `write_note` must settle only when the write has. */
 const NO_TIMEOUT: ReadonlySet<string> = new Set(['pick_vault', 'import_epub', 'write_note'])
 
-/** A 256 MiB book on a slow external disk is a read, not a hang. */
-const LONG_TIMEOUT: ReadonlyMap<string, number> = new Map([['read_epub', 120_000]])
+/** A 256 MiB book or file on a slow external disk is a read, not a hang. */
+const LONG_TIMEOUT: ReadonlyMap<string, number> = new Map([
+  ['read_epub', 120_000],
+  ['read_file', 120_000],
+])
 
 function ipcTimeout(command: string, ms = IPC_TIMEOUT_MS): Promise<never> {
   return new Promise<never>((_, reject) => {
@@ -262,6 +267,45 @@ export async function readEpub(path: VaultPath): Promise<ArrayBuffer> {
     )
   }
   return buf
+}
+
+/** `C R F 1`, little-endian: command 30's frame magic (`FILE_FRAME_MAGIC`). */
+const FILE_FRAME_MAGIC = 0x3146_5243
+const FILE_FRAME_HEADER = 24
+/** The core's `MAX_FILE_BYTES`. */
+const MAX_FILE_BYTES = 256 * 1024 * 1024
+
+/** §1.3 command 30, E112.  The first `maxBytes` bytes of a file that is not a
+ *  note (clamped to 256 MiB; 0 is a stat-only read), with its size and mtime.
+ *  Opening a file claims the open-note slot like a book.
+ *
+ *  The frame is built in Rust: magic u32, header length u32, size u64,
+ *  mtime_ms i64, then the payload.  `bytes` is a VIEW over the transported
+ *  buffer, not a copy. */
+export async function readFile(path: VaultPath, maxBytes: number): Promise<FileRead> {
+  // napi takes max_bytes as a u32 and wraps any other number (2**32+3 reads 3
+  // bytes, -1 the whole file), so the core's clamp only holds once this has run.
+  const max = maxBytes > 0 ? Math.min(MAX_FILE_BYTES, Math.floor(maxBytes)) : 0
+  const buf = await call<ArrayBuffer>('read_file', { path, max_bytes: max })
+  if (!(buf instanceof ArrayBuffer)) {
+    throw new Error(
+      'read_file did not return an ArrayBuffer (got ' +
+        Object.prototype.toString.call(buf) +
+        ') - the IPC transport has degraded'
+    )
+  }
+  if (buf.byteLength < FILE_FRAME_HEADER) throw new Error('read_file: the frame is shorter than its header')
+  const view = new DataView(buf)
+  if (view.getUint32(0, true) !== FILE_FRAME_MAGIC) throw new Error('read_file: bad frame magic')
+  const header = view.getUint32(4, true)
+  if (header < FILE_FRAME_HEADER || header > buf.byteLength) {
+    throw new Error('read_file: bad frame header length ' + header)
+  }
+  return {
+    size: Number(view.getBigUint64(8, true)),
+    mtimeMs: Number(view.getBigInt64(16, true)),
+    bytes: new Uint8Array(buf, header),
+  }
 }
 
 /**
@@ -434,7 +478,7 @@ export function openExternal(url: string): Promise<void> {
  *  clipboard is the window system's, not the vault's.
  *
  *  IT IS A COMMAND RATHER THAN `navigator.clipboard` BECAUSE THAT WAS MEASURED
- *  TO FAIL HERE.  In a real `file://` renderer the Async Clipboard API is
+ *  TO FAIL HERE.  In this shell's renderer the Async Clipboard API is
  *  present and `writeText` rejects with *"Document is not focused."*  Electron's
  *  main-process `clipboard` has no such requirement.  The main process bounds
  *  the length; nothing else is enforced, because unlike `open_external` this
@@ -509,7 +553,7 @@ export function onWindowState(h: (p: { maximized: boolean }) => void): Promise<U
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Harness and window plumbing.  Plain events, never a numbered command — the
- * table is CLOSED AT TWENTY-NINE (§1.3).
+ * table is CLOSED AT THIRTY (§1.3).
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /** §5.11.  The shell prints the report as one JSON line and makes `ok` the exit

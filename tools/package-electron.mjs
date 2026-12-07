@@ -79,6 +79,7 @@ if (indexHtml.includes('../../src/'))
 /* ── the app payload: what goes under resources/app ───────────────────────── */
 const APP_FILES = [
   'app-main.mjs',
+  'confine.mjs', // imported by app-main.mjs: without it the package cannot start
   'native.mjs',
   'preload.cjs',
   'cairn.node',

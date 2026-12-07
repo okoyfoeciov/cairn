@@ -897,7 +897,7 @@ fn g3_cold_walk_of_the_fixture() {
 /* ── §3.6, what the tree contains ─────────────────────────────────────────── */
 
 #[test]
-fn the_tree_contains_directories_notes_and_books() {
+fn the_tree_contains_directories_and_every_regular_file() {
     let d = tmpdir();
     let root = d.path();
     fs::create_dir_all(root.join("Folder/Nested")).unwrap();
@@ -911,6 +911,8 @@ fn the_tree_contains_directories_notes_and_books() {
     fs::write(root.join("book.epub"), b"PK\x03\x04").unwrap();
     fs::write(root.join("UPPER.EPUB"), b"PK\x03\x04").unwrap();
     fs::write(root.join("README"), b"x").unwrap();
+    fs::write(root.join("a.mdx"), b"x").unwrap();
+    fs::write(root.join("x.tar.gz"), b"x").unwrap();
     fs::write(root.join("Folder/Nested/deep.md"), b"# d").unwrap();
     fs::write(
         root.join(format!(".half.md.tmp-{}-0", std::process::id())),
@@ -919,6 +921,7 @@ fn the_tree_contains_directories_notes_and_books() {
     .unwrap();
     std::os::unix::fs::symlink("..", root.join("loop")).unwrap();
     std::os::unix::fs::symlink(root.join("note.md"), root.join("alias.md")).unwrap();
+    std::os::unix::fs::symlink(root.join("image.png"), root.join("img.png")).unwrap();
 
     let tree = walk(root);
     let mut got = BTreeSet::new();
@@ -931,22 +934,131 @@ fn the_tree_contains_directories_notes_and_books() {
             "Folder",
             "Folder/Nested",
             "Folder/Nested/deep.md",
+            "README",
             "UPPER.EPUB",
             "UPPER.MD",
+            "a.mdx",
             "book.epub",
+            "image.png",
             "note.md",
+            "x.tar.gz",
         ]
         .iter()
         .map(|s| (*s).to_string())
         .collect::<BTreeSet<_>>(),
-        "directories, .md and .epub only; dotfiles, other files and symlinks are excluded, and \
-         EMPTY FOLDERS ARE SHOWN (§3.6, E108)"
+        "directories and every regular file; dotfiles and symlinks are excluded, and EMPTY \
+         FOLDERS ARE SHOWN (§3.6, E108, E112)"
+    );
+    assert_eq!(
+        (tree.n_notes, tree.n_books, tree.n_attachments, tree.n_dirs),
+        (3, 2, 4, 3),
+        "an attachment is counted as itself, never as a note"
     );
     // §7.3 case 12: the symlink loop did not make the walk diverge, and no node
     // in the arena can name anything outside the root.
     for rel in &got {
         assert!(!rel.contains(".."), "no arena path contains `..`");
     }
+}
+
+/// E112: anything that is not a folder, a note or a book is an ATTACHMENT.  Its
+/// blob `kind` is exactly `0x80`, its `names` entry is the full on-disk name, and
+/// `nNotes` does not count it (search's empty state reads that number).
+#[test]
+fn an_attachment_is_a_tree_file_with_kind_0x80_and_its_full_name() {
+    let d = tmpdir();
+    let root = d.path();
+    fs::create_dir(root.join("Sub")).unwrap();
+    for name in [
+        "photo.png",
+        "Scan.PNG",
+        "README",
+        "x.tar.gz",
+        "a.mdx",
+        "v1.",
+        "Sub/clip.MP4",
+        "note.md",
+        "Book.EPUB",
+    ] {
+        fs::write(root.join(name), b"x").unwrap();
+    }
+    let tree = walk(root);
+    assert_eq!(
+        (tree.n_notes, tree.n_books, tree.n_attachments, tree.n_dirs),
+        (1, 1, 7, 1)
+    );
+    for (rel, want) in [
+        ("photo.png", true),
+        ("README", true),
+        ("v1.", true),
+        ("Sub/clip.MP4", true),
+        ("note.md", false),
+        ("Book.EPUB", false),
+        ("Sub", false),
+    ] {
+        let id = tree
+            .resolve(rel)
+            .unwrap_or_else(|| panic!("{rel} resolves"));
+        let node = tree.get(id).unwrap();
+        assert_eq!(node.is_attachment(), want, "{rel}");
+        if want {
+            assert!(
+                !node.is_dir() && !node.is_book(),
+                "{rel}: the kinds are exclusive"
+            );
+        }
+    }
+
+    let bytes = tree.encode_blob();
+    let b = Blob::parse(&bytes);
+    let mut seen = BTreeSet::new();
+    for i in 0..b.n {
+        if b.is_attachment(i) {
+            assert_eq!(b.kind(i), tree::KIND_ATTACHMENT, "bits 0..6 are zero");
+            seen.insert((b.name(i).to_string(), b.rel(i)));
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            ("README", "README"),
+            ("Scan.PNG", "Scan.PNG"),
+            ("a.mdx", "a.mdx"),
+            ("clip.MP4", "Sub/clip.MP4"),
+            ("photo.png", "photo.png"),
+            ("v1.", "v1."),
+            ("x.tar.gz", "x.tar.gz"),
+        ]
+        .iter()
+        .map(|(n, r)| ((*n).to_string(), (*r).to_string()))
+        .collect::<BTreeSet<_>>(),
+        "the blob carries an attachment's FULL on-disk name"
+    );
+    let mut arena: Vec<String> = Vec::with_capacity(b.n);
+    preorder_rel(&tree, ROOT, &mut arena);
+    let rebuilt: Vec<String> = (0..b.n).map(|i| b.rel(i)).collect();
+    assert_eq!(rebuilt, arena, "every row rebuilds to its own node");
+    assert_eq!(tree::KIND_ATTACHMENT, 0x80);
+
+    // `nNotes` on the wire is notes only (search's empty state reads it), and
+    // the search snapshot never lists an attachment.
+    let (vault, _) = cairn_lib::vault::open_at(root, SortMode::NameAsc, 1).unwrap();
+    let info = cairn_lib::vault::info(
+        &vault,
+        None,
+        true,
+        Vec::new(),
+        0.0,
+        std::collections::BTreeMap::new(),
+    );
+    assert_eq!((info.n_notes, info.n_dirs), (1, 1));
+    let snap: Vec<String> = vault
+        .snapshot()
+        .files
+        .iter()
+        .map(|f| f.rel.to_string())
+        .collect();
+    assert_eq!(snap, vec!["note.md".to_string()]);
 }
 
 /// §0.55 E108: an EPUB is a regular tree file with its own count.  Its display
@@ -1267,19 +1379,24 @@ impl<'a> Blob<'a> {
         let (s, e) = (self.name_off(i), self.name_off(i + 1));
         std::str::from_utf8(&self.bytes[base + s..base + e]).expect("names are UTF-8")
     }
+    /// Decode order, as `src/treeblob.ts` does it: bit 0 folder, else bit 3
+    /// book (bits 4..7 its case), else exactly `0x80` attachment, else note.
     fn is_book(&self, i: usize) -> bool {
-        self.kind(i) & tree::KIND_BOOK != 0
+        !self.is_dir(i) && self.kind(i) & tree::KIND_BOOK != 0
+    }
+    fn is_attachment(&self, i: usize) -> bool {
+        self.kind(i) == tree::KIND_ATTACHMENT
     }
     /// What the frontend actually does: the vault-relative path of a row, built
     /// from `parent` and the DISPLAY names plus the extension the blob
     /// stripped.  Notes carry their case in bits 1..2; books carry the four
-    /// letters' case in bits 4..7.
+    /// letters' case in bits 4..7; an attachment's name is already whole.
     fn rel(&self, i: usize) -> String {
         let mut parts = Vec::new();
         let mut cur = i as i32;
         while cur >= 0 {
             let k = cur as usize;
-            parts.push(if self.is_dir(k) {
+            parts.push(if self.is_dir(k) || self.is_attachment(k) {
                 self.name(k).to_string()
             } else if self.is_book(k) {
                 let mask = (self.kind(k) >> 4) & 0xf;
@@ -1296,6 +1413,11 @@ impl<'a> Blob<'a> {
                 let b = letter(8, 'b', 'B');
                 format!("{}.{e}{p}{u}{b}", self.name(k))
             } else {
+                assert_eq!(
+                    self.kind(k) & 0xf8,
+                    0,
+                    "a note sets only bits 1..2; anything else is a reserved bit"
+                );
                 let m = if self.kind(k) & tree::KIND_EXT_UPPER_M != 0 {
                     'M'
                 } else {
@@ -1367,11 +1489,17 @@ fn treeblob_v1_round_trips_the_fixture() {
                 tree::KIND_DIR,
                 "a folder has no extension or book bits"
             );
+        } else if b.is_attachment(i) {
+            assert_eq!(
+                b.kind(i),
+                tree::KIND_ATTACHMENT,
+                "an attachment is exactly 0x80"
+            );
         } else if !b.is_book(i) {
             assert_eq!(
-                b.kind(i) & 0xf0,
+                b.kind(i) & 0xf8,
                 0,
-                "bits 4..7 are book extension case only"
+                "a note sets bits 1..2 only; bits 4..7 are book case, 0x80 alone an attachment"
             );
         }
         if b.is_dir(i) {
@@ -1698,6 +1826,71 @@ fn a_longer_name_that_starts_with_a_shorter_ones_stem_sorts_after_it() {
     );
 }
 
+/// E112: a FILE sorts by its Obsidian basename (`file_stem`, the last
+/// extension stripped) — read from Obsidian's bundle: `alphabetical: (e,t) =>
+/// Sw(e.basename, t.basename)`.  Comparing full names puts `photo 2.png` before
+/// `photo.png` (a space sorts before a dot).  Two files with the SAME stem
+/// (`a.md` / `a.png`) tie in Obsidian and fall to the on-disk name here, so the
+/// order cannot depend on `read_dir`.  Pairs are created in BOTH orders so a
+/// missing tie-break shows whatever order the filesystem lists them in.
+#[test]
+fn files_sort_by_their_basename_and_a_tied_stem_falls_to_the_on_disk_name() {
+    let d = tmpdir();
+    let root = d.path();
+    for name in [
+        "Note 0212 a very long filename.png",
+        "Note 0212.png",
+        "a.md",
+        "a.png",
+        "b.png",
+        "b.md",
+        "c.zip",
+        "c.md",
+        "c.txt",
+        "photo 2.png",
+        "photo.png",
+    ] {
+        let p = root.join(name);
+        fs::write(&p, b"x").unwrap();
+        set_mtime(&p, 7_000);
+    }
+    let want: Vec<&str> = vec![
+        "a.md",
+        "a.png",
+        "b.md",
+        "b.png",
+        "c.md",
+        "c.txt",
+        "c.zip",
+        "Note 0212.png",
+        "Note 0212 a very long filename.png",
+        "photo.png",
+        "photo 2.png",
+    ];
+    let names = |t: &VaultTree| -> Vec<String> {
+        t.children(ROOT)
+            .iter()
+            .map(|&c| t.name(c).to_string())
+            .collect()
+    };
+    let mut t = walk(root);
+    assert_eq!(names(&t), want, "NameAsc: basename, then the on-disk name");
+
+    // NameDesc is the exact mirror, the tie-break included.
+    t.set_sort(SortMode::NameDesc, 2);
+    let mut rev = want.clone();
+    rev.reverse();
+    assert_eq!(names(&t), rev, "NameDesc reverses the same total order");
+    t.set_sort(SortMode::NameAsc, 3);
+    assert_eq!(names(&t), want, "and back");
+
+    // Equal mtimes: the time modes fall to the same name order.
+    let desc = scan::walk_vault(root, SortMode::MtimeDesc, 1).unwrap().tree;
+    assert_eq!(names(&desc), want, "MtimeDesc ties fall to the name order");
+    let asc = scan::walk_vault(root, SortMode::MtimeAsc, 1).unwrap().tree;
+    assert_eq!(names(&asc), want, "MtimeAsc ties fall to the name order");
+}
+
 #[test]
 fn the_four_sort_orders_and_their_stability() {
     let d = tmpdir();
@@ -1977,6 +2170,35 @@ fn path_helpers() {
         0,
         "a note has no book extension case"
     );
+
+    // `file_stem` / `file_ext` are `splitExt` in `src/inline-edit.ts`, Obsidian's
+    // `Ll` / `Fl`: the LAST dot, none when there is no dot or it is the first or
+    // the last character; the extension keeps its on-disk case.
+    for (name, stem, ext) in [
+        ("photo.png", "photo", "png"),
+        ("Scan.PNG", "Scan", "PNG"),
+        ("x.tar.gz", "x.tar", "gz"),
+        ("README", "README", ""),
+        (".bashrc", ".bashrc", ""),
+        (".x.md", ".x", "md"),
+        ("v1.", "v1.", ""),
+        ("a..b", "a.", "b"),
+        (".", ".", ""),
+        ("..", "..", ""),
+        ("", "", ""),
+        ("note.md", "note", "md"),
+        (
+            "\u{65e5}\u{672c}.\u{30c6}\u{30ad}",
+            "\u{65e5}\u{672c}",
+            "\u{30c6}\u{30ad}",
+        ),
+    ] {
+        assert_eq!(
+            (vpath::file_stem(name), vpath::file_ext(name)),
+            (stem, ext),
+            "{name:?}"
+        );
+    }
 
     assert_eq!(vpath::basename_span("a/b/note.md"), (4, 4));
     assert_eq!(vpath::basename_span("note.md"), (0, 4));

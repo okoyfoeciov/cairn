@@ -14,12 +14,18 @@
  * so nothing reaches the display at all.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, screen, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, screen, session, shell } from 'electron'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadAddon, nativeCommands, toEnvelope } from './native.mjs'
+import {
+  APP_INDEX, APP_PRIVILEGES, APP_SCHEME, EGRESS_BLINK_OFF, WEBRTC_POLICY,
+  aiPatterns, appHandler, clipFetcher, clipHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules, egressProxy,
+  hasUserActivation, refuseFile, withClips, withCors, withFeaturesOff,
+} from './confine.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
@@ -95,6 +101,11 @@ if (HERMETIC_OWNED) {
  * It has to be set before `whenReady`.
  */
 if (HERMETIC_DIR) app.setPath('userData', HERMETIC_DIR)
+
+/* §0.60 E113: the page is served from app://cairn, so it cannot read files
+   outside its bundle.
+   A scheme's privileges can only be registered before `ready`, and once. */
+protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: APP_PRIVILEGES }])
 
 function prefsPath() {
   if (HERMETIC_DIR) return join(HERMETIC_DIR, 'state.json')
@@ -271,24 +282,42 @@ const send = (event, payload) => {
       Most are `native.mjs`'s and reach `app.rs` directly. The ones below are
       the shell's own: there is no window in Rust to show, and the picker, the
       OS's url handler and the clipboard are Electron's. ────────────────────── */
+
+/* §0.60 E113: the roots the user chose, which are the only ones command 2 opens
+   for the renderer. `recentVaults` is asked only at check time, after
+   `addon.start`. */
+const vaultGate = createVaultGate({
+  recentRoots: async () => (await addon.recentVaults()).map((r) => r.root),
+  envVault: process.env.CAIRN_VAULT,
+})
+const VAULT_NOT_CHOSEN = 'Cairn only opens a folder you chose in the folder picker or the vault list.'
+
+/** Command 1. §6.2's security property, kept: the dialog is opened by the
+    MAIN process, never by the renderer, and no `dialog:*` capability is
+    granted to the page. Top level so tests/frontend/confine.test.mjs can lift
+    and run it. */
+async function pickVaultCommand() {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Open folder as vault',
+    properties: ['openDirectory', 'createDirectory'],
+  })
+  if (r.canceled || r.filePaths.length === 0) return null
+  vaultGate.notePicked(r.filePaths[0])   // §0.60 E113: registered BEFORE the renderer sees it
+  return r.filePaths[0]
+}
+
 const COMMANDS = {
   ...nativeCommands(addon),
 
-  /** Command 1. §6.2's security property, kept: the dialog is opened by the
-      MAIN process, never by the renderer, and no `dialog:*` capability is
-      granted to the page. */
-  async pick_vault() {
-    const r = await dialog.showOpenDialog(win, {
-      title: 'Open folder as vault',
-      properties: ['openDirectory', 'createDirectory'],
-    })
-    return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0]
-  },
+  pick_vault: pickVaultCommand,
 
   /** Command 29 (§0.55 E108). The file picker is the MAIN process's, for
-      command 1's security reason: the renderer never names a filesystem path
-      outside the vault.  The addon then MOVES the chosen EPUB into `parent`,
-      which is the folder row (or vault root) the menu was opened on. */
+      command 1's security reason: the renderer never chooses a filesystem path
+      outside the vault. A file reaches the vault only through a dialog the
+      USER answers in the main process, the page cannot load `file:` at all,
+      and `open_vault` takes only a root the user chose (§0.60 E113).  The
+      addon then MOVES the chosen EPUB into `parent`, which is the folder row
+      (or vault root) the menu was opened on. */
   async import_epub({ parent }) {
     const r = await dialog.showOpenDialog(win, {
       title: 'Import an EPUB file',
@@ -303,23 +332,14 @@ const COMMANDS = {
     if (win && !win.isDestroyed() && !HEADLESS) win.show()
   },
 
-  /** Command 22 (§0.38 E85). Open a url a NOTE contains, in the OS's own
-      handler. Shell-implemented for command 1's reason: `shell.openExternal` is
-      Electron's, and the Rust core has no business launching a browser.
+  /** Command 22 (§0.38 E85, §0.62 E115): openExternalCommand, below. */
+  open_external: openExternalCommand,
 
-      THE ALLOWLIST IS HERE AND NOWHERE ELSE, and it is a Cairn decision rather
-      than a transcription -- Obsidian normalises with `new URL(e).toString()`
-      and does not restrict the scheme at this point. The renderer is not
-      trusted to decide what the OS may be asked to open: the string comes out
-      of somebody's markdown, `shell.openExternal` hands it to `xdg-open`, and
-      `file:`, `javascript:` and every registered custom scheme are launchable
-      that way. Three schemes are enough for what a note can contain, and
-      widening it is a ruling, not a patch. */
   /** Command 23 (S0.46 E94). Put text on the system clipboard.
       Shell-implemented, like commands 1 and 22.
 
       NOT `navigator.clipboard.writeText`, AND THAT IS MEASURED RATHER THAN
-      PREFERRED. In a real `file://` renderer on this shell the Async Clipboard
+      PREFERRED. In this shell's renderer the Async Clipboard
       API exists and REJECTS -- "Document is not focused." Every windowed run
       this repo takes is of an unfocused window (S0.23 E45), and for a
       credential a copy that silently fails is the worst outcome there is: the
@@ -383,28 +403,61 @@ const COMMANDS = {
     }
     clipboard.writeImage(image)
   },
-
-  open_external: async (args) => {
-    const url = typeof args.url === 'string' ? args.url : ''
-    let parsed
-    try {
-      parsed = new URL(url)
-    } catch {
-      throw vaultError('invalidPath', { path: url, reason: 'Not a URL.' })
-    }
-    if (!OPENABLE_SCHEMES.has(parsed.protocol)) {
-      throw vaultError('invalidPath', {
-        path: url,
-        reason: `Cairn opens http, https and mailto links only (got '${parsed.protocol}').`,
-      })
-    }
-    await shell.openExternal(parsed.toString())
-  },
 }
 
 /** §0.38 E85. `mailto:` is here because Obsidian linkifies a bare email and its
     own click handler rewrites it to `mailto:` before opening. */
 const OPENABLE_SCHEMES = new Set(['http:', 'https:', 'mailto:'])
+
+const NO_GESTURE = 'Cairn opens a link only right after a click or a key press.'
+let gestureRefusalLogged = false
+
+/** Command 22 (§0.38 E85, §0.62 E115). Open a url a NOTE contains, in the OS's own
+    handler. Shell-implemented for command 1's reason: `shell.openExternal` is
+    Electron's, and the Rust core has no business launching a browser.
+
+    THE ALLOWLIST IS HERE AND NOWHERE ELSE, and it is a Cairn decision rather
+    than a transcription -- Obsidian normalises with `new URL(e).toString()`
+    and does not restrict the scheme at this point. The renderer is not
+    trusted to decide what the OS may be asked to open: the string comes out
+    of somebody's markdown, `shell.openExternal` hands it to `xdg-open`, and
+    `file:`, `javascript:` and every registered custom scheme are launchable
+    that way. Three schemes are enough for what a note can contain, and
+    widening it is a ruling, not a patch.
+
+    AND ONLY RIGHT AFTER A REAL CLICK OR KEY PRESS: a script in the page could
+    otherwise hand the browser or the mail client a URL holding what it read.
+    `hasUserActivation` asks the page's main frame from an isolated world the
+    page cannot reach. A key press counts, so a script that waits for typing
+    can still open within the window; that part is accepted. A refusal is a
+    §1.5 `invalidPath`, which each call site's onError logs: no dialog. */
+async function openExternalCommand(args, e) {
+  const url = typeof args.url === 'string' ? args.url : ''
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw vaultError('invalidPath', { path: url, reason: 'Not a URL.' })
+  }
+  if (!OPENABLE_SCHEMES.has(parsed.protocol)) {
+    throw vaultError('invalidPath', {
+      path: url,
+      reason: `Cairn opens http, https and mailto links only (got '${parsed.protocol}').`,
+    })
+  }
+  if (!(await hasUserActivation(e))) {
+    if (!gestureRefusalLogged) {
+      gestureRefusalLogged = true
+      console.error('cairn: open_external refused a link with no click or key press (shown once)')
+    }
+    throw vaultError('invalidPath', { path: url, reason: NO_GESTURE })
+  }
+  await shell.openExternal(parsed.toString())
+}
+
+/** E112. Chromium's built-in PDF viewer extension; its id is fixed in the
+    engine (`extension_misc::kPdfExtensionId`). */
+const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
 
 /** A §1.5 condition raised by a SHELL command, in the envelope `native.mjs`
     recognises -- so `ipc.ts` throws it in the page's world as the same plain
@@ -413,17 +466,30 @@ function vaultError(kind, fields) {
   return new Error('cairn.VaultError:' + JSON.stringify({ kind, ...fields }))
 }
 
-/* `open_vault` is the one native command the shell wraps, and only to keep
+/* `open_vault` is the one native command the shell wraps, for two reasons.
+   §0.60 E113: a path the user did not choose is refused HERE, before the addon,
+   so it never reaches `touch_vault` and `state.json`; only the main process
+   knows what the user picked, and the binding layer holds no logic.
    §5.11's ordering: the probe MUST exist before `nc://vault-opened` reaches the
    page, because `chrome.ts`'s `runGeometryProbe()` fires on the first rAF after
    it. The addon emits that event itself, from inside `open_vault_blocking`, so
    the injection is hoisted to BEFORE the call rather than squeezed between the
    walk and the event -- there is no longer a gap to squeeze into. */
 const openVaultNative = COMMANDS.open_vault
-COMMANDS.open_vault = async (args) => {
+let gateRefusalLogged = false
+async function gatedOpenVault(args) {
+  const path = args?.path
+  if (!(await vaultGate.allows(path))) {
+    if (!gateRefusalLogged) {
+      gateRefusalLogged = true
+      console.error('cairn: open_vault refused a folder the user did not choose (shown once)')
+    }
+    throw vaultError('invalidPath', { path: typeof path === 'string' ? path : '', reason: VAULT_NOT_CHOSEN })
+  }
   await injectProbe()
   return openVaultNative(args)
 }
+COMMANDS.open_vault = gatedOpenVault
 
 /**
  * §1.5 CROSSES AS A VALUE, NOT AS A THROW, and that is a fix rather than a
@@ -449,11 +515,15 @@ COMMANDS.open_vault = async (args) => {
  * argument type, `start()` not called, a panic in Rust. Those are programming
  * errors and must surface as such.
  */
-ipcMain.handle('cairn:invoke', async (_e, command, args) => {
-  const fn = COMMANDS[command]
-  if (!fn) throw new Error(`cairn: unknown command '${command}'`)
-  return toEnvelope(() => fn(args ?? {}))
-})
+async function invokeCommand(e, command, args) {
+  // An own string key only: `['open_external']` named command 22 by coercion
+  // (measured), and a prototype name is not a command. The event goes along
+  // for command 22's gesture check.
+  const fn = typeof command === 'string' && Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : null
+  if (!fn) throw new Error(`cairn: unknown command '${typeof command === 'string' ? command : typeof command}'`)
+  return toEnvelope(() => fn(args ?? {}, e))
+}
+ipcMain.handle('cairn:invoke', invokeCommand)
 
 /**
  * §0.5 E7's three window controls, the Electron half. `lib.rs:353-367` is the
@@ -571,7 +641,7 @@ ipcMain.on('cairn:emit', (_e, event, payload) => {
  * about the code. `lib.rs` withheld it for exactly this reason and said so.
  *
  * It is read from `state.json` HERE rather than fetched through a command,
- * because the command table is CLOSED AT TWENTY-NINE (§1.3) and this is one field of
+ * because the command table is CLOSED (§1.3) and this is one field of
  * a file whose path the shell already owns. `lib.rs` did the same thing with
  * `prefs::State::load`.
  */
@@ -645,6 +715,31 @@ function explainArguments() {
   return args
 }
 
+/** §0.60 E113: the origins the page's ai-service requests go to -- memoir's fixed
+    MEMOIR_API (src/memoir.ts) and the explain base (src/main.ts).
+    aiPatterns() writes the port of each, so `CAIRN_AI_BASE=http://localhost`
+    cannot widen the hook to every localhost port. */
+const AI_DEFAULT = 'http://127.0.0.1:8770'
+function aiOrigins() {
+  const raw = process.env.CAIRN_AI_BASE
+  const base = loopbackAiBase(raw) ?? (raw ? AI_BASE_REFUSED : null)
+  return base === null ? [AI_DEFAULT] : [AI_DEFAULT, base]
+}
+
+// §0.61 E114: no name resolves but an ai host's, and `.local` never reaches mDNS.
+// The network service reads this when it starts, so module top is in time
+// (measured), unlike the ozone switch above.
+app.commandLine.appendSwitch('host-resolver-rules', egressHostRules(aiOrigins()))
+// §0.61 E114: FedCM fetches from the browser, past the hook. Read with the
+// feature list at startup, so module top, like the line above.
+app.commandLine.appendSwitch('disable-features', withFeaturesOff(app.commandLine.getSwitchValue('disable-features')))
+
+/* §0.63 E116, E114's one exception: main fetches the pronunciation clip, so the page
+   never reaches Merriam-Webster. CAIRN_MW_ORIGIN is the test seam (a loopback
+   http stand-in, like CAIRN_AI_BASE); any other value fetches no clip at all. */
+const CLIP_ORIGIN = clipOrigin(process.env.CAIRN_MW_ORIGIN)
+if (CLIP_ORIGIN === null) console.error('CAIRN_MW_ORIGIN refused: not a loopback http origin; no pronunciation clip is fetched')
+
 /**
  * §8.2 step 5. Build the process's `AppState`, install the §1.4 event sink and
  * load `state.json`. FIRST, and before `whenReady`: `ipcMain.handle` is already
@@ -676,7 +771,11 @@ function reportClose(viaHandshake) {
 }
 
 addon.start(
-  (event, payload) => send(event, payload),
+  (event, payload) => {
+    // §0.60 E113: every root the core opened in this process stays openable.
+    if (event === 'nc://vault-opened') vaultGate.noteOpened(payload?.root)
+    send(event, payload)
+  },
   (code) => {
     reportClose(true)
     app.exit(code)
@@ -728,6 +827,75 @@ function installMenu() {
 }
 
 app.whenReady().then(async () => {
+  /* §0.60 E113, before any window, vault open or load: app://cairn serves only
+     files strictly inside the bundle's realpath, file: is refused, and the
+     ai-service routes the page calls get CORS headers (ai-service sends none). */
+  let appReal
+  try {
+    appReal = await realpath(join(HERE, 'app'))
+  } catch (e) {
+    console.error('cairn: the frontend bundle is missing (' + (e && e.message) + '); rebuild it with node electron-shell/build-app.mjs')
+    app.exit(1)
+    return
+  }
+  let denyLogged = false
+  let clipDenyLogged = false
+  let clipFailLogged = false
+  protocol.handle(APP_SCHEME, withClips(
+    clipHandler(clipFetcher(CLIP_ORIGIN), {
+      // Neither line names the clip: a refused address can carry what the page read.
+      onDeny: () => {
+        if (clipDenyLogged) return
+        clipDenyLogged = true
+        console.error('cairn: refused a pronunciation clip outside the Merriam-Webster rule (shown once)')
+      },
+      onFail: (why) => {
+        if (clipFailLogged) return
+        clipFailLogged = true
+        console.error(`cairn: a pronunciation clip could not be fetched (${why}; shown once)`)
+      },
+    }),
+    appHandler(
+      appReal,
+      (href, req) => net.fetch(href, { method: req.method, headers: req.headers, bypassCustomProtocolHandlers: true }),
+      (url) => {
+        // "could not serve", not "outside": a file missing from the bundle lands here too.
+        if (denyLogged) return
+        denyLogged = true
+        console.error('cairn: app:// could not serve a request from the bundle (shown once): ' + String(url).slice(0, 200))
+      },
+    ),
+  ))
+  protocol.handle('file', refuseFile)
+  // The window has no partition, so its session is the default one.
+  const origins = aiOrigins()
+  session.defaultSession.webRequest.onHeadersReceived({ urls: aiPatterns(origins) }, (d, done) => done(withCors(d)))
+  /* §0.61 E114: the page reaches ai-service's three routes and nothing else.
+     No filter, so every scheme reaches the rule (a pattern list that omits one
+     lets it through unseen); Electron keeps one listener per event, so this is
+     the only onBeforeRequest. The log names no host: a cancelled URL can carry
+     what the page read. */
+  let cancelLogged = false
+  session.defaultSession.webRequest.onBeforeRequest((d, done) => {
+    if (egressAllowed(d.url, origins)) return done({})
+    if (!cancelLogged) {
+      cancelLogged = true
+      console.error(`cairn: E114 cancelled a request from the page (scheme ${String(d.url).split(':')[0]}, ${d.resourceType}; shown once)`)
+    }
+    done({ cancel: true })
+  })
+  // What the hook cannot see (measured): WebRTC's TCP, WebTransport and the
+  // dictionary download go to a dead proxy. DNS: the host-resolver-rules above;
+  // FedCM: disable-features above.
+  await session.defaultSession.setProxy(egressProxy(origins))
+  /* §0.62 E115: a navigation to mailto: or to any scheme the OS knows is handed
+     to the OS by Electron, past command 22's allowlist and its gesture rule
+     (measured with the navigation guards off: a script's `location`, frame,
+     anchor and form each reached a launcher). The guards below stop those
+     navigations; this refuses the hand-off itself. Every other permission is
+     granted, as Electron grants with no handler. */
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission !== 'openExternal'))
+
   installMenu()
   const { width, height } = geometry()
   const display = screen.getPrimaryDisplay()
@@ -778,6 +946,8 @@ app.whenReady().then(async () => {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // §0.61 E114: a SharedWorker's WebSocket never reaches onBeforeRequest (measured).
+      disableBlinkFeatures: EGRESS_BLINK_OFF,
       offscreen: HEADLESS,
       /* Tauri had `initialization_script`; Electron's equivalent for a value
          the MAIN process computes is `additionalArguments`, which the preload
@@ -797,12 +967,31 @@ app.whenReady().then(async () => {
      in the page (chapter links scroll, http/https/mailto go through
      `open_external`), so a link that escapes its `preventDefault` (a middle
      click on a book link, a target=_blank answer link, a script's
-     `window.open` or `location`) must do nothing.  Measured on this engine: `loadFile` and `webContents.reload()`
+     `window.open` or `location`) must do nothing.  Measured on this engine: `loadURL` and `webContents.reload()`
      raise no `will-navigate`, so the dev reload and the crash reload still
      work.  The page's own `location.reload()` does raise it, and is refused
      like Ctrl+R (F27): it would skip §1.6's flush.  electron-shell/explain.test.mjs. */
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
+  // §0.61 E114: WebRTC's UDP ignores the session proxy (measured); its TCP goes to the dead one.
+  win.webContents.setWebRTCIPHandlingPolicy(WEBRTC_POLICY)
+  /* E112: the preview shows a PDF through Chromium's own viewer, a blob in an
+     <iframe> that the viewer's extension frames render.  Those three URL kinds
+     are the only ones a subframe may navigate to, so no frame of the page can be
+     pointed at a remote page (measured: without this, an http URL loads).  An
+     about:srcdoc frame still runs (measured); E114 cancels its requests.  A
+     link clicked INSIDE the PDF navigates the main frame (measured), which
+     `will-navigate` above refuses. */
+  win.webContents.on('will-frame-navigate', (e) => {
+    if (e.isMainFrame) return
+    if (e.url.startsWith('blob:') || e.url === 'about:blank' || e.url.startsWith(PDF_VIEWER_ORIGIN)) return
+    e.preventDefault()
+  })
+  /* The app downloads nothing.  The PDF viewer's own save (its toolbar's
+     Download, hidden by #toolbar=0) and an <a download> of a blob arrive here
+     and would open a save dialog that writes a copy anywhere on disk
+     (measured; Ctrl+S in the viewer does nothing in this build). */
+  win.webContents.session.on('will-download', (e) => e.preventDefault())
 
   if (process.env.CAIRN_VAULT) {
     await addon.openVault(process.env.CAIRN_VAULT).catch((e) => {
@@ -2307,7 +2496,7 @@ app.whenReady().then(async () => {
     }, budgetMs).unref()
   }
 
-  await win.loadFile(join(HERE, 'app', 'index.html'))
+  await win.loadURL(APP_INDEX)
 
   /* ── GATE G10's CAPTURE (§8.4) ─────────────────────────────────────────
      `CAIRN_CAPTURE=<path>` writes one PNG of the rendered page and exits.

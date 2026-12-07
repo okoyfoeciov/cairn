@@ -515,6 +515,10 @@
  * `--text-warning`: amber means "something is wrong" everywhere else, and this
  * row is sage green. */
 .tr.is-book       { color: var(--text-book); }
+/* E112 — an attachment row's mark, the book's contract and placement exactly:
+ * colour-only, after `.tr.s`, so it survives hover, active and selection, and
+ * the drag inks below still win while live.  The tag keeps its own ink. */
+.tr.is-attachment { color: var(--text-attachment); }
 /* ---- drag-to-move (Obsidian's file-explorer drop, transcribed) --------------
  * app.css + app.js, 1.13.7, measured 2026-09-16 (`/tmp/obsidian-app.*`):
  *
@@ -550,6 +554,47 @@ body.is-grabbing, body.is-grabbing *:not(.workspace-leaf-resize-handle) {
 }
 body.is-grabbing .tr.is-drag:hover::before { background-color: var(--accent); }
 body.is-grabbing .tr.is-drag:hover { color: var(--text-on-accent); }
+
+/* ---- the extension tag (E112) ----------------------------------------------
+ * Obsidian's `.nav-file-tag`, app.css:15832-15855 (1.13.7), every token spelled
+ * as its literal because Cairn declares none of them and tokens.css is the only
+ * declaration site: `--nav-tag-weight` -> `--font-semibold` 600,
+ * `--nav-tag-radius` -> `--radius-s` 4px, `--size-4-1` 4px,
+ * `--line-height-normal` 1.5, `--nav-tag-background` transparent.  Its text is
+ * the lowercased extension (tree.ts), drawn upper case here.
+ *
+ * THE PLACEMENT IS NOT OBSIDIAN'S DECLARATION, AND CANNOT BE.  Its row is a
+ * flex box: `margin-inline-start: auto` pushes the tag to the end and
+ * `align-self: center` centres it on the cross axis.  `.tr` is a padded block,
+ * because `text-overflow` does not reach an anonymous flex item (see the box
+ * model above).  So the span precedes the label and FLOATS RIGHT: a float
+ * shortens the line box beside it, and the label ellipsises at the tag's left
+ * edge, flush, as Obsidian's shrinking title does.  The top margin centres the
+ * 13.5px box (9px x 1.5) in the row's line box, which is where the label's own
+ * glyphs are centred: Obsidian centres both in one content box.
+ *
+ * `:empty` — every pooled row carries the span and only an attachment's has
+ * text (an empty text node does not count), so on a note, book or folder row
+ * it generates no box and the row lays out exactly as before. */
+.tr-tag {
+  float: right;
+  margin-top: calc((var(--row-h) - 13.5px) / 2);   /* [D] align-self: center */
+  padding: 0 4px;                  /* [S] 0 var(--size-4-1)                    */
+  border-radius: 4px;              /* [S] --nav-tag-radius: var(--radius-s)    */
+  background-color: transparent;   /* [S] --nav-tag-background                 */
+  color: var(--text-faint);        /* [S] --nav-tag-color                      */
+  font-size: 9px;                  /* [S]                                       */
+  font-weight: 600;                /* [S] --nav-tag-weight: var(--font-semibold) */
+  letter-spacing: 0.05em;          /* [S]                                       */
+  line-height: 1.5;                /* [S] --line-height-normal                 */
+  text-transform: uppercase;       /* [S]                                       */
+}
+.tr-tag:empty { display: none; }
+/* Obsidian wraps the hover arm in `@media (hover: hover)`; the bare rule is the
+ * same on a desktop pointer, and the G9 cascade model refuses @-rules here. */
+.tr:hover > .tr-tag { color: var(--text-muted); }     /* [S] --nav-tag-color-hover  */
+.tr.a > .tr-tag { color: var(--text-muted); }         /* [S] --nav-tag-color-active */
+.tr.is-drag > .tr-tag { color: var(--text-normal); }  /* [S] .is-being-dragged      */
 /* The ghost follower: `.drag-ghost` + `.drag-ghost-self` + `.drag-ghost-action`,
  * transcribed from app.css (1.13.7). Fixed, dark, white text, 300px cap, icon +
  * title on the first line and the `Move into “X”` action on the second at 70%.

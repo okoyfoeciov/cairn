@@ -42,7 +42,8 @@ esbuild.buildSync({
   entryPoints: [join(ROOT, 'src', 'treeblob.ts')],
   outfile: outFile,
   format: 'esm',
-  bundle: false,
+  // treeblob.ts imports splitExt from ./inline-edit; bundle it in.
+  bundle: true,
 })
 const { adopt } = await import(pathToFileURL(outFile).href)
 const { decodeNote } = await import(pathToFileURL(join(ROOT, 'src', 'note_frame.js')).href)

@@ -128,6 +128,10 @@ export function nativeCommands(addon) {
       asArrayBuffer(await addon.readNote(path, claim_open ?? true), 'read_note'),
     // Command 28 (§0.55 E108): an EPUB's raw bytes, for the in-app reader.
     read_epub: async ({ path }) => asArrayBuffer(await addon.readEpub(path), 'read_epub'),
+    // Command 30 (E112): the CRF1 frame -- size, mtime, the first max_bytes --
+    // of any file that is not a note, for the preview.
+    read_file: async ({ path, max_bytes }) =>
+      asArrayBuffer(await addon.readFile(path, max_bytes), 'read_file'),
     // `text` arrives as the Uint8Array `ipc-electron.mjs` encoded, not as a
     // string: §2.3's body is BYTES, and re-encoding it here would put a second
     // TextEncoder on the write path.

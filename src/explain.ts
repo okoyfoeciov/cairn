@@ -82,6 +82,13 @@ function elementOf(t: EventTarget | null): Element | null {
   return n.nodeType === 1 ? (n as Element) : n.parentElement
 }
 
+/** §0.63 E116: the page cannot reach Merriam-Webster.  It plays the clip from
+ *  the app's own origin; main judges the MW URL and fetches it
+ *  (electron-shell/confine.mjs `clipSource`). */
+export function clipUrl(mp3: string): string {
+  return 'app://cairn/mw-clip?src=' + encodeURIComponent(mp3)
+}
+
 function isHttp(href: string): boolean {
   try {
     const u = new URL(href)
@@ -95,7 +102,7 @@ export function mountExplain(host: HTMLElement, deps: ExplainPanelDeps): Explain
   const base = deps.base.replace(/\/+$/, '')
   // Unbound `fetch` throws "Illegal invocation" in the browser.
   const fetchFn: typeof fetch = deps.fetch ?? ((input, init) => fetch(input, init))
-  const makeAudio = deps.audio ?? ((url: string) => new Audio(url))
+  const makeAudio = deps.audio ?? ((url: string) => new Audio(clipUrl(url)))
 
   /* ── DOM (§2's contract) ──────────────────────────────────────────────── */
 

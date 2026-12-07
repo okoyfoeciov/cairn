@@ -139,6 +139,17 @@ export function basename(rel: string): string {
   return i < 0 ? rel : rel.slice(i + 1)
 }
 
+/** A file NAME split Obsidian's way (`Ll`/`Fl`, app.js 1.13.7): the extension
+ *  is what follows the LAST dot, and there is none when the name has no dot,
+ *  or its last dot is its first or its last character — then `stem` is the
+ *  whole name.  `ext` keeps its on-disk case and carries no dot; Obsidian
+ *  lowercases it, and a caller that wants that does it itself. */
+export function splitExt(name: string): { stem: string; ext: string } {
+  const i = name.lastIndexOf('.')
+  if (i <= 0 || i === name.length - 1) return { stem: name, ext: '' }
+  return { stem: name.slice(0, i), ext: name.slice(i + 1) }
+}
+
 /** The parent of a vault-relative path, `""` for a top-level entry — which is
  *  exactly the `parent` argument create_note/create_folder take (§1.3). */
 export function parentOf(rel: string): string {

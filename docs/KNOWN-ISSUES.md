@@ -60,7 +60,7 @@ takes the whole run, and a Cairn `[C]` X (Obsidian draws none) removes it by mou
 one offers **Copy image**, which puts the image on the clipboard (CONTRACT §0.54 E107). File, remote and
 reference images stay raw source.
 
-### LP-11 · The task tick is the app's one remaining SVG image, and it can poison a strike 🟡
+### LP-11 · The task tick is the sheets' one remaining SVG image, and it can poison a strike 🟡
 
 **Opened 2026-09-12 by §0.50 E98.** `.nc-task input[type=checkbox]:checked::after` is Obsidian's own
 rule (app.css:14046 in 1.13.7): a `-webkit-mask-image` whose source is a 12×10 SVG data URL. It is
@@ -72,7 +72,8 @@ vector `clip-path` missed it by 143 channels (max 95 of 255) and one that modell
 style-time strike population (a `ch`-sized cell whose font description is new to the process) before
 any main-document layout; with the chevron gone nothing paints an SVG image before the note, and a
 note that carries both a tick and a table populates the table's strikes in the style pass BEFORE the
-tick's paint. It is not nothing, and it is Obsidian's hazard too.
+tick's paint. It is not nothing, and it is Obsidian's hazard too. The sheets' only one: an `.svg`
+FILE shown by the preview is another `SVGImage` page, recorded in X-16.
 
 *Closes when:* the tick renders identically without an SVG image — either a `clip-path` whose
 coordinates chrome.ts derives from the snapped device rectangle at the live dpr (the snap is
@@ -636,17 +637,19 @@ then a ruling on whether Cairn's editor gutter becomes per-platform.
 
 ### X-12 · K6 — `contextIsolation` is a product ruling, still undecided
 
-CONTRACT §0.20 E30 records it as entangled with the addon's byte path and **NOT decided here**.
-Obsidian ships `contextIsolation:false, nodeIntegration:true`; Cairn ships
+It is entangled with the addon's byte path and **NOT decided**: no CONTRACT section rules on it, and
+§0.60 E113 and §0.61 E114 cite it as undecided. Obsidian ships `contextIsolation:false, nodeIntegration:true`; Cairn ships
 `contextIsolation:true, nodeIntegration:false, sandbox:true`, which is safer and more work. The K4
 measurement made it a performance question as well as a security one: the ipcMain structured clone is
 81% of the frontend's blob wait, and that cost is a consequence of loading the addon in the main
 process — which is what keeps the renderer's `nodeIntegration` off. **Decide deliberately; do not
-inherit it by accident.**
+inherit it by accident.** E113 (CONTRACT §0.60) and E114 (§0.61), with E115 and E116 (§0.62,
+§0.63), confine the page only while `sandbox`, `contextIsolation` and no `nodeIntegration` stand;
+a K6 ruling toward Obsidian's settings must revisit all four.
 
-*Closed by:* a user ruling, recorded in CONTRACT §0.20.
+*Closed by:* a user ruling, recorded as a CONTRACT §0 ruling.
 
-### X-13 · In-note find ships; the tree admits EPUB books, and content search is note-only
+### X-13 · In-note find ships; the tree admits every file, and content search is note-only
 
 **Opened 2026-09-23.** Three absences, one subject — what the app can look at. The first is now
 closed: Mod-F opens an in-note find bar over the NOTE viewer only (`src/find.ts`, `src/styles/find.css`,
@@ -659,10 +662,11 @@ instead of closing it; a pointer press outside the bar dismisses it. The Memoir 
 editor, the toggle refuses while it is visible, and every route to it hides the bar. The field takes
 no focus ring, by user ruling.
 
-Still open: the tree lists notes (`*.md`) and EPUB books (`*.epub`); every other regular file — a
-`.txt` or `.pdf` beside them — is still hidden by §3.6, so it cannot be opened from the app.
-Vault-wide search greps `.md` files only: EPUBs are excluded by design and have their own in-book
-find. Each remaining absence is a decision by construction, not an accidental omission.
+The second is closed too: the tree lists every regular file (CONTRACT §3.6) — notes, EPUB books,
+and every other file as an attachment with a simple preview (§0.59 E112, gaps in X-16).
+Still open: vault-wide search greps `.md` files only. EPUBs are excluded by design and have their
+own in-book find; attachments are excluded by the same ruling, and nothing finds them by name
+either. Each remaining absence is a decision by construction, not an accidental omission.
 
 *Closed by:* a user ruling on each remaining absence, or the feature.
 
@@ -753,6 +757,234 @@ floor(9 × dpr) device px, so the drawer, whose box is fractional there, reads 8
 Chromium's own bar reads 15 at every dpr) and photographs both thumbs' insets against their own
 grounds, the drawer's `--bg-secondary` and the journal's `--bg-primary`;
 `tests/frontend/memoir-css.test.mjs` pins the sheet.
+
+### X-16 · Attachments and their preview: recorded gaps (E112) 🟡
+
+**Opened 2026-12-04 with CONTRACT §0.59 E112.** The preview is a preview, not a viewer: the user's
+purpose is to see that a file is in the vault. These are its edges and its unmeasured risks,
+recorded so nobody mistakes them for regressions:
+
+- **An `.svg` preview may bring back LP-10.** The preview shows an SVG in an `<img>` (a blob typed
+  `image/svg+xml`, as Obsidian does), which Blink renders as an isolated `SVGImage` page — the
+  hazard class CONTRACT §0.50 E98 records as writing scale 1.0 into the process-wide font-strike
+  scale (the 24.8px line), and the same class as LP-11's tick. Not measured: it needs dpr ≠ 1 and
+  the 21-launch method. *Closed by:* that measurement, or showing SVG as text or in a sandboxed
+  frame (a `[C]` divergence from Obsidian).
+- **HEVC video has sound and no picture on Linux.** Chrome decodes HEVC in hardware only and
+  Chromium leaves VA-API off on Linux, so an HEVC `.mp4`/`.mov` (a phone's default) reaches
+  `loadedmetadata` with a 0×0 picture and the preview swaps it to `<audio>`, Obsidian's own fallback
+  — measured through the real `preview.ts`. Theora `.ogv` and ProRes `.mov` decode sound only too
+  (measured) and take the same swap. macOS,
+  where Chrome has a VideoToolbox path, is not measured. *Closed by:* nothing in the app; a codec
+  the engine cannot decode is the engine's.
+- **TIFF, HEIC, JPEG XL and AVI get a banner, not a picture.** The engine decodes none of them
+  (TIFF, JPEG XL and AVI measured; HEIC unsupported in Chrome per caniuse, not measured). Their
+  extensions map to no kind and their magic is not sniffed, so they take the text test, fail it (a
+  NUL in the first 8 KiB, or bytes that are not UTF-8) and show the BINARY banner — measured for TIFF, pinned for `tiff`/`heic`/`avi` by
+  `tests/frontend/preview.test.mjs`. An AVI renamed `.mkv` and an ALAC `.m4a` get the "format is
+  not supported" banner instead (measured). Either way the file is shown to be there, which is the
+  ruling's purpose.
+- **Files over 256 MiB get the too-large banner.** Image, audio, video, PDF and ZIP are read whole,
+  through IPC, up to command 30's cap; a longer clip says "too large to preview" with its name and
+  size. A streaming path (a custom protocol with Range support) was measured to play a 225 MB video
+  in 96 ms, but it is a second renderer→shell channel and was not chosen.
+- **A text file shows its first 1 MiB.** A longer one says "Showing the first 1.00 MB of N." above
+  the head; there is no paging and no "load more". Text is never refused for size.
+- **A text file is shown in clear.** Masking is for secret files, which are notes
+  (`cairn-type: secrets`); a `.txt`, `.pem` or `.key` that holds a secret previews as plain text.
+- **No external-change reload of an open preview.** An outside edit refreshes the tree and nothing
+  else; the preview keeps what it read until it is opened again (CONTRACT §0.59 E112 ruling; content
+  hits and `nc://note-external-change` are `.md`-only).
+- **Embeds of and links to attachments are out of scope.** `![[photo.png]]` stays raw source
+  (LP-2), and `[[photo.png]]` resolves to nothing, so a click on it does nothing, like a wikilink to
+  a missing note. *Closed by:* a ruling on embeds.
+- **Attachments count toward the 50,000-node cap.** Accepted by the ruling (Obsidian has no cap). A
+  vault that loaded whole before can now be truncated by its pictures, and what the walk would have
+  reached after the cut — notes included — is not shown; the cap banner says so (CONTRACT §3.3).
+- **A row being renamed shows no tag.** The inline edit row carries no `.tr-tag`, so the extension
+  is not visible while renaming; Obsidian keeps its tag. The rename still keeps the extension.
+- **Renaming a previewed extensionless file to `x.md` or `x.epub` leaves the preview up** until the
+  row is clicked: re-opening from inside the rename's write chain would deadlock.
+- **A deleted open BOOK keeps its name on the tab.** The preview clears the tab and `lastNote` when
+  its file is deleted; the reader's delete path never did. Older than E112, recorded here because
+  the preview made the difference visible.
+- **Not measured: shortcuts while focus is inside the PDF frame.** App shortcuts are probably
+  unavailable there, and Ctrl+P may open a print dialog. Ctrl+S is measured and does nothing: the
+  viewer's key handler takes no `s`, and with focus in the frame or in the page no `will-download`
+  and no window followed. The viewer's real save path is the toolbar's Download button, hidden by
+  `#toolbar=0`; called directly it arrives as a `will-download` of the blob, which `app-main.mjs`
+  refuses, and no dialog opens.
+- **A read that outlives its IPC timeout, or a vault switch, still claims `open_note`.** Commands
+  28 and 30 claim when their read lands, and a read cannot be called back; `main.ts`
+  (`reassertOpenDocument`) re-sends `lastNote` when it abandons an open, which takes the claim
+  back. Two cases land AFTER that re-send: a read slower than its 120 s timeout (the page gave up,
+  the core did not), and a read still running across a vault switch (`AppState.open_note` is
+  global, and no re-send is made under the incoming vault). Until the next `lastNote`, the note in
+  the editor gets no `nc://note-external-change`; nothing is lost, because the base-mtime check
+  still raises the conflict bar on its next save. Command 8 claims the same way. *Closed by:* a
+  claim token on the read, which is a wire change.
+- **A failed open of another row while Memoir is up leaves the Memoir tab lit.** Every open steps
+  the page aside before its read, so when the read fails the pane shows the note in the editor, or
+  nothing if the note tab held a book or a file (both stay hidden), under the Memoir tab, and
+  Ctrl+1 does nothing until a row or Ctrl+2 is used. Older than E112: a note or a book does
+  the same; measured with the `main-flows` harness. *Closed by:* putting the page back when an
+  open it stepped aside for fails.
+- **`O_NOFOLLOW` covers only the final path component.** Commands 8 (`read_note`), 14 (the search
+  workers), 15 (`search_expand`), 25 (`secret_notes`' head read), 28 (`read_book`) and 30 open a
+  walked entry one way, `fsops::open_regular`: one `O_NONBLOCK | O_NOFOLLOW` open, `ELOOP` →
+  `notFound`, and `fstat` on the handle must say regular file. So an entry swapped for a symlink or
+  a FIFO after the walk is `notFound` for 8, 28 and 30, a skipped file for 14, `[]` for 15 and no
+  secret mark for 25, pinned by `core/tests/special_files.rs`. Before that, 8 and 28 returned the outside file, 14 returned its
+  line (`Top.md: CONFINE secret`), 25 marked the row from an outside secrets file's head, and a
+  FIFO parked a search worker past 3 s (measured; the same against the built addon and in the app,
+  before the watcher's repair). A PARENT folder swapped for a symlink after the walk is still
+  followed by all six (measured on the built addon: 8, 28, 30, 14 and 15 returned the outside
+  file at 94 ms, before the watcher's repair at 243 ms; on a vault with no watcher events the
+  window stays open until the vault is reopened); the walk itself never admits a symlink.
+  *Closed by:* `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` on Linux, `O_NOFOLLOW_ANY` on
+  macOS, or an `openat` walk one component at a time. The fix is not compiled for macOS yet (no
+  darwin target is installed); libc defines both flags and `ELOOP` there.
+- **Other opens of a vault path still follow a swapped entry** (audited with the fix above, not
+  fixed):
+  - the overflow backstop's `fs::metadata` (`app.rs`) follows a final symlink, so an outside
+    file's mtime can fire `nc://note-external-change`; command 8 then refuses the re-read;
+  - `replace_file`'s step 8b and `import_epub` open the parent folder with a blocking `File::open`
+    (Linux), so a folder swapped for a FIFO between the rename and that open parks the write
+    worker; `O_DIRECTORY | O_NOFOLLOW` would close it;
+  - the walk's `read_dir` (`scan.rs`) follows a folder swapped for a symlink mid-walk, so an outside
+    folder's entries can enter the arena, and `recover_rename_tmps` (every open) can rename a
+    Cairn rename-temp inside one; `opendir` cannot park;
+  - notify's `inotify_add_watch` has no `IN_DONT_FOLLOW`, so an outside folder can be watched
+    (events only);
+  - write, create, move and rename resolve through the arena and then call path-based functions,
+    which follow a parent folder swapped for a symlink, so a write can land outside the vault.
+    `delete_entry` (the `trash` crate) was not audited.
+
+### X-17 · Renderer confinement: what E113–E116 do not cover 🟡
+
+**Opened 2026-12-07 with CONTRACT §0.60 E113.** E113 limits what the page can READ: its own bundle
+over `app://cairn`, and the vault the user chose. E114 (§0.61, the same day) limits where it can
+SEND: ai-service's three routes. E115 (§0.62) lets command 22 open a link only right after a real
+click or key press, and E116 (§0.63) has main fetch the pronunciation clip, E114's one exception.
+These are their edges, recorded so nobody mistakes them for regressions or for coverage:
+
+- **Recents from before E113 are trusted as they stand.** A root a renderer opened before the gate
+  existed is in `state.json` and stays openable. The app cannot audit it; the vault list shows it.
+- **Egress is E114's (user ruling 2026-12-07, G-1): ai-service's three routes only.** Main cancels
+  every other request, and five engine settings close what the hook cannot see (CONTRACT §0.61
+  lists each channel and its measurement). What still sends, or was not measured:
+  - **`open_external` still sends, but only right after a real click or key press: a partial
+    measure, by ruling (E115).** With no input, page script's calls are refused, from the page, its
+    frames and through a worker (CONTRACT §0.62 lists what counts and what does not). What still
+    gets through:
+    - **typing counts.** A key press other than Escape grants about 5 s of activation, so a script
+      that waits for the user to type can hand any http, https or mailto URL, data included, to the
+      system browser or mail client (measured: a typed `a` opened, Escape did not). The ruling
+      accepts this;
+    - **an activation is not used up.** One click or key press allows any number of opens inside
+      the window (measured: a click's own open and a 1 s timer both opened). *Closed by:* main
+      counting input events; the ruling did not ask for it;
+    - **a middle click counts as activation.** Nothing opens on one (measured on book and answer
+      links), but it opens the window for a script, as any click does;
+    - **the window starts at the press.** A mouse press held over about 5 s before its release
+      opens nothing, and the refusal reaches only the console (measured). The ruling's "within a
+      few seconds of a real click" reads it this way;
+    - **DevTools and the harness.** CDP `Runtime.evaluate` with `userGesture: true` counts;
+    - **macOS is not measured.** The gesture cases (C23–C26 and explain's link block) skip off
+      Linux, because there `shell.openExternal` ignores `PATH` and would open a real browser, so on
+      macOS only the unit tests U17–U19 pin the rule;
+    - **outside the rule:** command 20 `reveal_in_os` (macOS `open -R`, a vault path through the
+      arena) and the native pickers (G-2 below).
+  - **Main's clip fetch is a send, by ruling (E116).** Merriam-Webster sees the clip's file name,
+    which the page chooses within the rule (up to 48 characters of `[a-z0-9_-]` per request, 4 at
+    a time, no other limit). That is the leak the ruling accepts.
+  - **The three routes are a send.** The page can post anything it reads to `/api/explain` or
+    `/api/memoir/check`: those are the routes the ruling admits.
+  - **Desktop notifications.** Main's permission handler refuses only `openExternal` (E115), so the
+    page can still post one (read from the code; the `granted` reading was measured before that
+    handler existed). Its icon, image and badge fetches are cancelled (measured); nothing else
+    about it was measured.
+  - **`webkitSpeechRecognition` exists** (`typeof` is `function`). `start()` was never called,
+    because it would open the microphone, so where its audio would go is not measured.
+  - **DevTools can still reach the ai origins.** CDP's `Network.loadNetworkResource` (DevTools'
+    source-map loader) is made by the browser and reached ai-service and `8770` at any path; other
+    hosts failed at the dead proxy. Only with DevTools open.
+  - **The dead proxy is `127.0.0.1:1`.** On macOS any user can listen there, and that process would
+    get what the proxy carries (WebRTC's TCP, the dictionary download). Not measured.
+  - **The prefix rule admits look-alike paths** (`/api/pronX`, `/api/explainX`, `/api/memoir/<any>`,
+    `/api/pron//x`), as the ruling's `AI_ROUTES` patterns read. ai-service answers 404 to each today;
+    a route it adds under those prefixes would be reachable with no new ruling.
+- **CLOSED — E114 no longer silences the pronunciation badge.** The user chose option 3 (CONTRACT
+  §0.63 E116): the page plays `app://cairn/mw-clip?src=<MW URL>` and main fetches the clip;
+  `electron-shell/explain.test.mjs` gives 73 of 73. What the fix leaves open:
+  - **the real Merriam-Webster was never contacted**, by rule (every test uses a loopback
+    stand-in). Whether it serves Node's client, with `Mozilla/5.0`, a 200 `audio/mpeg` body and no
+    redirect is not measured. If it does not, the badge stays silent and main logs
+    `cairn: a pronunciation clip could not be fetched (<reason>; shown once)`. *Closed by:* one real
+    badge click in a built app;
+  - **main holds the whole clip before the page plays it.** The size and type checks finish first,
+    so a slow upstream delays `playing` to the clip's last byte (measured: a 1.2 s clip sent over
+    2.5 s played at 2290 ms). A clip that played is replayed from the page's media cache with no
+    fetch; a failed fetch is a network error, so the next play asks again (CONTRACT §0.63, C27).
+    *Closed by:* streaming within the cap, if a slow link ever makes it matter;
+  - **refused, so silent:** Spanish (`es/me`) clips, uppercase names and names over 48 characters.
+    None appears among the 169 clips in ai-service's cache (measured);
+  - **macOS is not measured**; the code is platform-neutral. C22 runs only in a private network
+    namespace, so it skips there.
+- **E114 stops the spellchecker's dictionary download.** On a fresh profile the download fails at
+  once and is not retried (measured: `dict-fail en-US` 22 ms after `dict-begin`, silent). Everything
+  editable at boot has `spellcheck=false`, but the note-title rename (`src/editor.ts`
+  `beginTitleRename`), the name prompt (`src/main.ts` `promptForName`) and the TOTP label
+  (`src/totp.ts`) keep Chromium's default, so on a profile with no dictionary they get no squiggles.
+  A profile that has one keeps it; macOS uses the system spellchecker (not measured). *Closed by:*
+  `spellcheck=false` on those three inputs, if no spellcheck is wanted anywhere; or adding the
+  download to the list, a ruling.
+- **A symlink swapped in after the walk** is X-16's recorded gap: only the parent-folder half
+  remains, for commands 8, 14, 15, 25, 28 and 30. Not repeated here.
+- **E113–E116 hold only while K6 keeps Node out of the page** (X-12: `sandbox` +
+  `contextIsolation`, no `nodeIntegration`). With Node, the page could reach the network or start a
+  launcher itself (inferred, not measured).
+- **The page can open a native dialog unasked** (`pick_vault`, `import_epub`, the File System Access
+  pickers). Each needs the user's answer, which is §0.60's "chose"; nothing requires a recent user
+  gesture. *Kept as designed (G-2): no change; not a user ruling.* Whether Electron gates the File
+  System Access pickers behind a permission is not measured (it would put a dialog on the screen).
+- **CORS stops reads, not sends; E114 stops the sends.** Under E113 alone, a simple request (a GET,
+  or a POST typed `text/plain`, `application/x-www-form-urlencoded` or `multipart/form-data`)
+  reached any loopback server and only its answer was unreadable (measured: an unreadable
+  `GET /api/credits` reached the server), so a page could start ai-service's billed
+  `/api/transcribe-verbatim`, which accepts `multipart/form-data`, blind. E114 cancels such a
+  request in main before it is sent. Measured in the engine: ai-service saw neither
+  `GET /api/credits` nor a `<script>` naming `/api/screenshot` (`confinement.test.mjs` C17), and
+  C15's no-cors and keepalive POSTs reached no loopback server. `/api/transcribe-verbatim` itself
+  is refused by the rule (`tests/frontend/confine.test.mjs` U8) and was not sent in the engine.
+- **CORS governs `fetch` and XHR, not a WebSocket or a `<script>`; E114 closes both.** Under E113
+  alone, `new WebSocket('ws://127.0.0.1:<port>/…')` read the messages of any loopback service that
+  does not check `Origin`, and `<script src=http://127.0.0.1:<port>/…>` ran what that service
+  served (measured on the dev shell, identical on the old `file://` page). E114's hook cancels ws,
+  wss and `<script>` outside the three routes: from the page, a worker and both frames they reach
+  no server (C15, C16), and a WebSocket to ai-service's own port is cancelled (C17). A
+  SharedWorker, whose WebSocket the hook never sees, does not exist in the page (C16). A `<script>`
+  naming one of the three routes is not cancelled, because the rule judges the URL alone; those
+  routes answer JSON and SSE.
+- **Memoir's route through the hook runs end to end only in a network namespace here.**
+  `confinement.test.mjs` C12c binds `127.0.0.1:8770` itself and never sends to an 8770 it did not
+  bind. The user's ai-service holds that port on this machine, so C12c re-runs itself alone inside
+  `unshare --user --map-root-user --net` (its own loopback; the real service cannot be reached) and
+  skips only where no namespace can be made: off Linux, or with unprivileged user namespaces off.
+  `memoir.test.mjs` replaces `fetch` in the page, so C12c is the only end-to-end check; off Linux,
+  what pins it is `tests/frontend/confine.test.mjs` (the hook's patterns always include
+  `http://127.0.0.1:8770/api/memoir/*`).
+- **A port-80 `CAIRN_AI_BASE` may not be hooked.** Its patterns are written with `:80`; whether that
+  matches a URL that omits the default port is not measured. If it does not, the band cannot reach
+  that base (it fails closed). No real configuration uses one.
+- **Not measured on macOS.** The packaged check (`CAIRN_CONFINE_BIN` against a signed `Cairn.app`)
+  has run on Debian only; that the bundle's realpath still serves the page under App Translocation
+  and `/var` → `/private/var` is inferred. E114's channels below the hook (WebRTC, WebTransport,
+  FedCM, DNS, mDNS) are measured only by C18, which skips off Linux.
+- **The dev binary logs Electron's "Insecure Content-Security-Policy" warning** once per load
+  (CONTRACT §6.1). It is B12's, not E113's: the `file://` page printed the identical line
+  (measured). The packaged `cairn` does not (measured).
+- **ai-service logs a 404 for the CORS preflight,** once per burst (Chromium caches the preflight).
 
 ## 4. What is verified, and what only looks it
 
@@ -882,7 +1114,10 @@ and are not gaps. These are:
   capture, MW playback, the reveal scroll, code words, the find-bar click and Esc after a badge
   click are `electron-shell/explain.test.mjs`'s subject. Its latest run, with E110, its review
   fixes and the hover cursor on the word's block, gives 65 of 65 against a fake ai-service (wide leg
-  at dpr 1.25, 1700×900 CSS px; build hash `50f8b650e2b0d6b9`). Quote a fresh run before calling any of them verified.
+  at dpr 1.25, 1700×900 CSS px; build hash `50f8b650e2b0d6b9`). With E115's 7-case link block and
+  MW playback through main's clip fetch (E116), it gives 72 of 72 (build hash `708a4b8523ec3c70`);
+  with that block's whole-block count, 73 of 73 (the same hash).
+  Quote a fresh run before calling any of them verified.
 - **The badge's pixel match is per machine.** `electron-shell/explain-badge.test.mjs` measures 0
   differing pixels on Debian at dpr 1, 1.25, 1.5 and 2, where the glyphs outside the faces'
   `unicode-range` (comart's subsets' 226 code points) fall back to Liberation Serif. On macOS the
@@ -909,7 +1144,8 @@ and are not gaps. These are:
   Merriam-Webster lookup may miss it. NFC would make the word differ from the passage by code
   points. `U+2010`/`U+2011` hyphens and ZWJ/ZWNJ still split a word, as in comart.
 - **A middle click on a book's external link does nothing.** The shell's navigation guard denies
-  the new window it would open. A left click opens the link in the system browser, as before.
+  the new window it would open. A real left click, or Enter on the focused link, opens it in the
+  system browser; a script's click does not (CONTRACT §0.62 E115).
 - **A phrase cannot run through an external or chapter link.** A drag stops there, because the
   link's own words are never picked and the phrase would have a hole in it.
 - **`Untitled book` is matched as a literal** in `reader.ts`, a copy of `epub.ts`'s fallback title.
@@ -980,7 +1216,7 @@ each will do it again.
 | A backtick in a comment inside `executeJavaScript(\`…\`)` — same symptom, one file out. Now caught in 40 ms by `tests/frontend/shell-syntax.test.mjs` | CONTRACT §0.24.10 |
 | A **skip is a third kind of green**: no summary line separates "16 skipped" from "16 that cannot fail here" | CONTRACT §0.22.2 E40 |
 | **A test that reads the wrong file cannot fail**, and neither can a feature nobody has executed | CONTRACT §0.20.6.1 E36 |
-| **A relaunch while Cairn is open keeps the OLD renderer**: the single-instance lock hands the new process back to the existing window, and a `file://` script can be cached across launches. `npm run electron:app` then builds new files that nobody executes — every screenshot still shows the old bug | Dev shell: `app-main.mjs` reloads when the bundle stamp changes; `build-app.mjs` hashes the `app.js` URL |
+| **A relaunch while Cairn is open keeps the OLD renderer**: the single-instance lock hands the new process back to the existing window, and a cached `app.js` can outlive a rebuild. `npm run electron:app` then builds new files that nobody executes — every screenshot still shows the old bug | Dev shell: `app-main.mjs` reloads when the bundle stamp changes; `build-app.mjs` hashes the `app.js` URL |
 | Screenshot colour is **framebuffer bytes, not colour**, without `--force-color-profile=srgb` | CONTRACT §0.22.8 |
 | A **relative unit declared twice down one chain is applied twice** — `0.875em` on both the cell and its child is 12.25px | CONTRACT §0.24.9 E58 |
 | **A settle scroll is not neutral.** Scrolling the document twice before reading a line height re-creates every line's DOM, and the re-created lines take whatever strikes are cached — which is why four passes of the 0.8px-line investigation read 24.0 in instances that would have read 24.8. Read the first render, then settle | CONTRACT §0.50.5 E98 |

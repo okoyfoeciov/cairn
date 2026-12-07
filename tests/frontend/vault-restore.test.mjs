@@ -487,6 +487,31 @@ test('§0.16 E18 — main.ts hands a FILE only its entry actions, a FOLDER all s
     ['copyPath', 'importEpub', 'newFolder', 'newNote', 'newSecret'])
 })
 
+test('E112 — an attachment row gets the book\'s menu: Rename, Copy absolute path, Delete', async () => {
+  const { calls, treeHost, apply } = await bootMain()
+  await apply(vaultInfo({ root: '/home/j/Vault' }))
+  const rowMenu = rowMenuOf(treeHost)
+
+  // An attachment has no text body to copy through the note frame (command 8
+  // refuses it), so it takes `entryRows` alone, exactly like a book.  A note's
+  // `.md` is ASCII case-insensitive, as the scanner reads it.
+  for (const path of ['pics/photo.png', 'LICENSE', 'a/b.txt', 'x.md.bak', 'B.epub']) {
+    calls.clear()
+    rowMenu({ clientX: 1, clientY: 1 }, path, false)
+    const acts = actionsFrom(calls, 'bookRowMenu')
+    assert.deepEqual(Object.keys(acts).sort(), ['copyPath', 'remove', 'rename'], `${path}: wrong actions`)
+    assert.equal(calls.countOf('fileRowMenu'), 0, `${path} was offered Copy file content`)
+    acts.copyPath()
+    assert.deepEqual(calls.clipboard.at(-1), `ABS(/home/j/Vault|${path})`, `${path}: Copy absolute path targets another entry`)
+  }
+  for (const path of ['a.md', 'Shout.MD']) {
+    calls.clear()
+    rowMenu({ clientX: 1, clientY: 1 }, path, false)
+    assert.equal(calls.countOf('fileRowMenu'), 1, `${path} lost the note menu`)
+    assert.equal(calls.countOf('bookRowMenu'), 0)
+  }
+})
+
 test('New secret file names through the inline row, with the dialog fallback', async () => {
   // main.ts `newSecretIn`, read at the source: the name comes from the
   // tree's inline row editor (E22 parity — neither create gesture prompts),
@@ -856,10 +881,31 @@ test('releaseVault flushes the tree\'s pending persists before flushUi, and drop
   const { calls, bootCalls } = await bootMain()
   const barHost = bootCalls.argsOf('createVaultBar')[0][0]
   await barHost.releaseVault('switch')
+  // The last discard drops what steps 3-5 queued (the test below).
   assert.deepEqual(
     calls.order('flushPersist', 'flushUi', 'discardPendingUi', 'setExpanded', 'cancelPersist'),
-    ['flushPersist', 'flushUi', 'discardPendingUi', 'setExpanded', 'cancelPersist'],
+    ['flushPersist', 'flushUi', 'discardPendingUi', 'setExpanded', 'cancelPersist', 'discardPendingUi'],
   )
+})
+
+/* Step 3's `showEmpty()` fires the editor's `onEmpty`, which queues
+ * `{ lastNote: null }`.  Queued after step 2's discard, it would be written a
+ * second later under whichever vault the core has open by then — the OUTGOING
+ * one when `open_vault` is slower than the debounce — and forget its note. */
+test('releaseVault drops the lastNote clear its own showEmpty queues', async () => {
+  let hooks = null
+  const { calls, bootCalls } = await bootMain({
+    './editor:setEditorHooks': (a) => { hooks = a[0] },
+    './editor:showEmpty': () => hooks?.onEmpty?.(),
+  })
+  assert.ok(hooks, 'main.ts never registered its editor hooks')
+  const barHost = bootCalls.argsOf('createVaultBar')[0][0]
+  await barHost.releaseVault('switch')
+  const seq = calls.log.filter((c) => c.name === 'discardPendingUi' || (c.name === 'patchUi' && c.args[0] && 'lastNote' in c.args[0]))
+  const clear = seq.findIndex((c) => c.name === 'patchUi' && c.args[0].lastNote === null)
+  assert.ok(clear >= 0, 'fixture: showEmpty queued no lastNote clear')
+  assert.ok(seq.slice(clear + 1).some((c) => c.name === 'discardPendingUi'),
+    'the teardown\'s { lastNote: null } is still queued when releaseVault returns')
 })
 
 test('the close handshake flushes the tree\'s pending persists before flushUi and confirmClose', async () => {

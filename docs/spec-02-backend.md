@@ -80,7 +80,7 @@ Versions are deliberately not repeated here; this table is only the reason each 
 | `rfd` | Native folder picker for "switch vault". `app::pick_vault` drives it from Rust and never exposes it to JS (§9.2); the Electron addon deliberately does not implement command 1, because an addon has no main-thread hop to offer. |
 | `memchr` | Line-boundary extraction, and it is pinned to `opt-level = 3` in the release profile. |
 | `percent-encoding` | Decodes the `x-path` header (CONTRACT §2.3). |
-| `libc` | Declared for every target. `kill(pid, 0)` for the temp sweep, xattr carry, `O_NONBLOCK` opens, and the errno mapping. |
+| `libc` | Declared for every target. `kill(pid, 0)` for the temp sweep, xattr carry, `O_NONBLOCK | O_NOFOLLOW` opens, and the errno mapping. |
 | `tokio` (`rt`, `rt-multi-thread`) | Declared directly so the runtime can be built and sized (§3.2) — `tokio::runtime::Builder` cannot be named otherwise. Adds nothing else. |
 | `grep-searcher`, `grep-regex`, `grep-matcher` | The search engine (CONTRACT §4.1). `MmapChoice::never()` is set on every `Searcher`, so `memmap2` links and is never exercised. |
 
@@ -623,13 +623,17 @@ pub struct NoteRead { pub bytes: Vec<u8>, pub mtime_ms: i64, pub flags: u32 }
 pub fn read_note(abs: &Path, rel: &str) -> Result<NoteRead, VaultError>;
 ```
 
-1. `File::open`, then `metadata()` on the **open handle**, not on the path — one lookup, no race.
+1. `fsops::open_regular`: one `open` with `O_NONBLOCK | O_NOFOLLOW` (`ELOOP` → `notFound`), then
+   `metadata()` on the **open handle**, not on the path, which must say regular file — one lookup, no
+   race. Commands 14, 15, 25, 28 and 30 open the same way.
 2. If `len > MAX_NOTE_BYTES` (**8 MiB**) → `VaultError::TooLarge { path, bytes, limit }`. This is a
    footprint guard: an 80 MB "note" becomes ~80 MB in Rust *and* several hundred MB in the webview
    once CodeMirror builds its document. Refusing is the correct behaviour and 8 MiB is ~4 million
    words. Normative, including the UI copy and the refusal of any truncated preview:
    CONTRACT §7.3 case 15.
-3. `read_to_end` into a `Vec<u8>` with `with_capacity(len)` — exactly one allocation.
+3. `take(MAX_NOTE_BYTES + 1).read_to_end` into a `Vec<u8>` with `with_capacity(len)`, then the cap
+   again on what was read: a file that grew after the `fstat` is refused without reading past the
+   cap.
 4. Strip a UTF-8 BOM (`EF BB BF`) if present; set `flags |= note_frame::FLAG_BOM`.
 5. If the content contains `\r\n`, rewrite in place to `\n` and set `flags |= note_frame::FLAG_CRLF`.
    *Rationale:* CodeMirror normalises to `\n` regardless, so without this the first autosave would
@@ -1131,7 +1135,7 @@ Every subsection here is a pointer.
 | §11.1 conventions | **Normative: CONTRACT §1.1.** |
 | §11.2 raw-bytes framing | **Normative: CONTRACT §2** (frame) and **§1.2** (transport). The frame is magic-guarded, self-describing, 24 bytes, and exists in exactly two files. The raw path stands on the measured ×2.6/×1.9 at 1 MiB and +36 MB RSS for an 8 MiB JSON write. |
 | §11.3 autosave contract | **Normative: CONTRACT §7.2.** 800 ms idle / 5 s cap / flush on switch, blur, hidden and close, extended with `visibilitychange` and `Mod-s`. The 5.04 ms fsync is still sized against that 800 ms floor. |
-| §11.4 command list | **Normative: CONTRACT §1.3** — **twenty-nine** commands. `list_tree`, `set_expanded`, `reveal`, `TreePage`, `TreeRow` and the tree-paging policy do not exist: the tree crosses IPC once, whole, as `TreeBlob v1` raw bytes. |
+| §11.4 command list | **Normative: CONTRACT §1.3** — **thirty** commands. `list_tree`, `set_expanded`, `reveal`, `TreePage`, `TreeRow` and the tree-paging policy do not exist: the tree crosses IPC once, whole, as `TreeBlob v1` raw bytes. |
 | §11.5 events | **Normative: CONTRACT §1.4.** One namespace, `nc://`; `vault://`, `note://` and `tree:` do not exist. |
 | §11.6 TypeScript types | **Normative: CONTRACT §1.5**, and `src/ipc.ts` is **owned by 02** — the only frontend module that crosses the bridge. |
 
@@ -1234,7 +1238,8 @@ the shell's own configuration lives in `package.json` and `electron-shell/`.)**
 hand-enumerated capability list survives and matters to the Electron shell: **the renderer is granted
 nothing.** It reaches the core only through `ipcMain` handlers, and every filesystem operation is a
 narrow, vault-scoped command. No `dialog:*`, no `shell:*`; a note can name a URL but the scheme
-allowlist is enforced in the main process (CONTRACT §1.3 command 22).
+allowlist, and the rule that a link opens only right after a real click or key press, are enforced
+in the main process (CONTRACT §1.3 command 22, §0.62 E115).
 
 ### 14.3 Module layout (Rust side)
 

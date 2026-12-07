@@ -46,24 +46,40 @@ const VIEW = "const V = () => document.querySelector('.cm-content').cmTile.root.
 /**
  * Launch the app with `files` ({ relPath: text }) as its vault and `note` as
  * the note it opens.  Returns the driver; ALWAYS call `close()` (a `finally`).
+ *
+ * Optional, for confinement.test.mjs (every default is the old behaviour):
+ * `env` is merged last (a key set to `undefined` is dropped from the child's
+ * environment); `state` is written to the launch's own `state.json` before
+ * the spawn; `main` is the entry file to run instead of this directory's
+ * `app-main.mjs` (a copied shell); `bin` is a packaged binary, run with no
+ * entry file at all.
  */
-export async function launch({ files, note }) {
+export async function launch({ files, note, env = {}, state, main, bin }) {
   const work = mkdtempSync(join(tmpdir(), 'cairn-cdp-'))
   const vault = join(work, 'vault')
+  const stateDir = join(work, 'state')
   mkdirSync(vault, { recursive: true })
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(dirname(join(vault, rel)), { recursive: true })
     writeFileSync(join(vault, rel), text)
   }
-  const child = spawn(BIN, ['--remote-debugging-port=0', join(HERE, 'app-main.mjs')], {
+  if (state !== undefined) {
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(join(stateDir, 'state.json'), JSON.stringify(state))
+  }
+  const args = bin
+    ? ['--remote-debugging-port=0']
+    : ['--remote-debugging-port=0', main ?? join(HERE, 'app-main.mjs')]
+  const child = spawn(bin ?? BIN, args, {
     cwd: ROOT,
     env: {
       ...process.env,
       CAIRN_HEADLESS: '1',
       CAIRN_VAULT: vault,
       CAIRN_PIXELTEST_NOTE: note,
-      CAIRN_STATE_DIR: join(work, 'state'),
+      CAIRN_STATE_DIR: stateDir,
       CAIRN_ELECTRON_GEOM: '1200x800',
+      ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -150,7 +166,7 @@ export async function launch({ files, note }) {
     if (!ok) throw new Error('the editor view never resolved through cmTile, or the note never loaded\n' + err)
     await evaluate('(V().focus(), 1)')
     await frames()
-    return { vault, send, evaluate, frames, key, click, close, stderr: () => err }
+    return { vault, stateDir, port, send, evaluate, frames, key, click, close, stderr: () => err }
   } catch (e) {
     await close()
     throw e

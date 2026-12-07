@@ -71,10 +71,10 @@
  * through Electron's own `clipboard` module in the MAIN process, which has no
  * focus requirement.
  *
- * `crypto.subtle` WAS measured in the same probe and IS available — `file://`
- * is a secure context in Chromium, `isSecureContext === true`, and HMAC-SHA-1
- * returns its 20 bytes.  So there is no hand-rolled SHA-1 here and no new Rust
- * dependency; that was checked before it was assumed.
+ * `crypto.subtle` IS available (measured) — `app://cairn` is registered
+ * `secure`, so `isSecureContext === true`, and HMAC-SHA-1 returns its 20
+ * bytes.  So there is no hand-rolled SHA-1 here and no new Rust dependency;
+ * that was checked before it was assumed.
  */
 
 import { StateField } from '@codemirror/state'

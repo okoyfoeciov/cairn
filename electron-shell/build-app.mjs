@@ -44,6 +44,7 @@ export const CSS_ORDER = [
   'memoir.css',
   'reader.css',
   'explain.css',
+  'preview.css',
 ]
 
 /** The token src/index.html carries where the stylesheet is inlined. Spelled the
@@ -142,11 +143,11 @@ async function main() {
   const jsBytes = readFileSync(join(OUT, 'app.js'))
   const jsHash = createHash('sha256').update(jsBytes).digest('hex').slice(0, 16)
 
-  /* CACHE-BUST THE SCRIPT.  `index.html` is loaded from `file://`, and Chromium
-   * will happily reuse a cached app.js across launches.  That made a rebuilt
-   * reader invisible: the page looked new, the JavaScript was old.  The hash makes
-   * every build a different URL.  Replace the LAST occurrence because the header
-   * comment also spells the tag. */
+  /* CACHE-BUST THE SCRIPT.  `index.html` is loaded from `app://cairn`, and
+   * Chromium will happily reuse a cached app.js across launches.  That made a
+   * rebuilt reader invisible: the page looked new, the JavaScript was old.  The
+   * hash makes every build a new URL for Chromium's caches.  Replace the LAST
+   * occurrence because the header comment also spells the tag. */
   const SCRIPT = '<script src="./app.js"></script>'
   let page = html.replace(PLACEHOLDER, () => `<style>${css}</style>`)
   const at = page.lastIndexOf(SCRIPT)

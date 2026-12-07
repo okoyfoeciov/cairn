@@ -48,7 +48,7 @@
  * depends on; the tab simply joins them.  It is reported, not silently assumed.
  */
 
-import { displayName } from './inline-edit'
+import { basename, splitExt } from './inline-edit'
 
 export type TabId = 'note' | 'memoir'
 
@@ -112,7 +112,9 @@ export function createTabStrip(deps: TabStripDeps, root: ParentNode = document):
       tab.hidden = path === null
       tab.classList.toggle('is-active', active === 'note')
     }
-    if (label && path !== null) label.textContent = displayName(path)
+    // Obsidian's `getDisplayText` is `file.basename`: the name without its
+    // last extension, for a note, a book and an attachment (E112) alike.
+    if (label && path !== null) label.textContent = splitExt(basename(path)).stem
     // The tab's `title` is the only place the full vault-relative path is shown,
     // which matters as soon as two folders hold a `Notes.md`.
     if (tab && path !== null) tab.title = path

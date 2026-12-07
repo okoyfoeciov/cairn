@@ -71,6 +71,11 @@ export type VaultState =
 export interface RecentVault { root: string; name: string; exists: boolean }
 
 export interface NoteRead { mtimeMs: number; flags: number; text: string }   // from decodeNote()
+/** E112, command 30's result frame, decoded by `ipc.ts`.  `size` is the file's
+ *  length from the fstat, `mtimeMs` its mtime (0 when unknown), and `bytes` a
+ *  VIEW of the first `min(size, max_bytes)` bytes read (fewer if the file
+ *  shrank).  Never a note: notes are read through command 8. */
+export interface FileRead { size: number; mtimeMs: number; bytes: Uint8Array }
 export interface WriteReceipt { mtimeMs: number; size: number }              // camelCase, X13
 export interface CreateResult { path: VaultPath; epoch: number }
 export interface RenameResult { path: VaultPath; epoch: number }

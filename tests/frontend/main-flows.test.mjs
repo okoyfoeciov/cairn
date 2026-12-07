@@ -423,3 +423,462 @@ test('a note whose read ends after a book was clicked: a book still loading keep
   assert.deepEqual(got, { 'still loading': 0, opened: 1, 'old book up, newer one failed': 1 },
     'a late note closed a book still loading, or left a book up under the note\'s tab')
 })
+
+/* ═══ E112 — a file that is neither a note nor a book opens in the preview ═ */
+
+/** `inline-edit.ts`'s two pure helpers, for the stubs: the harness replaces the
+ *  module wholesale, and the rename flow reads both. */
+const baseOf = (p) => p.slice(p.lastIndexOf('/') + 1)
+function splitExtOf(name) {
+  const i = name.lastIndexOf('.')
+  if (i <= 0 || i === name.length - 1) return { stem: name, ext: '' }
+  return { stem: name.slice(0, i), ext: name.slice(i + 1) }
+}
+
+/** A preview stub: `st` is what it reports, `log` what main.ts asked of it. */
+function fakePreview(open = () => Promise.resolve(true)) {
+  const st = { path: null, visible: false }
+  const log = []
+  const impl = {
+    path: () => st.path,
+    visible: () => st.visible,
+    open: (p) => {
+      log.push('open ' + p)
+      return open(p).then((ok) => { if (ok) { st.path = p; st.visible = true } return ok })
+    },
+    close: () => { log.push('close'); st.path = null; st.visible = false },
+    reset: () => { log.push('reset'); st.path = null; st.visible = false },
+    hide: () => { log.push('hide'); st.visible = false },
+    show: () => { log.push('show'); st.visible = true },
+    cancelOpen: () => { log.push('cancelOpen') },
+    adoptPath: (p) => { log.push('adopt ' + p); st.path = p },
+    lost: () => { log.push('lost') },
+  }
+  const preview = new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : impl[p] ?? (() => undefined)) })
+  return { st, log, preview, has: (x) => log.includes(x) }
+}
+
+/** A Memoir page that is visible exactly between `show()` and `hide()`. */
+function fakeMemoir() {
+  let shown = false
+  const impl = {
+    visible: () => shown,
+    show: () => { shown = true },
+    hide: () => { shown = false },
+    flush: () => Promise.resolve(),
+    isDirty: () => false,
+  }
+  return new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : impl[p] ?? (() => undefined)) })
+}
+
+/** A tab strip whose `path` is the note tab's real document, so a switch back
+ *  from Memoir reopens a string and not the recorder's function. */
+function fakeTabs() {
+  const st = { path: null, active: 'note', log: [] }
+  return {
+    st,
+    tabs: {
+      setNote: (p) => { st.path = p; st.log.push(['setNote', p]) },
+      setActive: (w) => { st.active = w },
+      setMemoirVisible() {},
+      setDirty() {},
+      destroy() {},
+      get path() { return st.path },
+      get active() { return st.active },
+    },
+  }
+}
+
+async function bootPreview(extra = {}, preview = fakePreview()) {
+  const t = fakeTabs()
+  const reader = fakeReader({ path: null, visible: false })
+  const booted = await bootMain({
+    './reader:mountReader': () => reader.reader,
+    './memoir:mountMemoir': () => fakeMemoir(),
+    './preview:mountPreview': () => preview.preview,
+    './tabstrip:createTabStrip': () => t.tabs,
+    './editor:openNote': (a) => Promise.resolve({ ok: true, path: a[0] }),
+    './editor:runOnWriteChain': (a) => a[0](),
+    './inline-edit:basename': (a) => baseOf(a[0]),
+    './inline-edit:splitExt': (a) => splitExtOf(a[0]),
+    'tree:expanded': () => [],
+    'tree:getSelection': () => [],
+    ...extra,
+  }, { pane: true })
+  return { ...booted, preview, tabs: t, reader }
+}
+
+test('E112 — a path that is neither a note nor a book opens in the preview and never reaches the editor', async () => {
+  for (const path of ['pics/photo.png', 'LICENSE', 'a/notes.txt', 'Doc.mdx', 'x.md.bak', 'Shout.PDF']) {
+    const { calls, got, preview, tabs } = await bootPreview()
+    got.treeHost.openNote(path)
+    await drain()
+    assert.equal(calls.countOf('openNote'), 0, `${path} reached the editor`)
+    assert.deepEqual(preview.log.filter((x) => x.startsWith('open ')), ['open ' + path])
+    assert.equal(tabs.st.path, path, `${path}: the note tab does not hold the file`)
+    assert.equal(tabs.st.active, 'note')
+    assert.deepEqual(calls.argsOf('setActivePath').at(-1), [path])
+    assert.deepEqual(calls.argsOf('patchUi').at(-1), [{ lastNote: path }], 'lastNote does not restore the file')
+  }
+  // A note, in either case, still goes to the editor and never to the preview.
+  for (const path of ['N.md', 'Shout.MD']) {
+    const { calls, got, preview } = await bootPreview()
+    got.treeHost.openNote(path)
+    await drain()
+    assert.deepEqual(calls.argsOf('openNote'), [[path]])
+    assert.equal(preview.log.some((x) => x.startsWith('open ')), false, `${path} was previewed`)
+  }
+})
+
+test('E112 — a search hit or a restore routes through the same gate', async () => {
+  const { calls, got, preview, apply } = await bootPreview()
+  await apply(vaultInfo({ lastNote: 'pics/a.png' }))
+  assert.ok(preview.has('open pics/a.png'), 'lastNote did not reopen the file in the preview')
+  assert.equal(calls.countOf('openNote'), 0)
+  // Already showing: a re-applied vault does not read it again.
+  const opens = preview.log.length
+  await apply(vaultInfo({ lastNote: 'pics/a.png' }))
+  assert.equal(preview.log.filter((x) => x.startsWith('open ')).length, 1, 'the shown file was reopened')
+  assert.ok(preview.log.length >= opens)
+  void got
+})
+
+test('E112 — a preview whose read fails keeps the current note and its row', async () => {
+  const { calls, got, preview } = await bootPreview(
+    { './editor:currentPath': () => 'X.md' },
+    fakePreview(() => Promise.resolve(false)),
+  )
+  got.treeHost.openNote('pics/a.png')
+  await drain()
+  assert.ok(preview.has('open pics/a.png'))
+  assert.equal(calls.countOf('showEmpty'), 0, 'the note was dropped for a file that did not open')
+  assert.deepEqual(calls.argsOf('setActivePath').at(-1), ['X.md'])
+})
+
+test('E112 — a note, a book and Memoir each take the pane back from the preview', async () => {
+  {
+    const { got, preview } = await bootPreview()
+    got.treeHost.openNote('pics/a.png')
+    await drain()
+    got.treeHost.openNote('N.md')
+    await drain()
+    assert.ok(preview.has('cancelOpen'), 'the note did not cancel an in-flight preview')
+    assert.equal(preview.log.at(-1), 'close', 'the note opened under a preview that stayed up')
+  }
+  {
+    const { got, preview, reader } = await bootPreview()
+    got.treeHost.openNote('pics/a.png')
+    await drain()
+    got.treeHost.openNote('B.epub')
+    await drain()
+    assert.ok(reader.log.includes('open B.epub'))
+    assert.equal(preview.log.at(-1), 'close', 'the book opened under a preview that stayed up')
+  }
+  {
+    const { got, preview, apply, tabs } = await bootPreview()
+    await apply(vaultInfo())
+    got.treeHost.openNote('pics/a.mp4')
+    await drain()
+    got.chromeDeps.selectTab('memoir')
+    await drain()
+    assert.ok(preview.has('hide'), 'Memoir left the preview playing behind it')
+    assert.equal(preview.st.path, 'pics/a.mp4', 'Memoir forgot what the note tab holds')
+    // Back to the note tab: the file reopens through the one route.
+    preview.log.length = 0
+    got.chromeDeps.selectTab('note')
+    await drain()
+    assert.deepEqual(preview.log.filter((x) => x.startsWith('open ')), ['open pics/a.mp4'])
+    assert.equal(tabs.st.path, 'pics/a.mp4')
+  }
+})
+
+test('E112 — rename keeps an attachment\'s extension in its on-disk case', async () => {
+  const { calls, got } = await bootPreview({
+    'tree:beginRename': () => ({ closed: false }),
+    './inline-edit:displayName': (a) => baseOf(a[0]).replace(/\.md$/i, ''),
+  })
+  const opened = (path) => {
+    calls.clear()
+    got.treeHost.onRenameRequest(path, false)
+    const o = calls.argsOf('beginRename')[0][1]
+    return [o.initial, o.suffix]
+  }
+  assert.deepEqual(opened('pics/Photo.PNG'), ['Photo', '.PNG'])
+  assert.deepEqual(opened('a.b.tar.gz'), ['a.b.tar', '.gz'])
+  assert.deepEqual(opened('LICENSE'), ['LICENSE', ''])
+  assert.deepEqual(opened('.hidden'), ['.hidden', ''])
+  // Notes and folders are as they were.
+  assert.deepEqual(opened('N.md'), ['N', '.md'])
+})
+
+test('E112 — with no row to host it, an attachment\'s rename falls back to a "Rename file" prompt', async () => {
+  let editor = null
+  const { got } = await bootPreview({
+    'tree:beginRename': () => null,
+    './inline-edit:attachNameEditor': (a) => { editor = a[1]; return { focus() {} } },
+  })
+  const g = globalThis
+  const saved = g.document
+  const doc = new ADocument()
+  doc.body = doc.createElement('body')
+  AElement.prototype.appendChild ??= function (n) { this.append(n); return n }
+  g.document = doc
+  try {
+    got.treeHost.onRenameRequest('pics/Photo.PNG', false)
+    assert.ok(editor, 'no name field opened')
+    assert.equal(editor.initial, 'Photo')
+    assert.equal(editor.suffix, '.PNG')
+    assert.ok(doc.body.descendants().some((e) => e.textContent === 'Rename file'), 'the prompt does not say "Rename file"')
+  } finally {
+    g.document = saved
+  }
+})
+
+test('E112 — a renamed or moved attachment, or its folder, keeps the preview on it', async () => {
+  const { got, preview, tabs, calls } = await bootPreview({
+    './ipc:renameEntry': (a) => Promise.resolve({ path: a[0].replace(/[^/]*$/, a[1]), epoch: 2 }),
+    './ipc:moveEntry': (a) => Promise.resolve({ path: a[1] + '/' + baseOf(a[0]), epoch: 2 }),
+    'tree:beginRename': () => ({ closed: false }),
+  })
+  got.treeHost.openNote('pics/a.png')
+  await drain()
+
+  calls.clear()
+  got.treeHost.onRenameRequest('pics/a.png', false)
+  await calls.argsOf('beginRename')[0][1].onCommit('b.png')
+  assert.ok(preview.has('adopt pics/b.png'), 'the preview lost the renamed file')
+  assert.equal(tabs.st.path, 'pics/b.png')
+  assert.deepEqual(calls.argsOf('patchUi').filter((a) => 'lastNote' in a[0]).at(-1), [{ lastNote: 'pics/b.png' }])
+
+  calls.clear()
+  got.treeHost.onRenameRequest('pics', true)
+  await calls.argsOf('beginRename')[0][1].onCommit('img')
+  assert.ok(preview.has('adopt img/b.png'), 'the preview lost a file inside the renamed folder')
+
+  got.treeHost.onMoveRequest([{ path: 'img/b.png', isDir: false }], 'Dest')
+  await drain()
+  assert.ok(preview.has('adopt Dest/b.png'), 'the preview lost the moved file')
+  assert.equal(tabs.st.path, 'Dest/b.png')
+})
+
+test('E112 — deleting the previewed file, or its folder, closes the preview and empties the tab', async () => {
+  for (const [target, isDir] of [['pics/a.png', false], ['pics', true]]) {
+    const { got, preview, tabs, calls } = await bootPreview({
+      './modal:openModal': () => Promise.resolve('delete'),
+      './ipc:deleteEntry': () => Promise.resolve({ epoch: 2 }),
+    })
+    got.treeHost.openNote('pics/a.png')
+    await drain()
+    calls.clear()
+    got.treeHost.onDeleteRequest(target, isDir)
+    await drain()
+    assert.deepEqual(calls.argsOf('deleteEntry'), [[target, false]])
+    assert.ok(preview.has('close'), `deleting ${target} left the preview up`)
+    assert.equal(tabs.st.path, null, `deleting ${target} left its name on the tab`)
+    assert.deepEqual(calls.argsOf('patchUi').filter((a) => 'lastNote' in a[0]).at(-1), [{ lastNote: null }])
+  }
+  // Another file's delete leaves it alone.
+  const { got, preview } = await bootPreview({
+    './modal:openModal': () => Promise.resolve('delete'),
+    './ipc:deleteEntry': () => Promise.resolve({ epoch: 2 }),
+  })
+  got.treeHost.openNote('pics/a.png')
+  await drain()
+  got.treeHost.onDeleteRequest('pics/ab.png', false)
+  await drain()
+  assert.equal(preview.has('close'), false, 'a sibling\'s delete closed the preview')
+})
+
+test('E112 — the previewed file vanishing from the tree marks it lost, and nothing else does', async () => {
+  const { got, preview, calls } = await bootPreview()
+  got.treeHost.openNote('pics/a.png')
+  await drain()
+  calls.clear()
+  got.treeHost.onActiveVanished('other.png')
+  assert.equal(preview.has('lost'), false)
+  got.treeHost.onActiveVanished('pics')
+  assert.ok(preview.has('lost'))
+  assert.deepEqual(calls.argsOf('patchUi').at(-1), [{ lastNote: null }])
+  assert.equal(calls.countOf('markDetached'), 0)
+})
+
+test('E112 — a vault switch resets the preview', async () => {
+  let barDeps = null
+  const { preview, got } = await bootPreview({
+    './vaultbar:createVaultBar': (a) => { barDeps = a[0]; return new Proxy({}, { get: () => () => undefined }) },
+  })
+  got.treeHost.openNote('pics/a.png')
+  await drain()
+  await barDeps.releaseVault('switch')
+  assert.ok(preview.has('reset'), 'the outgoing vault\'s file stayed in the preview')
+})
+
+/* ═══ E112 — an abandoned read gives the open document its claim back ═════ */
+
+/** The note `a.md` is open in the editor, and `onPathChanged` patches its
+ *  `lastNote` as the real editor does.  Commands 28 and 30 claim
+ *  `AppState.open_note` when their read lands, so every open that is then
+ *  abandoned must re-send the page's own `lastNote` and flush it. */
+async function bootWithNote(extra = {}, preview, reader) {
+  let cur = null
+  let g = null
+  const booted = await bootPreview({
+    './editor:currentPath': () => cur,
+    './editor:openNote': (a) => { cur = a[0]; g.hooks.onPathChanged(a[0]); return Promise.resolve({ ok: true, path: a[0] }) },
+    './editor:showEmpty': () => { cur = null; g.hooks.onEmpty() },
+    ...(reader ? { './reader:mountReader': () => reader.reader } : {}),
+    ...extra,
+  }, preview)
+  g = booted.got
+  await booted.apply(vaultInfo())
+  g.treeHost.openNote('a.md')
+  await drain()
+  booted.calls.clear()
+  return booted
+}
+
+/** What reached Rust after the abandoned open: the `lastNote` patches, and
+ *  whether a flush followed the last of them. */
+function reasserted(calls) {
+  const seq = calls.log.filter((c) => c.name === 'flushUi' || (c.name === 'patchUi' && 'lastNote' in c.args[0]))
+  const last = seq.findLastIndex((c) => c.name === 'patchUi')
+  return { lastNote: last < 0 ? 'none' : seq[last].args[0].lastNote, flushed: seq.slice(last + 1).some((c) => c.name === 'flushUi') }
+}
+
+test('E112 — a preview read abandoned for a note, or one that fails, re-sends the open note as lastNote and flushes it', async () => {
+  const quiet = console.error
+  console.error = () => {}
+  try {
+    // A whole-file read in flight, then a click back on the note: the read
+    // lands late (stale) after the note opened.
+    {
+      let land
+      const { got, calls } = await bootWithNote({}, fakePreview(() => new Promise((r) => { land = r })))
+      got.treeHost.openNote('clip.mp4')
+      await drain()
+      got.treeHost.openNote('a.md')
+      await drain()
+      calls.clear()
+      land(false)
+      await drain()
+      assert.deepEqual(reasserted(calls), { lastNote: 'a.md', flushed: true },
+        'a cancelled preview read kept the claim it took when it landed')
+    }
+    // The head read claimed and the whole read failed: the note stays.
+    {
+      const { got, calls } = await bootWithNote({}, fakePreview(() => Promise.resolve(false)))
+      got.treeHost.openNote('big.zip')
+      await drain()
+      assert.deepEqual(reasserted(calls), { lastNote: 'a.md', flushed: true },
+        'a failed preview left the claim on the file while the editor holds a.md')
+    }
+    // The read succeeded but the note could not be written before the swap.
+    {
+      let dirty = false
+      const p = fakePreview(() => { dirty = true; return Promise.resolve(true) })
+      const { got, calls } = await bootWithNote({ './editor:isDirty': () => dirty }, p)
+      got.treeHost.openNote('pics/a.png')
+      await drain()
+      assert.ok(p.has('close'), 'fixture: the refused flush did not close the preview')
+      assert.deepEqual(reasserted(calls), { lastNote: 'a.md', flushed: true },
+        'a preview closed for a refused flush left the claim on the file')
+    }
+    // A vault switch under the read: nothing is filed under the next vault.
+    {
+      let land
+      let barDeps = null
+      const { got, calls } = await bootWithNote({
+        './vaultbar:createVaultBar': (a) => { barDeps = a[0]; return new Proxy({}, { get: () => () => undefined }) },
+      }, fakePreview(() => new Promise((r) => { land = r })))
+      got.treeHost.openNote('clip.mp4')
+      await drain()
+      await barDeps.releaseVault('switch')
+      calls.clear()
+      land(false)
+      await drain()
+      assert.equal(reasserted(calls).lastNote, 'none', 'an open abandoned by a vault switch patched lastNote')
+    }
+  } finally {
+    console.error = quiet
+  }
+})
+
+test('E108 — a book read that is abandoned or fails re-sends the open note as lastNote, the same way', async () => {
+  const quiet = console.error
+  console.error = () => {}
+  try {
+    {
+      let land
+      const r = fakeReader({ path: null, visible: false }, () => new Promise((res) => { land = res }))
+      const { got, calls } = await bootWithNote({}, undefined, r)
+      got.treeHost.openNote('B.epub')
+      await drain()
+      got.treeHost.openNote('a.md')
+      await drain()
+      calls.clear()
+      land(false)
+      await drain()
+      assert.deepEqual(reasserted(calls), { lastNote: 'a.md', flushed: true },
+        'a cancelled book read kept the claim it took when it landed')
+    }
+    {
+      // read_book succeeded (and claimed), the EPUB did not parse.
+      const r = fakeReader({ path: null, visible: false }, () => Promise.resolve(false))
+      const { got, calls } = await bootWithNote({}, undefined, r)
+      got.treeHost.openNote('B.epub')
+      await drain()
+      assert.deepEqual(reasserted(calls), { lastNote: 'a.md', flushed: true },
+        'a book that failed to open left the claim on it while the editor holds a.md')
+    }
+  } finally {
+    console.error = quiet
+  }
+})
+
+/* ═══ E112 — the note tab's hidden preview across a Memoir visit ══════════ */
+
+test('E112 — a previewed file gone while on Memoir: back on the note tab, the tab empties and is the active one', async () => {
+  let gone = false
+  const p = fakePreview((path) => Promise.resolve(!(gone && path === 'notes.txt')))
+  const { got, apply, tabs, calls, preview } = await bootPreview({}, p)
+  await apply(vaultInfo())
+  got.treeHost.openNote('notes.txt')
+  await drain()
+  got.chromeDeps.selectTab('memoir')
+  await drain()
+  assert.equal(tabs.st.active, 'memoir')
+  gone = true
+  calls.clear()
+  got.chromeDeps.selectTab('note')
+  await drain()
+  assert.deepEqual({ active: tabs.st.active, path: tabs.st.path, previewPath: preview.st.path },
+    { active: 'note', path: null, previewPath: null },
+    'the note tab came back blank under a lit Memoir tab, still naming the deleted file')
+  assert.deepEqual(calls.argsOf('patchUi').filter((a) => 'lastNote' in a[0]).at(-1), [{ lastNote: null }],
+    'the deleted file would be restored at the next launch')
+})
+
+test('E112 — a vault re-apply while on Memoir keeps the hidden preview (or book) on the note tab', async () => {
+  {
+    const { got, apply, tabs, preview } = await bootPreview()
+    await apply(vaultInfo())
+    got.treeHost.openNote('pics/a.png.txt')
+    await drain()
+    got.chromeDeps.selectTab('memoir')
+    await drain()
+    await apply(vaultInfo({ lastNote: 'pics/a.png.txt' }))
+    assert.equal(tabs.st.path, 'pics/a.png.txt', 'a rescan dropped the hidden preview from the note tab')
+    preview.log.length = 0
+    got.chromeDeps.selectTab('note')
+    await drain()
+    assert.deepEqual(preview.log.filter((x) => x.startsWith('open ')), ['open pics/a.png.txt'])
+    assert.equal(tabs.st.active, 'note')
+  }
+  {
+    const r = fakeReader({ path: 'B.epub', visible: false })
+    const { apply, tabs } = await bootPreview({ './reader:mountReader': () => r.reader })
+    tabs.tabs.setNote('B.epub')
+    await apply(vaultInfo({ lastNote: 'B.epub' }))
+    assert.equal(tabs.st.path, 'B.epub', 'a rescan dropped the hidden book from the note tab')
+  }
+})

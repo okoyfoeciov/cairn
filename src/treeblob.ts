@@ -8,7 +8,8 @@
  * and is never materialised as 50,000 JS objects; a decoder that allocates per
  * node throws the ruling away.  What `adopt()` allocates is a fixed, N-
  * independent count of objects: one `TreeBlob`, six typed-array VIEWS onto the
- * caller's buffer (no copy), and one bounded name cache.  Nothing else, ever.
+ * caller's buffer (no copy), one bounded name cache and the two bounded caches
+ * of an attachment's split name (E112).  Nothing else, ever.
  *
  * The header's `flags` are read here: bit 0 is the 50,000-node cap and bit 1 is
  * the 255-depth cap (§3.3).  They also surface on `VaultInfo` as `truncated` and
@@ -42,12 +43,15 @@
  *     therefore restores the wrong folder's expansion.
  *   - `kind` bit 3 is `KIND_BOOK`; bits 4..7 carry the book extension's
  *     ASCII case and are zero for every note.  A folder's bits 1..2 are zero.
+ *     An attachment (E112) is EXACTLY `KIND_ATTACHMENT`, nothing else set.
  *     Unknown combinations are rejected rather than silently misread.
  *
  * The whole validation is integer work over already-decoded typed arrays: five
  * O(N) passes, no allocation, no string work.  Measured cost is reported in the
  * conformance note at the foot of this file.
  */
+
+import { splitExt } from './inline-edit'
 
 /** `"NTB1"` little-endian — core/src/tree.rs `MAGIC`. */
 export const MAGIC = 0x3142_544e
@@ -65,6 +69,11 @@ export const KIND_EXT_UPPER_D = 1 << 2
 /** `kind` bit 3 — an EPUB book (§0.55 E108).  Its `names` entry is the display
  *  stem, `.epub` stripped; bits 4..7 carry the four letters' case for `extOf`. */
 export const KIND_BOOK = 1 << 3
+/** E112 — any other regular file, EXACTLY this byte (bits 0..6 zero).  Its
+ *  `names` entry is the FULL on-disk name: an arbitrary extension does not fit
+ *  in the spare bits the way `.md`/`.epub`'s case does.  Bit 7 without
+ *  `KIND_BOOK` was a reserved bit before, so an older reader refuses it. */
+export const KIND_ATTACHMENT = 1 << 7
 
 /**
  * A note's extension as it is on disk, indexed by `(kind >> 1) & 3`.  `names`
@@ -137,14 +146,20 @@ export class TreeBlob {
   readonly depth: Uint8Array
   /** bit0 = is_directory; bits 1..2 = a note's extension case; bit3 = an EPUB
    *  book; bits 4..7 = a book's four-letter `.epub` case mask (`extOf`).  The
-   *  high nibble is zero for notes and folders. */
+   *  high nibble is zero for notes and folders; an attachment is exactly
+   *  `KIND_ATTACHMENT`. */
   readonly kind: Uint8Array
-  /** Concatenated UTF-8 DISPLAY names — a file's trailing `.md`/`.epub` is
-   *  stripped; folders keep their names. */
+  /** Concatenated UTF-8 names — a note's trailing `.md` and a book's `.epub`
+   *  are stripped; folders and attachments keep their full names. */
   readonly names: Uint8Array
 
   /** node index -> decoded name.  Hard-capped at NAME_CACHE_MAX (§3.2). */
   private readonly nameCache = new Map<number, string>()
+  /** E112: an attachment's basename and lowercased extension, split once.
+   *  Filled together, capped and cleared like `nameCache`, so the row paint
+   *  path never re-splits a name it has already drawn. */
+  private readonly stemCache = new Map<number, string>()
+  private readonly tagCache = new Map<number, string>()
 
   constructor(buffer: ArrayBuffer) {
     if (!(buffer instanceof ArrayBuffer)) {
@@ -233,9 +248,14 @@ export class TreeBlob {
     return (this.kind[i]! & KIND_BOOK) !== 0
   }
 
+  /** E112 — any other file: `kind` is exactly `KIND_ATTACHMENT`. */
+  isAttachment(i: number): boolean {
+    return this.kind[i] === KIND_ATTACHMENT
+  }
+
   /**
-   * The DISPLAY name — a note's `.md` and a book's `.epub` are already stripped
-   * by Rust.
+   * The name `names` holds — a note's `.md` and a book's `.epub` are already
+   * stripped by Rust; an attachment's is its full on-disk name.
    * Cached; the cache is dropped wholesale at NAME_CACHE_MAX (§3.2).
    */
   nameOf(i: number): string {
@@ -248,13 +268,49 @@ export class TreeBlob {
   }
 
   /**
+   * The row title (E112): Obsidian's `basename`.  An attachment's name loses
+   * its last extension by `splitExt`'s rule (`a.b.c` -> `a.b`; `README` and
+   * `x.` keep theirs whole); every other node is `nameOf`, which is already
+   * its title.
+   */
+  stemOf(i: number): string {
+    if (!this.isAttachment(i)) return this.nameOf(i)
+    const hit = this.stemCache.get(i)
+    return hit !== undefined ? hit : this.split(i)[0]
+  }
+
+  /**
+   * The extension tag (E112): an attachment's extension lowercased, no dot —
+   * Obsidian's `file.extension` — `''` when it has none and for every other
+   * node, which draws no tag.
+   */
+  tagOf(i: number): string {
+    if (!this.isAttachment(i)) return ''
+    const hit = this.tagCache.get(i)
+    return hit !== undefined ? hit : this.split(i)[1]
+  }
+
+  private split(i: number): [string, string] {
+    if (this.stemCache.size >= NAME_CACHE_MAX) {
+      this.stemCache.clear()
+      this.tagCache.clear()
+    }
+    const { stem, ext } = splitExt(this.nameOf(i))
+    const tag = ext.toLowerCase()
+    this.stemCache.set(i, stem)
+    this.tagCache.set(i, tag)
+    return [stem, tag]
+  }
+
+  /**
    * A file's extension exactly as it is on disk (`.md`, `.MD`, `.epub`,
-   * `.EPUB`, …); `''` for a folder.  A book's four-letter case is the high
-   * nibble of `kind`; a note's is bits 1..2 (§3.6, E108).
+   * `.EPUB`, …); `''` for a folder and for an attachment, whose `names` entry
+   * already carries it.  A book's four-letter case is the high nibble of
+   * `kind`; a note's is bits 1..2 (§3.6, E108).
    */
   extOf(i: number): string {
     const k = this.kind[i]!
-    if ((k & KIND_DIR) !== 0) return ''
+    if ((k & KIND_DIR) !== 0 || k === KIND_ATTACHMENT) return ''
     if ((k & KIND_BOOK) !== 0) {
       const m = (k >> 4) & 0xf
       return (
@@ -271,8 +327,9 @@ export class TreeBlob {
   /**
    * Vault-relative, '/'-separated, no leading slash (§1.1 `VaultPath`).
    *
-   * `names` holds display names, so a FILE gets its extension back here, in
-   * its on-disk case (`extOf`).  A folder path is the key `expandedPaths` is
+   * `names` holds display names, so a note or a book gets its extension back
+   * here, in its on-disk case (`extOf`); an attachment's name is already whole
+   * and `extOf` is `''` for it (E112).  A folder path is the key `expandedPaths` is
    * keyed on (§3.4), which is why this must never append anything to a
    * directory.
    */
@@ -317,6 +374,10 @@ export class TreeBlob {
    *   2. otherwise the note in the SAME FOLDER as `fromPath` wins (Obsidian's
    *      `getFirstLinkpathDest` takes the source path for this reason),
    *   3. then the shallowest path, then lexicographic.
+   *
+   * E112: AN ATTACHMENT IS NEVER A HIT.  `[[photo.png]]` stays a link to a
+   * missing note, and an extensionless `Foo` — whose full name is the same
+   * byte run as the note `Foo`'s stem — cannot take `[[Foo]]` from `Foo.md`.
    */
   resolveLink(target: string, fromPath: string | null): string | null {
     const t = target.trim()
@@ -332,7 +393,7 @@ export class TreeBlob {
 
     const hits: number[] = []
     for (let i = 0; i < this.n; i++) {
-      if (this.isDir(i)) continue
+      if (this.isDir(i) || this.isAttachment(i)) continue
       const a = this.nameOff[i]!
       if (this.nameOff[i + 1]! - a !== want.length) continue
       let ok = true
@@ -380,8 +441,15 @@ export class TreeBlob {
     return this.nameCache.size
   }
 
+  /** Test/diagnostic hook: how many attachment names are currently split. */
+  get splitCacheSize(): number {
+    return this.stemCache.size
+  }
+
   clearNameCache(): void {
     this.nameCache.clear()
+    this.stemCache.clear()
+    this.tagCache.clear()
   }
 
   /**
@@ -405,8 +473,9 @@ export class TreeBlob {
       // depth is what restore()'s ancestor stack is addressed by.
       const d = p < 0 ? 0 : depth[p]! + 1
       if (depth[i] !== d) bad('depth[' + i + '] = ' + depth[i] + ', expected ' + d)
-      // §3.2: bits 4..7 are the BOOK extension case and MUST be 0 otherwise.
-      // A folder has no extension and no book bit; a book has no note bits.
+      // §3.2: bits 4..7 are the BOOK extension case and MUST be 0 otherwise —
+      // except an attachment, which is exactly 0x80 (E112).  A folder has no
+      // extension and no book bit; a book has no note bits.
       const k = kind[i]!
       if (
         (k & KIND_DIR) !== 0 &&
@@ -414,7 +483,8 @@ export class TreeBlob {
       ) {
         bad('kind[' + i + '] = ' + k + ' marks a folder as a file')
       }
-      if ((k & 0xf0) !== 0 && (k & KIND_BOOK) === 0) {
+      // E112: an attachment is the ONE high-bit value without the book flag.
+      if ((k & 0xf0) !== 0 && (k & KIND_BOOK) === 0 && k !== KIND_ATTACHMENT) {
         bad('kind[' + i + '] = ' + k + ' sets a reserved bit')
       }
       if ((k & KIND_BOOK) !== 0 && (k & (KIND_EXT_UPPER_M | KIND_EXT_UPPER_D)) !== 0) {

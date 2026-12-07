@@ -691,11 +691,12 @@ fn worker_main(job: Arc<Job>) {
                 continue;
             }
             let abs = job.snapshot.root.join(&*entry.rel);
-            let Ok(mut file) = std::fs::File::open(&abs) else {
-                job.skipped.fetch_add(1, Ordering::Relaxed);   // deleted between snapshot and scan
+            // deleted, or swapped for a FIFO or a symlink, between snapshot and scan
+            let Ok((mut file, md)) = crate::fsops::open_regular(&abs) else {
+                job.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             };
-            if file.metadata().map(|m| m.len()).unwrap_or(0) > MAX_SCAN_BYTES {
+            if md.len() > MAX_SCAN_BYTES {
                 job.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
@@ -1298,8 +1299,9 @@ distinct cases:
 
 **During a search.** The job holds an `Arc` to an immutable snapshot, so the path list cannot change
 underneath it. Per file:
-* **Deleted** → `File::open` returns `NotFound` → `search_file` returns `Err` → `skipped += 1`, move
-  on. No error surfaces to the user; the count line's ` · N skipped` suffix is the only trace.
+* **Deleted, or swapped for a FIFO or a symlink** → the open (`fsops::open_regular`: `O_NONBLOCK |
+  O_NOFOLLOW`, a regular file on the handle) fails → `skipped += 1`, move on. No error surfaces to
+  the user; the count line's ` · N skipped` suffix is the only trace.
 * **Modified** → read with ordinary `read()` calls (memory maps are off, §2.4), so the worst outcome
   is a snippet that is a few milliseconds stale. No `SIGBUS`, no torn mapping, no crash.
 * **Created** → not in this snapshot; it will appear on the next search.

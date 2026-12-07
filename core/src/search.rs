@@ -844,24 +844,26 @@ fn worker_main(job: &Arc<Job>) {
             // The length comes from the OPEN FILE, not from `entry.size`, and
             // that is not a preference: `NoteEntry.size` is always 0 (tree.rs —
             // `Node` is 24 bytes by gate G1 and the snapshot build does no I/O),
-            // so testing it would let every note through.  `File::open` +
-            // `fstat` is the same open `search_path` would have done plus one
-            // cheap `fstat`, and it is the only place the size is knowable
-            // without a second `stat` per file across the whole vault.  The
-            // `entry.size` test is kept in front of it as a free short-circuit
-            // for the day the walker does fill the field in.
+            // so testing it would let every note through.  The open + `fstat`
+            // is the same open `search_path` would have done plus one cheap
+            // `fstat`, and it is the only place the size is knowable without a
+            // second `stat` per file across the whole vault.  The `entry.size`
+            // test is kept in front of it as a free short-circuit for the day
+            // the walker does fill the field in.
             if u64::from(entry.size) > MAX_SCAN_BYTES {
                 job.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
 
+            // The snapshot can be one repair behind the disk: a note deleted,
+            // or swapped for a FIFO (which would park this worker) or a symlink
+            // (whose target is outside the vault), is skipped.
             let abs = job.snapshot.root.join(&*entry.rel);
-            let Ok(mut file) = std::fs::File::open(&abs) else {
-                // Deleted between the snapshot and the scan.
+            let Ok((mut file, md)) = crate::fsops::open_regular(&abs) else {
                 job.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             };
-            if file.metadata().map(|m| m.len()).unwrap_or(0) > MAX_SCAN_BYTES {
+            if md.len() > MAX_SCAN_BYTES {
                 job.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
@@ -1429,29 +1431,46 @@ pub fn cancel(state: &SearchState, generation: u64) {
 /// successful search produced, so it is unreachable in practice, and a
 /// structured error here has no `VaultError` variant to land in (§1.5 is closed).
 ///
+/// This is the form for a caller holding only a root (`tests/search_int.rs`).
+/// The command itself resolves through the arena and calls [`expand_at`]
+/// (`app::search_expand`, §0.60 E113), because joining `rel` onto the root
+/// follows a symlink the user made in the vault.
+///
 /// # Errors
 /// `InvalidPath` when `rel` is not a vault-relative note path.  That check is
 /// this module's own, minimal one; see [`safe_rel`].
 pub fn expand(root: &Path, query: &str, rel: &str) -> Result<Vec<Snippet>, VaultError> {
     let abs = safe_rel(root, rel)?;
+    Ok(expand_at(&abs, query))
+}
+
+/// [`expand`]'s grep of a path the caller already resolved.  The file is opened
+/// ONCE, through `fsops::open_regular` (a FIFO or symlink swapped in after the
+/// walk is refused), and every check after that runs on the handle, never on
+/// the path again.  Anything that is not a readable regular file is `[]`.
+#[must_use]
+pub fn expand_at(abs: &Path, query: &str) -> Vec<Snippet> {
+    let Ok((mut file, _)) = crate::fsops::open_regular(abs) else {
+        return Vec::new();
+    };
     // §8b: a filename hit on a secrets note must not expand into snippets —
-    // the content scan never saw it, so there is nothing to expand.
-    if let Ok(mut f) = std::fs::File::open(&abs) {
-        if file_is_secret(&mut f) {
-            return Ok(Vec::new());
-        }
+    // the content scan never saw it, so there is nothing to expand.  The check
+    // rewinds the handle, so the grep below sees the whole file.
+    if file_is_secret(&mut file) {
+        return Vec::new();
     }
     let parsed = parse(query);
     let Ok(m) = build_matchers(&parsed) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
 
     let job = Job {
         gen: 0,
         generation: Arc::new(AtomicU64::new(0)),
         cancelled: Arc::new(AtomicBool::new(false)),
+        // The sink reads only `m`; there is no snapshot behind one file.
         snapshot: Arc::new(VaultSnapshot {
-            root: root.to_path_buf(),
+            root: PathBuf::new(),
             files: Vec::new(),
             epoch: 0,
         }),
@@ -1474,18 +1493,18 @@ pub fn expand(root: &Path, query: &str, rel: &str) -> Result<Vec<Snippet>, Vault
         seen_mask: 0,
     };
     if build_searcher()
-        .search_path(&job.m.any, &abs, &mut sink)
+        .search_file(&job.m.any, &file, &mut sink)
         .is_err()
     {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let mut snippets = sink.snippets;
     snippets.sort_by_key(|(s, toks)| (u8::MAX - *toks, s.line));
-    Ok(snippets.into_iter().map(|(s, _)| s).collect())
+    snippets.into_iter().map(|(s, _)| s).collect()
 }
 
-/// The traversal guard for the ONE path search resolves that did not come out of
-/// a snapshot (§7.3 case 13).
+/// The traversal guard for [`expand`], the one search path that does not come
+/// out of a snapshot or the arena (§7.3 case 13).
 ///
 /// `path::validate_rel_for_lookup` (owner 02) is the rule, and it is a DIFFERENT
 /// function from `validate_name` (M52) — a name that must be REJECTED on

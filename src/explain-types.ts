@@ -83,7 +83,8 @@ export type ExplainPanelDeps = ExplainHooks &
   ExplainShellDeps & {
     /** Test seam; defaults to the global `fetch`. */
     fetch?: typeof fetch
-    /** Test seam; defaults to `(url) => new Audio(url)`. */
+    /** Test seam, given the badge's MW URL; defaults to playing it through
+     *  main's clip route (`clipUrl`). */
     audio?: (url: string) => HTMLAudioElement
   }
 

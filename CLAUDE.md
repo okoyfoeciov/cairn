@@ -21,10 +21,14 @@ there is currently NO pixel gate, only G9's box edges).
 ## 1. Where things are
 
 **Shell** (`electron-shell/`)
-- `app-main.mjs` — the main process: window creation, `cairn:invoke` dispatch, the six
-  shell-owned commands (`pick_vault`, `open_external`, `copy_text`, `read_text`, `copy_image`,
-  `import_epub`), the §1.6 close handshake, the `CAIRN_*` harness probes, and the explicit
-  application menu (no reload roles).
+- `app-main.mjs` — the main process: window creation (it loads `app://cairn/index.html`),
+  `cairn:invoke` dispatch, the six shell-owned commands (`pick_vault`, `open_external`,
+  `copy_text`, `read_text`, `copy_image`, `import_epub`), the §1.6 close handshake, the `CAIRN_*`
+  harness probes, and the explicit application menu (no reload roles).
+- `confine.mjs` — §0.60 E113: the `app://cairn` handler, the ai-service CORS hook and the
+  `open_vault` gate; §0.61 E114: the egress rule and its levers; §0.63 E116: the clip route and
+  fetch; §0.62 E115: `open_external`'s gesture check. It has no `electron` import, so
+  `tests/frontend/confine.test.mjs` runs its rules under plain node.
 - `preload.cjs` — the `window.cairn` bridge. `native.mjs` — the addon loader and command map.
 - `build-native.mjs` / `build-app.mjs` — the two builds; both are also the gates for "does it build".
 - `*.test.mjs` — real-engine suites. They need `cairn.node` and `electron-shell/app/` built, and a
@@ -40,6 +44,7 @@ cross-module flows, owns nothing else. `editor.ts`, `livepreview.ts`, `propertie
 `totp.ts`, `secrets.ts`, `memoir.ts` are the editor surface; `epub.ts` is the EPUB container and
 `reader.ts` its surface; `explain.ts` is the reader's click-to-explain band, with `explain-thread.ts`
 (one half of the band), `explain-render.ts` (its DOM) and `bookpick.ts` (the word and the passage).
+`preview.ts` (with `styles/preview.css`) is the simple preview of a non-markdown file (E112).
 `tree.ts` / `treeblob.ts`, `search.ts`, `chrome.ts`, `tabstrip.ts`, `vaultbar.ts`, `menu.ts`,
 `modal.ts`, `inline-edit.ts`, `icons.ts`, `state.ts`, `note_frame.js` (the §2 decoder).
 
@@ -102,7 +107,9 @@ emulation is not a rasterisation scale.
 | Do not infer identity | Never infer identity, ownership or affiliation from a path, hostname, git config or login name. |
 | Mouse, never a trackpad | Trackpad scroll feel is out of scope. |
 | No memory or size goals | Retired by user ruling; optimise later. |
-| IPC table closed at 29 | The six shell-owned commands are `pick_vault`, `open_external`, `copy_text`, `read_text`, `copy_image`, `import_epub`. `open_external`'s http/https/mailto allowlist is enforced in the MAIN process and is a ruling, not an accident. |
+| IPC table closed at 30 | Command 30 is `read_file` (E112), an addon command. The six shell-owned commands are `pick_vault`, `open_external`, `copy_text`, `read_text`, `copy_image`, `import_epub`. `open_external`'s http/https/mailto allowlist is enforced in the MAIN process and is a ruling, not an accident. |
+| Renderer confinement (E113) | The page is `app://cairn/index.html`, served only from `electron-shell/app`'s realpath; `file:` is refused; `open_vault` takes only a picked, recent, already-opened or `CAIRN_VAULT` root; main adds CORS headers for ai-service's three page routes only. Not a CSP: B12 stands. Void if K6 ever puts Node in the page. |
+| Egress: ai-service only (E114) | Main cancels every request from the page except http to ai-service's three routes; a SharedWorker switch, FedCM turned off (`--disable-features=FedCm`), a WebRTC UDP policy, a dead proxy and host-resolver rules close what that hook cannot see. A feature that needs the network must be added to the list. One exception: main itself fetches Merriam-Webster's pronunciation clips (E116). `open_external` still sends, only right after a real click or key press (E115). |
 | No inert controls | §9 E4. The one recorded exception: `Show in Finder` on Linux errors by ruling, because the fix was cancelled. |
 | Deliberate behaviours | Fixed non-closable tabs (Mod-1/Mod-2); maximized launch except under `--pixeltest`/headless; global transition ban with named exemptions; collapse-all removed; a network vault has no refresh (never draw its banner while `watching` is true); a clicked bare url does not navigate; a wikilink to a missing note does nothing. |
 | User features that are NOT Obsidian's | The `totp` block, secret files (`cairn-type: secrets`), the Memoir journal page over the local ai-service at `127.0.0.1:8770`, EPUB entries with the in-house reader / Import EPUB move (`docs/CONTRACT.md §0.55 E108`), and the reader's click-to-explain band over the same ai-service, whose pronunciation badge is comart's, pixel for pixel (`§0.56 E109`). These are design, not transcription. |

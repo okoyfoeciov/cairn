@@ -100,6 +100,8 @@ class El {
     this.childNodes = []
     this.parentNode = null
     this.style = new Style()
+    // The drag ghost names its icon through `dataset` (icons.ts paints it).
+    this.dataset = {}
     this.listeners = new Map()
     this.text = ''
     // Settable by the test; this is the ONE value §3.3 sizes the pool from.
@@ -115,8 +117,10 @@ class El {
   }
   get textContent() {
     // §0.50 E98: a row's label is a child TEXT NODE now (the chevron sits before
-    // it), so textContent reads through the children the way the browser does.
-    return this.text + this.childNodes.map((c) => (c instanceof TextNode ? c.data : '')).join('')
+    // it), so textContent reads through the children the way the browser does —
+    // ELEMENT children included, so the extension tag's text (E112) is counted
+    // exactly where a real row would count it.
+    return this.text + this.childNodes.map((c) => c.textContent).join('')
   }
   set textContent(v) {
     this.text = String(v)
@@ -310,7 +314,7 @@ function buildBlob(spec, opts = {}) {
       names.push(nd.name)
       parent.push(parentIx)
       depth.push(d)
-      kind.push(nd.dir ? 1 : 0)
+      kind.push(nd.kind ?? (nd.dir ? 1 : 0))
       subtree.push(0)
       walk(nd.kids ?? [], me, d + 1)
     }
@@ -352,6 +356,9 @@ function buildBlob(spec, opts = {}) {
 
 const dir = (name, kids = []) => ({ name, dir: true, kids })
 const file = (name) => ({ name, dir: false, kids: [] })
+/** E112: an attachment — `kind` is exactly 0x80 and `name` is the FULL
+ *  on-disk name (nothing stripped, unlike a note's or a book's). */
+const att = (name) => ({ name, dir: false, kind: 0x80, kids: [] })
 
 /** A flat vault of `n` files at depth 0 — the virtualiser's worst case, since
  *  every node is visible. */
@@ -687,8 +694,17 @@ test('§0.50 E98 the chevron is an inline <svg class="chev"> child, ahead of the
     assert.equal(chev && String(chev.tagName).toLowerCase(), 'svg', r.textContent + ': first child is the chevron svg')
     assert.ok(chev.classList.contains('chev'), 'it carries the .chev class tree.css addresses')
     assert.equal(chev.childNodes[0].getAttribute('d'), 'm9 18 6-6-6-6', 'Lucide chevron-right, the literal --chev carried')
-    assert.equal(r.childNodes.length, 2, 'chevron + one text node, nothing else')
-    assert.equal(r.childNodes[1].textContent, r.textContent, 'the label is the text node, and textContent still reads as the name')
+    // E112: chevron, the extension tag, the label — nothing else.  The tag is
+    // a span AHEAD of the text node because tree.css floats it right, and a
+    // float only shortens the line it precedes (the ellipsis lands left of it).
+    assert.equal(r.childNodes.length, 3, 'chevron + tag span + one text node, nothing else')
+    const tag = r.childNodes[1]
+    assert.equal(String(tag.tagName).toLowerCase(), 'span', 'the tag is a span')
+    assert.equal(tag.className, 'tr-tag')
+    assert.equal(tag.getAttribute('aria-hidden'), 'true', 'the tag is decoration; the row is named by its label')
+    assert.equal(tag.childNodes.length, 1, 'the tag holds ONE text node, written through .data')
+    assert.equal(tag.textContent, '', 'a note or folder row carries an EMPTY tag')
+    assert.equal(r.childNodes[2].textContent, r.textContent, 'the label is the text node, and textContent still reads as the name')
   }
   m.tree.destroy()
 })
@@ -1985,6 +2001,297 @@ test('extension case: pathOf rebuilds each file\'s on-disk name; note case is bi
   assert.throws(() => B.adopt(withKind(buildBlob([dir('d')]), 0, 1 | EXT_D)), /folder as a file/)
   assert.throws(() => B.adopt(withKind(buildBlob([dir('d')]), 0, 1 | 0x08)), /folder as a file/)
   assert.throws(() => B.adopt(withKind(buildBlob([dir('d')]), 0, 1 | 0x10)), /folder as a file/)
+})
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ *  E112 — ATTACHMENTS.  Every other regular file is a fifth entry kind: `kind`
+ *  is EXACTLY 0x80 and `names` holds the FULL on-disk name.  The row draws
+ *  Obsidian's basename (the name without its last extension) and a tag with
+ *  the extension lowercased; links never reach one.
+ * ═════════════════════════════════════════════════════════════════════════ */
+
+const A = 0x80
+
+test('E112 attachment kind: exactly 0x80 decodes; every other high-bit spelling stays corruption', () => {
+  assert.equal(B.KIND_ATTACHMENT, 0x80)
+  const ok = B.adopt(withKind(buildBlob([file('a.png')]), 0, A))
+  assert.equal(ok.isAttachment(0), true)
+  assert.equal(ok.isDir(0), false)
+  assert.equal(ok.isBook(0), false)
+  // A note and a folder are not attachments.
+  const plain = B.adopt(buildBlob([dir('d', [file('n')])]))
+  assert.equal(plain.isAttachment(0), false)
+  assert.equal(plain.isAttachment(1), false)
+  // 0x88 is a BOOK whose `b` is upper case (bits 4..7 are its case), not an attachment.
+  const book = B.adopt(withKind(buildBlob([file('Mixed')]), 0, 0x08 | A))
+  assert.equal(book.isBook(0), true)
+  assert.equal(book.isAttachment(0), false)
+  assert.equal(book.pathOf(0), 'Mixed.epuB')
+
+  assert.throws(() => B.adopt(withKind(buildBlob([dir('d')]), 0, 1 | A)), /folder as a file/,
+    'an attachment bit on a folder is corruption')
+  for (const k of [A | EXT_M, A | EXT_D, A | EXT_M | EXT_D, A | 0x10, A | 0x40, 0x10, 0x20, 0x40, 0x90, 0xc0]) {
+    assert.throws(() => B.adopt(withKind(buildBlob([file('a')]), 0, k)), /reserved bit/,
+      'kind 0x' + k.toString(16) + ' must stay a reserved-bit rejection')
+  }
+})
+
+test('E112 attachment names: pathOf is the full name; stemOf/tagOf split at the LAST dot', () => {
+  const b = B.adopt(buildBlob([
+    dir('v1.2', [att('photo.PNG'), att('README'), att('a.b.c'), att('archive.tar.gz'), att('x.'), file('note')]),
+  ]))
+  const row = (i) => [b.nameOf(i), b.extOf(i), b.pathOf(i), b.stemOf(i), b.tagOf(i), b.isAttachment(i)]
+  assert.deepEqual(row(0), ['v1.2', '', 'v1.2', 'v1.2', '', false], 'a folder is never split, dot or not')
+  assert.deepEqual(row(1), ['photo.PNG', '', 'v1.2/photo.PNG', 'photo', 'png', true],
+    'the tag is the extension LOWERCASED; the path keeps the on-disk case')
+  assert.deepEqual(row(2), ['README', '', 'v1.2/README', 'README', '', true], 'no dot: no tag')
+  assert.deepEqual(row(3), ['a.b.c', '', 'v1.2/a.b.c', 'a.b', 'c', true])
+  assert.deepEqual(row(4), ['archive.tar.gz', '', 'v1.2/archive.tar.gz', 'archive.tar', 'gz', true])
+  assert.deepEqual(row(5), ['x.', '', 'v1.2/x.', 'x.', '', true], 'a trailing dot is not an extension')
+  assert.deepEqual(row(6), ['note', '.md', 'v1.2/note.md', 'note', '', false], 'a note: stem is the display name, no tag')
+
+  const bk = B.adopt(withKind(buildBlob([file('Book')]), 0, 0x08))
+  assert.equal(bk.stemOf(0), 'Book')
+  assert.equal(bk.tagOf(0), '', 'a book draws no tag')
+})
+
+test('E112 stemOf/tagOf are cached, and every cache stays under NAME_CACHE_MAX', () => {
+  const spec = []
+  for (let i = 0; i < 3000; i++) spec.push(att('f-' + String(i).padStart(5, '0') + '.png'))
+  const b = B.adopt(buildBlob(spec))
+  for (let i = 0; i < 3000; i++) {
+    assert.equal(b.stemOf(i), 'f-' + String(i).padStart(5, '0'))
+    assert.equal(b.tagOf(i), 'png')
+  }
+  assert.ok(b.nameCacheSize <= B.NAME_CACHE_MAX, `name cache grew to ${b.nameCacheSize}`)
+  assert.ok(b.splitCacheSize > 0, 'the split is memoised')
+  assert.ok(b.splitCacheSize <= B.NAME_CACHE_MAX, `split cache grew to ${b.splitCacheSize}`)
+  b.clearNameCache()
+  assert.equal(b.splitCacheSize, 0, 'clearNameCache drops the split cache too')
+  assert.equal(b.stemOf(2999), 'f-02999')
+})
+
+test('E112 resolveLink never returns an attachment, and `Foo` never steals [[Foo]]', () => {
+  // The root `Foo` is extensionless and SHALLOWER than the note: without the
+  // kind filter the shallowest-first tie-break hands it the link.
+  const b = B.adopt(buildBlob([
+    att('Foo'),
+    dir('Sub', [file('Foo'), att('photo.png'), att('Bar')]),
+    att('photo.png'),
+  ]))
+  assert.equal(b.resolveLink('Foo', null), 'Sub/Foo.md')
+  assert.equal(b.resolveLink('Foo', 'x.md'), 'Sub/Foo.md')
+  assert.equal(b.resolveLink('foo', 'Sub/y.md'), 'Sub/Foo.md')
+  assert.equal(b.resolveLink('Foo.md', null), 'Sub/Foo.md')
+  assert.equal(b.resolveLink('photo.png', null), null, '[[photo.png]] is a wikilink to a missing note')
+  assert.equal(b.resolveLink('photo', null), null)
+  assert.equal(b.resolveLink('Sub/photo.png', null), null, 'a path target never reaches one either')
+  assert.equal(b.resolveLink('Sub/Bar', null), null)
+  assert.equal(b.resolveLink('Bar', null), null)
+
+  // Same folder, same spelling: `Foo` (attachment) sorts before `Foo.md`.
+  const tie = B.adopt(buildBlob([att('Foo'), file('Foo')]))
+  assert.equal(tie.resolveLink('Foo', null), 'Foo.md')
+  assert.equal(tie.resolveLink('Foo', 'Foo.md'), 'Foo.md')
+})
+
+/** The label and the tag a painted row shows. */
+const drawn = (r) => [r.childNodes[2].data, r.childNodes[1].textContent]
+
+test('E112 rows: an attachment draws its stem and its tag; a note, a book and a folder draw no tag', () => {
+  const m = mount(842)
+  m.tree.setExpanded(['Media'])
+  const buf = buildBlob([
+    dir('Media', [att('photo.PNG'), att('README'), att('a.b.c'), file('note'), file('Book')]),
+    att('Memoir'),
+    file('top'),
+  ])
+  withKind(buf, 5, 0x08)
+  m.tree.applySnapshot(buf)
+  assert.deepEqual(shownRows(m).map(drawn), [
+    ['Media', ''],
+    ['photo', 'png'],
+    ['README', ''],
+    ['a.b', 'c'],
+    ['note', ''],
+    ['Book', ''],
+    ['Memoir', ''],
+    ['top', ''],
+  ], 'and a root attachment called Memoir is an ordinary row — only Memoir.md hides')
+  const note = shownRows(m).find((r) => r.childNodes[2].data === 'note')
+  assert.equal(note.textContent, 'note', 'an empty tag adds nothing to a note row\'s textContent')
+  m.tree.destroy()
+})
+
+test('E112 rows: an attachment row carries `is-attachment`; note, book, secret and folder rows do not', () => {
+  const m = mount(842)
+  m.tree.setExpanded(['Media'])
+  const buf = buildBlob([
+    dir('Media', [att('photo.png'), att('README'), file('note'), file('Book'), file('plan')]),
+  ])
+  withKind(buf, 4, 0x08)
+  m.tree.applySnapshot(buf)
+  m.tree.setSecrets(['Media/plan.md'])
+  const cls = Object.fromEntries(shownRows(m).map((r) => [r.childNodes[2].data, r.className]))
+  assert.equal(cls['photo'], 'tr is-attachment')
+  assert.equal(cls['README'], 'tr is-attachment', 'an extensionless attachment is still an attachment')
+  assert.equal(cls['note'], 'tr')
+  assert.equal(cls['Book'], 'tr is-book')
+  assert.equal(cls['plan'], 'tr is-secret')
+  assert.equal(cls['Media'], 'tr d o')
+  // The mark rides the class table, so it survives the active fill like the book's.
+  m.tree.setActivePath('Media/photo.png')
+  const photo = shownRows(m).find((r) => r.childNodes[2].data === 'photo')
+  assert.equal(photo.className, 'tr a is-attachment')
+  m.tree.destroy()
+})
+
+test('E112 rows: a recycled slot never keeps another node\'s tag', () => {
+  // Alternate notes and attachments, so every pooled slot is handed both
+  // kinds over and over as the band moves.
+  const spec = []
+  for (let i = 0; i < 4000; i++) {
+    const s = String(i).padStart(5, '0')
+    spec.push(i % 3 === 0 ? att('f-' + s + '.Jpg') : file('f-' + s))
+  }
+  const m = mount(842)
+  m.tree.applySnapshot(buildBlob(spec))
+  for (let st = 0; st <= 4000 * 27 - 842; st += 1013) {
+    m.scroller.scrollTop = st
+    m.tree.debug.onScroll()
+    for (const r of shownRows(m)) {
+      const [label, tag] = drawn(r)
+      const i = Number(label.slice(2))
+      assert.equal(tag, i % 3 === 0 ? 'jpg' : '', `row ${label} at scrollTop ${st}`)
+    }
+  }
+  m.tree.destroy()
+})
+
+test('E112 §5.12.6(c)(d): 50,000 attachments scroll in budget and never allocate a row', () => {
+  const spec = []
+  for (let i = 0; i < 50000; i++) spec.push(att('f-' + String(i).padStart(5, '0') + '.PNG'))
+  const m = mount(842)
+  m.tree.applySnapshot(buildBlob(spec))
+  const before = rowsOf(m).length
+  for (let k = 0; k < 200; k++) {
+    m.scroller.scrollTop = (k * 731) % (50000 * 27 - 842)
+    m.tree.debug.onScroll()
+  }
+  const N = 2000
+  const t0 = process.hrtime.bigint()
+  for (let k = 0; k < N; k++) {
+    m.scroller.scrollTop = (k * 731) % (50000 * 27 - 842)
+    m.tree.debug.onScroll()
+  }
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6 / N
+  console.log(`      scroll frame, 50,000 attachments, worst-case jump: ${ms.toFixed(4)} ms/frame`)
+  assert.ok(ms < 2, `mean scroll frame ${ms.toFixed(4)} ms exceeds the §5.12.6(d) 2 ms budget`)
+  assert.equal(rowsOf(m).length, before, 'a scroll created a row')
+  m.tree.destroy()
+})
+
+test('E112 rows: the label and the tag are written only when the row\'s node changes', () => {
+  const m = mount(842)
+  const spec = []
+  for (let i = 0; i < 400; i++) spec.push(att('f-' + String(i).padStart(5, '0') + '.png'))
+  m.tree.applySnapshot(buildBlob(spec))
+  let writes = 0
+  for (const r of rowsOf(m)) {
+    for (const t of [r.childNodes[1].childNodes[0], r.childNodes[2]]) {
+      let v = t.data
+      Object.defineProperty(t, 'data', { get: () => v, set: (x) => { writes++; v = x }, configurable: true })
+    }
+  }
+  m.tree.setActivePath('f-00003.png')
+  m.tree.setActivePath('f-00004.png')
+  m.tree.debug.onScroll()
+  assert.equal(writes, 0, 'a repaint of the same nodes rewrote text')
+  m.scroller.scrollTop = 27 * 200
+  m.tree.debug.onScroll()
+  assert.ok(writes > 0, 'a scroll to new nodes must write their names')
+  m.tree.destroy()
+})
+
+test('E112 the active row resolves for an attachment path, and a refresh keeps it', () => {
+  const m = mount(842)
+  const rowFor = (t) => shownRows(m).find((r) => r.childNodes[2].data === t)
+  const mk = () => buildBlob([dir('Media', [att('photo.PNG'), att('README')]), file('n')])
+  m.tree.setExpanded(['Media'])
+  m.tree.applySnapshot(mk())
+  for (const [p, label] of [['Media/photo.PNG', 'photo'], ['Media/README', 'README']]) {
+    m.tree.setActivePath(p)
+    assert.equal(rowFor(label).className, 'tr a is-attachment', p + ' must draw the active row')
+    m.tree.applySnapshot(mk())
+    assert.deepEqual(m.calls.vanished, [], 'a refresh fired onActiveVanished for ' + p)
+    assert.equal(rowFor(label).className, 'tr a is-attachment')
+  }
+  // The on-disk case is the identity: `photo.png` is not `photo.PNG`.
+  m.tree.setActivePath('Media/photo.png')
+  m.tree.applySnapshot(mk())
+  assert.deepEqual(m.calls.vanished, ['Media/photo.png'])
+  m.tree.destroy()
+
+  // The one-file rule counts FILES: one attachment alone draws no fill, an
+  // attachment beside a note does.
+  const one = mount(842)
+  one.tree.applySnapshot(buildBlob([att('only.png')]))
+  one.tree.setActivePath('only.png')
+  assert.equal(shownRows(one)[0].className, 'tr is-attachment', 'a vault of one file draws no active fill')
+  one.tree.applySnapshot(buildBlob([att('only.png'), file('n')]))
+  assert.equal(shownRows(one)[0].className, 'tr a is-attachment')
+  assert.deepEqual(one.calls.vanished, [])
+  one.tree.destroy()
+})
+
+test('E112 open, Enter, F2, Delete, the menu and a selection carry an attachment\'s full path', () => {
+  const seen = []
+  const m = mount(842, {
+    onContextMenu: (_ev, path, isDir) => seen.push(['menu', path, isDir]),
+    onRenameRequest: (path, isDir) => seen.push(['rename', path, isDir]),
+    onDeleteRequest: (path, isDir) => seen.push(['delete', path, isDir]),
+  })
+  const mk = () => buildBlob([att('a.txt'), att('photo.PNG'), file('z')])
+  m.tree.applySnapshot(mk())
+  const rowFor = (t) => shownRows(m).find((r) => r.childNodes[2].data === t)
+  m.scroller.dispatch('click', { target: rowFor('photo') })
+  assert.deepEqual(m.calls.open, ['photo.PNG'])
+  m.scroller.dispatch('keydown', key('F2'))
+  m.scroller.dispatch('keydown', key('Delete'))
+  m.scroller.dispatch('contextmenu', { target: rowFor('photo'), preventDefault() {} })
+  assert.deepEqual(seen, [['rename', 'photo.PNG', false], ['delete', 'photo.PNG', false], ['menu', 'photo.PNG', false]])
+  m.scroller.dispatch('keydown', key('ArrowUp'))
+  m.scroller.dispatch('keydown', key('Enter'))
+  assert.deepEqual(m.calls.open, ['photo.PNG', 'a.txt'], 'Enter on the cursor row opens its exact path')
+  m.scroller.dispatch('click', { target: rowFor('a') })
+  m.scroller.dispatch('click', { target: rowFor('z'), shiftKey: true })
+  const want = ['a.txt', 'photo.PNG', 'z.md']
+  assert.deepEqual(m.tree.getSelection().map((s) => s.path), want)
+  m.tree.applySnapshot(mk())
+  assert.deepEqual(m.tree.getSelection().map((s) => s.path), want, 'the selection survives a refresh')
+  m.tree.destroy()
+})
+
+test('E112 the drag ghost names an attachment by its stem', () => {
+  const m = mount(842)
+  m.tree.applySnapshot(buildBlob([att('photo.PNG'), att('README'), file('n')]))
+  const rowFor = (t) => shownRows(m).find((r) => r.childNodes[2].data === t)
+  const ghostTitle = (label) => {
+    m.scroller.dispatch('dragstart', {
+      target: rowFor(label), clientX: 10, clientY: 10, preventDefault() {},
+      dataTransfer: { effectAllowed: '', setData() {}, setDragImage() {} },
+    })
+    const ghosts = doc.body.childNodes.filter((c) => c.className === 'drag-ghost')
+    const g = ghosts[ghosts.length - 1]
+    assert.ok(g, 'no drag ghost was built')
+    const title = g.childNodes[0].childNodes[1].textContent
+    m.scroller.dispatch('dragend', {})
+    return title
+  }
+  assert.equal(ghostTitle('photo'), 'photo')
+  assert.equal(ghostTitle('README'), 'README')
+  assert.equal(ghostTitle('n'), 'n')
+  m.tree.destroy()
 })
 
 test('§0.55 E108: an explicit .md/.epub wikilink picks the matching kind when stems collide', () => {

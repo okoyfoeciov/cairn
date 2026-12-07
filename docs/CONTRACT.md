@@ -19,7 +19,7 @@ remain: every escalation is settled in §9.**
 One row per ruling id, with the rule as it stands and where it lives. **Section numbers and ids are
 never renumbered or reused** — code cites them (ids like `E14` and section numbers like `§7.3`), so a
 superseded id points at the rule that replaced it or at its own tombstone rather than disappearing.
-Sections are numbered in the order below: §0's passes are §0.1–§0.58, then the body is §1–§10.
+Sections are numbered in the order below: §0's passes are §0.1–§0.63, then the body is §1–§10.
 
 | Id | Current rule | Where |
 |---|---|---|
@@ -34,7 +34,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.58, then 
 | B9 | Tree box model: `--cx0`/`--tx0`/`--gx0`/`--row-indent` (corrected by E96/E97) | §5.2 |
 | B10 | macOS chrome: `frame:false` + `titleBarStyle:'hidden'` + `trafficLightPosition {19,12}` | §5.6 |
 | B11 | Flush-on-quit handshake; a rejecting flush cancels the close | §1.6 |
-| B12 | The shell ships **no CSP**; the live rule is no `innerHTML` except `icons.ts` literals | §6.1 |
+| B12 | The shell ships **no CSP**; confinement is the `app://cairn` origin (§0.60 E113) and a main-process request hook (§0.61 E114), not a policy; the live rule is no `innerHTML` except `icons.ts` literals | §6.1 |
 | B13–B16 | The memory position is **retired**, not gated | §8 |
 | B17 | `write_note` never creates unless told; delete of the open note is ordered, not raced | §7.1, §7.3 case 3 |
 | B18 | `confirm_close` + `nc://flush-and-close`; the watchdog is for a hung disk only | §1.6 |
@@ -207,7 +207,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.58, then 
 | E82 | A continuation takes `--list-spacing` on its bottom only | §0.35.1 |
 | E83 | Links render: a bare url and a `[[wikilink]]` | §0.36 |
 | E84 | The editor's scrollbar gutter is 12px; the sidebar's stays 8 | §0.37 |
-| E85 | A clicked link goes somewhere; command 22 `open_external` | §0.38 |
+| E85 | A clicked link goes somewhere; command 22 `open_external` (http, https, mailto; since E115 only right after a real click or key press) | §0.38, §0.62 |
 | E86 | `<https://…>` is an autolink | §0.39 |
 | E87 | A markdown table renders as a table | §0.40 |
 | E88 | Scroll past the end is half the scroller | §0.43 |
@@ -234,6 +234,11 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.58, then 
 | E109 | Click-to-explain in the reader: a press (or a drag of ≤ 8 words) on a book word asks the local ai-service; the answer streams into a bottom band with comart's frozen pronunciation badges; book text is not selectable | §0.56 |
 | E110 | The band's answer fills its width; a pick on a band that holds an answer is STAGED, then placed over the whole band or in a half (comart §3h); the split lasts until the band closes or both halves have ended empty | §0.57 |
 | E111 | **Removed** — the reader's microphone | §0.58 |
+| E112 | Every regular file is a tree entry: an attachment row (stem + extension tag, its own grey ink) opens a simple preview through command 30 `read_file`; commands 8/9 refuse a non-note | §0.59 |
+| E113 | The page is served from `app://cairn` (realpath-confined to the bundle; `file:` refused); main adds CORS headers for ai-service's three page routes only; `open_vault` takes only a root the user chose; `search_expand` resolves through the arena; holds only while K6 keeps Node out of the page | §0.60 |
+| E114 | The page sends only to ai-service's three routes: one filterless `onBeforeRequest` in main cancels every other request (http, https, ws, wss); the SharedWorker switch, FedCM turned off, a WebRTC UDP policy, a dead proxy and host-resolver rules close what that hook cannot see; the one exception is the pronunciation clip, which main fetches (E116); `open_external` still sends, only right after a real click or key press (E115) | §0.61 |
+| E115 | Command 22 `open_external` opens a link only while the page holds transient user activation (a real click or key press, about 5 s), read by main in its own isolated world; a refusal is `invalidPath`; main refuses Electron's `openExternal` permission; typing counts and one activation is not used up | §0.62 |
+| E116 | Main fetches the pronunciation clip: the page plays `app://cairn/mw-clip?src=<MW URL>`; main admits only Merriam-Webster's `/audio/prons/en/us/mp3/<folder>/<name>.mp3` shape and fetches it with Node's own client; the clip's file name, seen by Merriam-Webster, is the accepted leak | §0.63 |
 
 ### §0.1 — DELETED (the errata changelog; the X/Y/Z ids it alone defined are folded into §0's index).
 
@@ -339,14 +344,17 @@ coverage and NO caller.
 
 | target | rows |
 |---|---|
-| file | Rename… · Copy absolute path · Copy file content ‖ Delete |
-| folder | New note · New folder · New secret file ‖ Rename… · Copy absolute path ‖ Delete |
-| empty space | New note · New folder · New secret file ‖ Copy absolute path |
+| file (a note) | Rename… · Copy absolute path · Copy file content ‖ Delete |
+| book (§0.55 E108), attachment (§0.59 E112) | Rename… · Copy absolute path ‖ Delete |
+| folder | New note · New folder · New secret file · Import EPUB ‖ Rename… · Copy absolute path ‖ Delete |
+| empty space | New note · New folder · New secret file · Import EPUB ‖ Copy absolute path |
 
 `fileRowMenu` takes `FileActions` — the shared `EntryActions` (`rename`, `copyPath`, `remove`) plus
 the file-only `copyContent` — and nothing else, so a file menu has nowhere to put a create row
-(§0.16 E18). `New secret file` (a Cairn-only `cairn-type: secrets` note) is a later addition.
-`Copy absolute path` is in all three menus; on empty space its subject is the vault root, `''` (user
+(§0.16 E18). `New secret file` (a Cairn-only `cairn-type: secrets` note) is a later addition, and so
+is `Import EPUB` (§0.55 E108). `main.ts`'s `rowMenu` gives `fileRowMenu` to a note (`*.md`) only;
+a book or an attachment gets `bookRowMenu`, which is `entryRows` alone (§0.59 E112).
+`Copy absolute path` is in every menu; on empty space its subject is the vault root, `''` (user
 ruling, 2026-10-23, restoring the row removed on 2026-09-14).
 
 **`Copy file content` is a Cairn user feature (2026-11-15), not an Obsidian transcription.** It
@@ -1240,6 +1248,11 @@ not a patch. Anything else answers §1.5 `invalidPath` and lands in `reportError
 path runs — handler, `linkTargetAt`, command 22, the allowlist — and the allowlist REFUSES it. An
 `http:` fixture would have tested the same code and opened a browser on whoever ran it.
 
+**And only right after a real click or key press (§0.62 E115, user ruling 2026-12-07).** After the
+allowlist, main asks whether the page holds transient user activation; without it the answer is
+`invalidPath` ("Cairn opens a link only right after a click or a key press."). The allowlist is
+still checked first, so the `ftp://` test above gets the allowlist's refusal, unchanged.
+
 ### §0.39 — `<https://…>` is an autolink (E86)
 
 **This one IS in the CodeMirror mode Obsidian ships** — it is the only autolink
@@ -1484,8 +1497,9 @@ behaviour kept verbatim:** failure is per-entry and VISIBLE — a bad seed rende
 reason in it; it does not throw, blank the block, or take the other eight accounts down.
 
 **Two things were measured before they were assumed, and both decided the architecture.**
-**`crypto.subtle` IS available** — `file://` is a secure context in Chromium (`isSecureContext ===
-true`) and HMAC-SHA-1 returns its 20 bytes — so there is **no hand-rolled SHA-1 and no new Rust
+**`crypto.subtle` IS available** — the page's `app://cairn` origin is registered `secure`, so it is
+a secure context (`isSecureContext === true`, measured again under §0.60) and HMAC-SHA-1 returns its
+20 bytes — so there is **no hand-rolled SHA-1 and no new Rust
 dependency**. And **`navigator.clipboard.writeText` FAILS** with *"Document is not focused"* — every
 windowed run this repo takes is of an unfocused window (§0.23 E48) — and for a credential a copy
 that silently fails is the worst outcome there is: the user pastes whatever was in the clipboard
@@ -1905,7 +1919,8 @@ button — the shortcut is the entry point.
   relaunch on a note, then a click on the book's row): on the code before, 2 frames painted the
   book at scrollTop 0 before it jumped to its bookmark; now the first painted frame is at it.
 - **Colour.** `--text-book` (`#8fcf9a`, sage green) is a distinct tree-row ink; secrets keep
-  `--text-accent` (ice-blue). `tree.ts` paints `is-book` from the blob's kind bit.
+  `--text-accent` (ice-blue), and attachments draw `--text-attachment` (`#8c8c8c`, §0.59 E112).
+  `tree.ts` paints `is-book` from the blob's kind bit.
 - **Known gaps, recorded rather than hidden:** a damaged/DRM book gets the reader's error page;
   publisher CSS is ignored, so a book whose only emphasis is a stylesheet class may lose it;
   fixed-layout pages are treated as normal flow; ZIP64 is refused; CRC fields are not verified;
@@ -1975,8 +1990,9 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
 - **Links keep working as links (ruling 8).** A word inside an actionable link (`a[data-ep-external]`,
   `a[data-ep-chapter]`, `a.ep-noteref`) is never picked, and the link keeps its click. A link inside
   an answer (`a.ex-link`) exists only for `http:`/`https:`; any other scheme stays text. Its click
-  opens the system browser through command 22 (`open_external`). Middle-click and drag are prevented
-  on it.
+  opens the system browser through command 22 (`open_external`), which since §0.62 E115 opens only
+  right after a real click or key press: Enter on a focused link counts, a script's `click()` does
+  not. Middle-click and drag are prevented on it.
 - **The context rule (`bookpick.ts`).** The passage is the chapter's text walked FRESH from the live
   DOM, because find's marks split text nodes. Footnote markers are blanked out of it, or `lizard¹²`
   reads `lizard12`. It takes the sentences the pick touches plus up to **5** on each side
@@ -2000,8 +2016,10 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   `{ text, items: [{ phrase, words }], history }`. `text` is the THREAD's passage, which a follow-up
   sends again. `phrase` is the words joined by single spaces. `history` is the last 3 raw answers at
   most, tags included, oldest first. A single-word item is what earns ai-service's Merriam-Webster
-  prefetch. The page is `file://`, so the request carries no `Origin` and no preflight: no CORS is
-  involved. That was measured on the pinned engine, and Memoir already relies on it.
+  prefetch. The page is `app://cairn` (§0.60 E113), so the request carries `Origin: app://cairn` and
+  is preflighted. ai-service sends no CORS headers, so the main process adds them for the three routes
+  the page calls and answers the preflight 204. ai-service's `loopbackOnly` admits the non-http Origin.
+  Memoir takes the same path.
 - **The stream.** The answer is SSE, parsed by hand because `EventSource` cannot POST. `pron-data`
   (`{prons: {word: {hword, variants}}}`, at most once, before any chunk) is cached under `word|`.
   `chunk` (`{text}`) re-renders only the live round. `error` (`{message}`) becomes the error line.
@@ -2035,9 +2053,13 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   stem of 3+ letters (`-s`, `-es`, `-d`, `-ed`, `-ing`, `'s`). comart took any shared 3-letter
   prefix, so it played *state* for *statement*, and *onerous* for *on* with no length guard at all.
   A learner hears the clip as the word's sound, so a near miss falls to a real lookup instead. A
-  real badge plays MW's mp3 straight from `media.merriam-webster.com` with `new Audio`, following
-  comart's `playBadge`: one clip at a time, and a new click stops the previous clip and clears its
-  `.is-playing`. A mouse click on a badge moves focus to the band. comart blurred the badge to
+  real badge plays MW's mp3 with `new Audio`, following comart's `playBadge`: one clip at a time,
+  and a new click stops the previous clip and clears its `.is-playing`. **The page never fetches
+  MW itself** (§0.61 E114 cancels that request): it plays
+  `app://cairn/mw-clip?src=<the MW URL, URI-encoded>` (`clipUrl` in `src/explain.ts`), and main
+  judges that URL and fetches the clip (§0.63 E116). comart's straight `new Audio(<MW URL>)` is
+  STRUCK by E116. The badge's `data-mp3` and the `deps.audio` test seam still carry the MW URL. A
+  mouse click on a badge moves focus to the band. comart blurred the badge to
   `<body>`, which Cairn's Esc (`#reader`'s) never hears.
 - **Follow-up (ruling 12).** A press, or a drag of up to 8 words, on a word of a FINISHED answer
   (`span.ex-word`) cuts the thread back to that answer and streams a new round below it. This is
@@ -2126,8 +2148,11 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   preload (measured), but it would be a stray app window on a URL a book chose. A link that slips
   past the band's and the reader's own handlers (a middle click on a book link, a dropped link, a
   `target=_blank` answer link, a script's `window.open` or `location`) therefore does nothing, and a
-  link reaches the browser only through command 22. `loadFile` and `webContents.reload()` raise no
-  `will-navigate` (measured), so the dev reload and the crash reload still work. The page's own
+  link reaches the browser only through command 22, and only right after a real click or key
+  press (§0.62 E115). Main also refuses Electron's `openExternal` permission, so a navigation to
+  `mailto:` or another OS-handled scheme that got past the guards would launch nothing (measured,
+  §0.62). `loadURL` and `webContents.reload()` raise no
+  `will-navigate` (measured again under §0.60), so the dev reload and the crash reload still work. The page's own
   `location.reload()` is refused, like Ctrl+R, because it would skip §1.6's flush.
   `electron-shell/explain.test.mjs` drives each escape route.
 - **Files and owners.** `src/explain-types.ts` (03, the seam, types only); `src/explain.ts` (03, the
@@ -2143,18 +2168,21 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   `build-app.mjs` (07). There is no new IPC command (the table stays at 29), no new npm dependency,
   and no vault write (G8).
 - **Tests.** `tests/frontend/explain-render.test.mjs` (34), `explain-panel.test.mjs` (30 for E109;
-  56 with §0.57 E110's; a fake ai-service whose `fetch` returns real `ReadableStream` SSE bodies),
+  56 with §0.57 E110's, 57 with §0.63 E116's; a fake ai-service whose `fetch` returns real
+  `ReadableStream` SSE bodies),
   `explain-css.test.mjs` (17 for E109; 23 with E110's), `explain-persist.test.mjs` (12),
   `bookpick.test.mjs` (21), the 24 `explain: …` tests in `reader.test.mjs` (E110 adds 11 `split: …`
   tests), and 5 `explain_h` unit tests in `prefs.rs`. Each was watched failing under mutation. The
   renderer was also run differentially against comart's own `panel.js` in the pinned engine: 0
   mismatches over 6,007 Markdown cases and 1,728 badge cases. That run came before the bridge was
   tightened, which is the one deliberate difference. The real-engine suites are
-  `electron-shell/explain.test.mjs` (65 with §0.57 E110's steps, §0.55 E108's two steps, the resume and a note after a broken book, and the hover's two, the restyle count under a wheel and the cursor in the slop: a hermetic app on a generated
-  book, a fake ai-service through `CAIRN_AI_BASE`, and CDP's trusted input) and
+  `electron-shell/explain.test.mjs` (65 with §0.57 E110's steps, §0.55 E108's two steps, the resume and a note after a broken book, and the hover's two, the restyle count under a wheel and the cursor in the slop;
+  73 with §0.62 E115's 8-case link block: a hermetic app on a generated book, a fake ai-service through `CAIRN_AI_BASE` that
+  also stands in for Merriam-Webster through `CAIRN_MW_ORIGIN`, stub launchers on `PATH`, and CDP's
+  trusted input) and
   `electron-shell/explain-badge.test.mjs` (21, the badge's pixels). The live leg bills one real
-  `/api/explain` and runs only with `CAIRN_EXPLAIN_LIVE=1`. §0.57's Tests bullet quotes the latest
-  run.
+  `/api/explain` and runs only with `CAIRN_EXPLAIN_LIVE=1`. §0.63 E116's "Covered by" quotes the
+  latest run.
 - **Known gaps, recorded rather than hidden** (KNOWN-ISSUES §5): the badge's pixel match is measured
   on Debian only, and macOS's fallback glyphs are unmeasured; CJK text is not segmented into words,
   and `。！？` do not end sentences; `Mr.` ends a sentence; picked words are not NFC-normalized.
@@ -2397,6 +2425,804 @@ the stream, the error lines, the badges, the follow-up and the close rules.
 
 ### §0.58 — DELETED (the reader's microphone, E111: removed by user ruling 2026-11-22, because comart's desktop app gives a microphone in the GNOME top bar everywhere).
 
+### §0.59 — Non-markdown files in the tree, and a preview (E112)
+
+**User ruling (2026-12-04).** The tree shows non-markdown files — pictures, clips, PDFs, ZIPs, text,
+anything — so the user can confirm a file is in the vault and not hidden; a preview on click is the
+bonus, not a viewer. Every regular, non-dot, non-symlink, UTF-8-named file that is not a folder, a
+note (`*.md`) or a book (`*.epub`) is an **attachment**, a fifth entry kind. This equals Obsidian with
+"Show all file types" ON (`showUnsupportedFiles`) — `[C]`, Obsidian's default is off. Still hidden,
+unchanged: dot-names, symlinks, FIFOs/sockets/devices, non-UTF-8 names, vault-root `Memoir.md`, and
+anything past §3.3's caps. Attachments **count toward the 50,000-node cap** (accepted; Obsidian has
+none). The transport is a new command, **30 `read_file`**, by the same ruling; command 28 and the
+reader are untouched.
+
+- **Tree.** `scan.rs` admits any regular file (the symlink, non-UTF-8 and dot rules and their order
+  are unchanged). `tree.rs` classifies dir / `is_md` → note / `is_epub` → book / else attachment
+  (`flag::ATTACHMENT`, counted in `n_attachments`); `nNotes` stays notes only. The blob's `kind` is
+  **exactly `0x80`** for an attachment and its `names` entry is the FULL on-disk name (§3.2). The
+  watcher needs nothing new: an attachment's arrival, removal or change marks its folder dirty like
+  any name, while content hits — and so `nc://note-external-change` — stay `.md`-only (§1.4).
+- **Sort is Obsidian's.** A file compares by its basename (`splitExt`'s stem: the last dot; none when
+  there is no dot, or the dot is at index 0 or is the last character), a folder by its name. An exact
+  tie (`photo.md` / `photo.png`) falls to the on-disk name in byte order, so the order is
+  deterministic. `NameDesc` mirrors the tie-break too; the time modes break ties by name ascending.
+- **Row.** Chevron + `span.tr-tag` + the label text node (§5.2). The label is the stem; the tag is
+  the lowercased extension drawn upper case — Obsidian's `.nav-file-tag` (`app.css:15832-15855`,
+  values `[S]`), floated right because Cairn's row is a padded block, and `[D]`-centred in the row
+  (Obsidian's `align-self: center`). An extensionless attachment's tag is empty and `:empty` draws
+  nothing. Measured against live Obsidian 1.13.7 at dpr 1, identical settings, sidebar 412: tag box
+  28.265625 × 13.5 in both, its centre +0.4375 from the label's in both, its right edge 8px inside
+  the fill in both, and a long title ellipsises flush at the tag's left edge in both. The tag's top
+  sits 6.6875 into the fill against Obsidian's 5.6875 because the label does (KNOWN-ISSUES UI-8,
+  older than this). **Note, book and folder rows are unchanged:** full-window captures with and
+  without the empty span are byte-identical at dpr 1 and 1.25, so G9's note-only fixture does not
+  move. The hover arm drops Obsidian's `@media (hover: hover)` wrapper, which the app sheets may not
+  carry. The single-file "no active fill" ruling (`tree.ts` `fileCount`) counts attachments as files.
+- **Colour.** Each entry kind has its own row ink, so the kind reads at a glance: a note
+  `--text-muted` (`#a5b1c2`), a secret file `--text-accent` (`#8cbfe6`), a book `--text-book`
+  (`#8fcf9a`, §0.55 E108) and an attachment **`--text-attachment` (`#8c8c8c`)** — a neutral grey
+  with no blue, darker than note ink. `[C]`, a Cairn choice: Obsidian draws every file row in the
+  same ink. `tree.ts` paints `is-attachment` from the blob's kind, like `is-book`;
+  `.tr.is-attachment` sits right after `.tr.is-book`, so it survives hover, active and selection
+  and the drag inks still win. The tag keeps Obsidian's own inks (`--text-faint`, `--text-muted` on
+  hover and on the active row, `--text-normal` while dragged).
+- **Rename** edits the stem and keeps the extension in its **ON-DISK case** (`[C]`: Obsidian
+  lowercases it). The field shows the stem and appends `.` + the on-disk extension; its fallback
+  title is "Rename file", and a failed delete calls it a "file". Command 12 holds the same rule from
+  the SOURCE's name, whatever the caller sends: a typed name already ending in the source's
+  extension in any case gets the on-disk spelling (`Renamed.PNG` for `photo.png` lands
+  `Renamed.png`), and any other typed name gets the extension appended (`x.md` lands `x.md.png`), so
+  an attachment with an extension never changes kind. An extensionless attachment has nothing to
+  keep: the typed name stands, and `x.md` makes it a note, as in Obsidian. Books keep the typed case.
+- **Notes stay notes.** Commands 8 (`read_note`) and 9 (`write_note`) refuse any non-`.md` path with
+  `invalidPath` "not a note" — after resolve, so a missing path or a folder keeps its old error (a
+  `.epub` sent to command 8 is now `invalidPath`, not `notUtf8`); command 9 refuses on both the
+  write and the create branch. The overflow backstop reloads only an open path that `is_md`.
+  `main.ts`'s `openNoteAt` routes every non-`.md`, non-`.epub` path to the preview, never the
+  editor. G8 holds.
+- **Read.** Command 30 `read_file` (§1.3) returns a 24-byte `CRF1` frame — size, mtime and the first
+  `max_bytes` bytes — built in Rust. It resolves through the arena like command 28; a note is
+  `invalidPath`, a folder `notFound`, and a book is accepted (harmless). It opens with
+  `O_NONBLOCK | O_NOFOLLOW` and refuses a non-regular file on the open handle (`notFound`, `ELOOP`
+  from a swapped-in symlink included), so a FIFO cannot park a worker and a final-component symlink
+  cannot escape. `max_bytes` is clamped to 256 MiB (`MAX_FILE_BYTES`), never an error; `0` is a
+  stat. The read is bounded by the fstat size: a file that grew cannot grow the allocation, one that
+  shrank yields fewer bytes. `ipc.ts` clamps `maxBytes` to an integer in [0, 256 MiB] first,
+  because napi's `u32` wraps any other number (without it, `2**32+3` would read 3 bytes). A
+  successful read claims `open_note` like a book. A read cannot be called back, so one the page
+  abandons (a newer surface won, the whole read or the second flush failed) has claimed all the
+  same: `main.ts`'s `reassertOpenDocument` then re-sends the page's own `lastNote` and flushes it
+  at once, and `save_ui_state` makes that `open_note` again — for command 28 too. Not across a
+  vault switch (the patch would be filed under the incoming vault); a read that outlives its 120 s
+  IPC timeout still claims after the re-send (KNOWN-ISSUES X-16).
+- **Search and links are unchanged.** `VaultSnapshot.files` stays notes-only (§4.2), so attachments
+  are in neither filename nor content search; `secret_notes` never opens one. `resolveLink` never
+  returns an attachment, and an extensionless `Foo` never takes `[[Foo]]` from `Foo.md`; so
+  `[[photo.png]]` is "a wikilink to a missing note" and does nothing, and `![[…]]` stays raw source.
+- **Menu.** An attachment row takes the book's `entryRows`: Rename… · Copy absolute path ‖ Delete
+  (§0.12). No "Copy file content" (command 8 refuses a non-note), no open-with, no reveal (E14/E59,
+  §9 E4).
+- **Where the preview lives** (`src/preview.ts`, `src/styles/preview.css`): in the note tab, like a
+  book. It is restored at launch from `lastNote`, follows rename and move (its own or a folder's),
+  and closes when it or its folder is deleted in the app, clearing the tab and `lastNote`. A note or
+  a book replaces it; Memoir HIDES it and releases its media and object URLs, keeping the path, and
+  the note tab reads the file again on the way back; if that read fails (the file went while
+  Memoir was up, where the tree has no active row to report it), the tab empties as for a delete,
+  the note tab is the active one, and `lastNote` is cleared. A vault re-applied while Memoir is up
+  (Refresh, Re-open) keeps the hidden file, or book, on the note tab. Mod-F does nothing while it
+  is up. It takes no
+  focus when it opens (`[C]`), so the tree's arrow keys keep working. It writes nothing: no state
+  but `lastNote`, nothing in the vault. The tab label is the stem (Obsidian's `getDisplayText` is
+  `basename`). **No external-change reload:** a change made outside the app refreshes the tree only;
+  a file deleted outside the app vanishes from the tree, the preview gets `lost()` (what is shown
+  stays, the next open reads again) and `lastNote` is cleared.
+- **What the preview shows.** A 1 MiB head (`HEAD_BYTES`) is read first; a size of 0 is the empty
+  banner whatever the kind. Then the lowercased extension decides; only an extension that maps to
+  nothing is sniffed, for the PNG, JPEG, GIF, WEBP, PDF and ZIP magic, before the text test:
+
+  | Kind | Extensions | Shown as |
+  |---|---|---|
+  | image | Obsidian's `bmp png jpg jpeg gif svg webp avif`, + `[C]` `ico` | a blob typed by extension (`image/svg+xml` for SVG) in `<img alt="">`, decoded before it goes up; a decode failure is the unsupported banner |
+  | audio | Obsidian's `mp3 wav m4a 3gp flac ogg oga opus`, + `[C]` `aac weba` | `<audio controls controlslist="nodownload">` |
+  | video | Obsidian's `mp4 webm ogv mov mkv`, + `[C]` `m4v` | `<video controls preload="metadata">` at `#t=0.001`; one with no picture at `loadedmetadata` (`videoWidth` and `videoHeight` 0) swaps to `<audio>` (Obsidian's `xv`); never gated on `canPlayType` |
+  | pdf | `pdf` | a blob typed `application/pdf` in an `<iframe>` at `#toolbar=0` filling the surface — Chromium's own viewer |
+  | archive | `zip cbz` | the central directory: "N entries · size", then path, size and a lock mark per entry, 1,000 rows then "… and N more"; ZIP64, a split or damaged archive is the unsupported banner; nothing is extracted |
+  | text | everything else | a BOM picks UTF-8 or UTF-16; else a NUL in the first 8 KiB, or a head that is not strict UTF-8 (a split last character trimmed), is the binary banner. Shown in `<pre>` through `textContent` (HTML, SVG and markdown sources stay text), wrapped `[C]` and selectable; a file longer than the head says "Showing the first 1.00 MB of 12.34 MB." |
+
+  Image, audio, video, PDF and ZIP are read WHOLE, up to 256 MiB; a bigger one is the too-large
+  banner (text never is: it shows its head). A media or image `error` after it went up turns it into
+  the unsupported banner. The four banners, VS Code's wording adapted, over a "‹name› · ‹size›" line
+  in Obsidian's size format (`Id`: 1024 steps, `0 B`, two decimals from KB up, `,` between
+  thousands): "The file is not displayed because it is either binary or uses an unsupported text
+  encoding." / "The file is not displayed because its format is not supported." / "The file is not
+  displayed because it is too large to preview." / "The file is empty." No button (§9 E4). A failed
+  READ is not a banner: it is reported, and the previous surface stays. Everything a shown file
+  holds is released when it stops showing (replace, close, reset or hide): media paused, its `src`
+  dropped and `load()` called (Obsidian's `Qv`), the object URL revoked, no bytes kept.
+- **Layout** is Obsidian's media views (`app.css` 1.13.7, 6536-6562, `[S]`): one `.pv-scroller`,
+  `overflow: auto`, padding 12/12/32, centred, `max-width: 100%` on an unsized image, audio and
+  video, the image at the top on no background. Its PDF view is `padding: 0; overflow: hidden`
+  (10555). The text, the listing and the banner are `[C]`. `preview.css` declares no custom
+  property and animates nothing; it is the last of `CSS_ORDER`'s sheets (§6.3).
+- **Measured in the pinned engine** (Electron 39.8.3 / Chrome 142.0.7444.265, Linux, x11, software
+  decode; macOS not measured). Images: PNG, APNG, JPEG, GIF, WebP, AVIF, BMP, ICO and SVG decode;
+  TIFF and JPEG XL do not (HEIC is unsupported in Chrome per caniuse, not measured). An SVG
+  blob decodes only when typed `image/svg+xml`. Media: H.264, AAC and MP3 ship in this build;
+  WebM (VP8, VP9, AV1), MP4 (H.264, AV1), MOV (H.264) and MKV (H.264, VP9) play, as do MP3, WAV,
+  Ogg Vorbis, Opus, FLAC, M4A (AAC), ADTS AAC and WebA; AVI, WMV, AIFF, CAF, WMA and ALAC fail
+  with error 4. **HEVC, Theora and ProRes decode sound only** (`videoWidth` 0): Chrome decodes HEVC
+  in hardware only and Chromium leaves VA-API off on Linux, so an HEVC phone video plays as audio on
+  Debian (a GPU machine not measured; macOS, where Chrome has a VideoToolbox path, not measured).
+  **`canPlayType` is not a predictor:** it answers `''` for `video/quicktime` and
+  `video/x-matroska` files that play, which is why the preview tries and falls back. **The PDF
+  viewer needs a typed blob:** an untyped one shows the raw `%PDF` source; `plugins` need not be set;
+  `#toolbar=0` hides the toolbar and the thumbnails. Through the real `preview.ts`: an HEVC MP4
+  swaps to `<audio>`; an AVI renamed `.mkv` and an ALAC `.m4a` get the unsupported banner; a TIFF
+  gets the binary banner (`tiff`, like `heic`, `jxl` and `avi`, maps to no kind and has no sniffed
+  magic); a playing video is paused, unsourced (`networkState` 0) and its blob URL dead after
+  `hide()`. Bytes cost: 100 MiB crosses IPC in about 0.3 s and 250 MiB in about 0.75 s, and repeated
+  250 MiB reads left the renderer at 954 → 1,104 → 1,290 MiB, which is why nothing is kept.
+- **Shell guards for the PDF frame** (`app-main.mjs`). `will-frame-navigate` refuses a subframe
+  navigation to anything but `blob:`, `about:blank` or the viewer's
+  `chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/` origin. Measured with both guards on: the
+  PDF still renders through the viewer; pointing the PDF frame at a remote page is refused, and
+  without the guard that page loaded inside the app. A link clicked inside a PDF navigates the MAIN
+  frame, with or without the new guard, and `will-navigate` already refuses that, so it does
+  nothing. The session's `will-download` is cancelled, because the app downloads nothing: an
+  `<a download>` of the blob was refused and wrote no file, where without the guard it wrote one.
+  Ctrl+S inside the viewer does nothing in this build (measured: the viewer's key handler takes
+  no `s`, and no `will-download` and no window followed, focus in the frame or in the page); its
+  save path is the toolbar's Download button, which `#toolbar=0` hides, and called directly it
+  arrives as a `will-download` of the blob, which the guard refuses, with no dialog. Media carry
+  `controlslist="nodownload"`, so there is no download row to be inert (§9 E4).
+- **Scrollers** (§5.12.4): preview mode is the sidebar's + `.pv-scroller` = **2**; a PDF's
+  `.pv-scroller` is `overflow: hidden` and its viewer scrolls inside its own frame, which the
+  rendered-box count does not see = **1**; a hidden preview (Memoir) renders none.
+- **Tests.** Core: `app.rs` (commands 8/9 refuse an attachment, command 30 at the seam, the backstop
+  ignores an open attachment, a late claim taken back by `lastNote`), `fsops.rs` (the frame, the
+  clamp, the stat, the shrink/grow, a swapped-in symlink, the rename rule), `special_files.rs` (a
+  FIFO, socket or symlink named like an attachment is no entry; command 30 does not block on a
+  FIFO), `vault_ops.rs` (kind `0x80`, full names, the sort tie). Frontend:
+  `tests/frontend/preview.test.mjs` (36), `tree.test.mjs`, `main-flows.test.mjs` (with the
+  abandoned-read re-send, the file gone behind Memoir, the re-apply behind Memoir),
+  `vault-restore.test.mjs`, `chrome-ui.test.mjs`. Real engine:
+  `electron-shell/preview.test.mjs` (15: rows, ink, every kind and banner, the PDF viewer, the
+  scroller counts, Memoir, the refusals, rename, delete, "wrote nothing", restore after a relaunch)
+  and `native.test.mjs`'s command-30 case through the real `ipc.ts`.
+- **Known gaps, recorded rather than hidden** (KNOWN-ISSUES X-16): an `.svg` previewed in an `<img>`
+  is an isolated `SVGImage` page, the §0.50 E98 hazard class, unmeasured; HEVC has sound and no
+  picture on Linux; TIFF, HEIC, JPEG XL and AVI get a banner; an open preview never reloads on an
+  outside change; embeds of and links to attachments are out of scope; a vault full of attachments
+  can reach the 50,000-node cap sooner; files over 256 MiB get a banner, and text shows only its
+  first 1 MiB; a text file is shown in clear; `O_NOFOLLOW` covers only the final path component,
+  for every read command (8, 14, 15, 25, 28 and 30); app shortcuts inside the PDF frame are unmeasured; a row being renamed shows
+  no tag; renaming a previewed extensionless file to `x.md`/`x.epub` leaves the preview up until
+  the row is clicked; a read that outlives its IPC timeout, or a vault switch, claims `open_note`
+  late; a failed open of another row while Memoir is up leaves the Memoir tab lit over the note
+  tab's pane (older than E112: a note or a book does the same).
+
+### §0.60 — The renderer reads only its bundle and the vault the user chose (E113)
+
+**User-approved fix (approved in principle 2026-12-04; the design built as written, 2026-12-07).**
+Measured on the pinned engine before it, the `file://` page could read any file the user can read:
+
+- `fetch('file:///etc/hostname')` returned 200 with the file's bytes;
+- an `<img>`, a seekable `<video>`, a stylesheet and a font loaded from outside the app;
+- a blob subframe, a dedicated or shared worker (`fetch`, `importScripts`) and `import()` did the
+  same;
+- `fetch` read any loopback http service that sends no CORS headers, with no `Origin` sent.
+
+Separately, command 2 `open_vault` took any renderer-supplied path. With command 30 that reads any
+non-note under it, and the opened root became the next startup vault and a recents row.
+
+- **The page is `app://cairn/index.html`.**
+  - **How it is served.** `app-main.mjs` registers the scheme before `ready` as `standard, secure,
+    supportFetchAPI, stream, codeCache` and loads the page with `loadURL`. A main-process
+    `protocol.handle('app')` answers a request only when its host is `cairn` and the realpath of
+    the decoded path is strictly inside the realpath of `electron-shell/app`
+    (`resources/app/electron-shell/app` when packaged), taken once at startup; the query and hash
+    are ignored. It serves the realpath'd file through `net.fetch` with
+    `bypassCustomProtocolHandlers`, so Chromium's file loader supplies the MIME type. Today that is
+    exactly `index.html` and `app.js`. Everything else gets an empty 404, and the first refusal in a
+    process is logged ("could not serve": a file missing from the bundle lands there too). `file:`
+    is answered by a 404 backstop, never logged. `app://cairn/mw-clip` never reaches this rule: it
+    is §0.63 E116's clip route, which `withClips` hands to main's clip fetch first. The rules live in `electron-shell/confine.mjs`,
+    which imports nothing from `electron`. A missing bundle stops the app before any window: one
+    console line naming `build-app.mjs`, exit 1.
+  - **Measured effect.** Every outside read above fails, in workers and blob frames too. The bundle,
+    `data:` and `blob:` URLs (`blob:app://cairn/…`), the PDF viewer, DevTools, `crypto.subtle`
+    (`isSecureContext` is true) and the reload paths still work (measured in the dev shell; the
+    packaged `cairn` passes the same `confinement.test.mjs`).
+  - **Rejected:**
+    - intercepting `file:` with a realpath allowlist or `webRequest`: a worker's `fetch` and
+      `importScripts` bypass both (measured);
+    - the `GrantFileProtocolExtraPrivileges` fuse: it blocks the app's own fetches, still loads
+      outside images, video, stylesheets and `importScripts`, and applies only to a packaged binary.
+  - **No fuse is flipped.**
+- **ai-service CORS is answered in the MAIN process, for three routes only.** The page's requests
+  now carry `Origin: app://cairn`, and a JSON POST is preflighted. ai-service sends no CORS headers
+  and has no OPTIONS route. So `session.defaultSession.webRequest.onHeadersReceived` adds
+  `Access-Control-Allow-Origin: *`, `-Headers: content-type` and `-Methods: GET, POST` (dropping any
+  `Access-Control-Allow-*` the server sent), and turns a preflight into 204, for exactly
+  `/api/pron*`, `/api/explain*` and `/api/memoir/*` on `http://127.0.0.1:8770` and on the reduced
+  `CAIRN_AI_BASE` (§0.56 E109). ai-service's other routes (comart's screenshot, ask, transcribe,
+  credits) stay unreadable to the page's `fetch` and XHR, and so does every other loopback http
+  service, all of which the `file://` page read without CORS (measured); a JSON POST to an unhooked
+  route fails its preflight and is never sent. CORS governs only those two: a WebSocket and a
+  `<script src>` to a loopback service read its answer from `app://cairn`, exactly as they did from
+  `file://` (measured), until §0.61 E114 cancelled both in main. Every pattern writes its port, because a pattern
+  without one matches every port (measured). `*` is safe because these fetches carry no
+  credentials. ai-service's `loopbackOnly` admits a non-http `Origin`. The preflight still reaches
+  ai-service and is logged there as a 404, once per burst. A page's own request for a
+  pronunciation clip is no-cors media, and CORS does not touch it; §0.61 E114 cancels it, and the
+  badge plays the clip main fetches instead (§0.63 E116).
+- **Command 2 opens only a root the user chose.**
+  - **The rule.** The shell's `open_vault` wrapper admits a path only if it is the exact string
+    (no normalisation, no filesystem call) of:
+    - a `pick_vault` result from this process, registered before the page sees it;
+    - a `recent_vaults` root, asked of the addon at the moment of the check;
+    - a root opened in this process (every `nc://vault-opened`: startup, `CAIRN_VAULT` or an
+      earlier open; it stays openable after `forget_vault`, which §7.3 case 8's Re-open needs);
+    - `CAIRN_VAULT`.
+
+    A variant spelling of a chosen root (a trailing `/`, a `..`, another case) is refused, which
+    fails closed; every legitimate caller sends back the string it was given.
+  - **A refusal** is `invalidPath` ("Cairn only opens a folder you chose in the folder picker or the
+    vault list."). It is raised before the probe injection and before the addon is called, so
+    nothing is cancelled, stopped or written: a refused path never reaches `state.json`. The first
+    refusal in a process logs one line.
+  - **Ungated by design:** Rust's `open_vault_blocking`, the startup reopen, `CAIRN_VAULT` and the
+    addon-direct suites.
+  - **Why the shell:** the gate lives in the shell because only the main process knows what the user
+    picked, and the binding layer holds no logic.
+- **Command 15 resolves through the arena.** `search_expand` used to join `rel` onto the root and
+  follow symlinks. It now resolves like command 8 and opens like command 30: one
+  `O_NONBLOCK | O_NOFOLLOW` handle, a regular file on that handle, the secrets check on that handle.
+  A path that is not in the arena, or a note swapped for a symlink or a FIFO after the walk, expands
+  to `[]`; a folder (`Folder.md/` included) is `invalidPath`.
+- **It holds only while the window keeps `sandbox:true`, `contextIsolation:true` and
+  `nodeIntegration:false`.** Those are K6's still-undecided product ruling (KNOWN-ISSUES X-12). A
+  ruling that puts Node in the page voids this section. `confinement.test.mjs` C1b pins that the page
+  has no Node; the page cannot see the sandbox, so `tests/frontend/confine.test.mjs` pins all three
+  in the window's `webPreferences` (and that `webSecurity` and the `nodeIntegrationIn*` keys are
+  left at Electron's defaults).
+- **The `file:` backstop is for browser-initiated navigations.** The page never reaches it (Blink
+  refuses first); a debugger's `Page.navigate` or a main-process `loadURL` to a `file:` URL does, and
+  without it showed the file (measured).
+- **Not changed:**
+  - B12: no CSP;
+  - the navigation guards (`will-navigate`, `will-frame-navigate`, `will-download`);
+  - `open_external`'s allowlist (E85; §0.62 E115 adds a gesture check behind it);
+  - no IPC sender check, because the preload exists only in the main frame (command 22's gesture
+    check reads the sending frame, §0.62 E115).
+- **The two questions it left open:**
+  - **G-1, network egress: user ruling (2026-12-07), §0.61 E114.** E113 alone let the page send to
+    any http(s) origin, so a compromised page could send what it read in the open vault off the
+    machine. E114 cancels everything but ai-service's three routes.
+  - **G-2, dialogs the page asks for: kept as designed, no change; not a user ruling.**
+    `pick_vault`, `import_epub` and the engine's File System Access pickers need no recent user
+    gesture. Each still needs the user's answer to a native dialog, which is this section's
+    "chose".
+
+  Both are recorded in KNOWN-ISSUES X-17.
+- **Costs, accepted:**
+  - +23 ms page load (median of 5 runs, real bundle: 159.4 → 182.0 ms);
+  - a zoom level saved before E113 resets once. Chromium keeps zoom per host, so it still persists
+    across a relaunch, but under the key `cairn` where it used to be the page's full `file://` URL
+    (measured).
+- **Not a cost of E113:** the dev binary's "Insecure Content-Security-Policy" console warning is
+  B12's. The `file://` page printed the identical `BOOT_CONSOLE` line (measured), and the packaged
+  `cairn` prints none (measured).
+- **Covered by** `electron-shell/confinement.test.mjs` (24 cases; 40 with §0.61 E114's six and
+  launch 5's ten for §0.62 E115 and §0.63 E116; all 40 in the dev shell and against the packaged
+  binary with `CAIRN_CONFINE_BIN`; C12c, Memoir's fixed `127.0.0.1:8770` origin, binds that
+  port itself and never sends to an 8770 it did not bind: while ai-service holds it, C12c re-runs
+  alone in a private network namespace on Linux, whose loopback is its own, and skips elsewhere),
+  `tests/frontend/confine.test.mjs` (the rules under plain node, `aiOrigins`, `pickVaultCommand`
+  and `gatedOpenVault`, the gate's `CAIRN_VAULT` and recents wiring, the window's
+  `webPreferences`), the core's `app::tests::search_expand_reads_only_what_the_arena_holds` and
+  `special_files.rs`'s `search_expand_does_not_block_on_a_note_replaced_by_a_fifo`, and
+  `electron-shell/explain.test.mjs` (ai-service through the hook, against a fake that sends no CORS
+  and answers OPTIONS 404).
+
+### §0.61 — The page sends only to ai-service's three routes (E114)
+
+**User ruling (2026-12-07, G-1): "ai-service only".** §0.60 E113 limits what the page can READ; it
+left where the page can SEND open, so a compromised page could send what it read in the open vault
+to any http(s) origin. The ruling: main cancels every http, https and WebSocket request from the page
+except ai-service's three routes. That closes WebSockets, `<script>` inclusion, blind sends and
+sending vault data out. **A future feature that needs the network has to be added to the list.**
+The one exception is the pronunciation clip: the page still cannot reach Merriam-Webster, and main
+fetches the clip for it (§0.63 E116, user ruling 2026-12-07).
+
+- **The hook.** `app-main.mjs` registers ONE `session.defaultSession.webRequest.onBeforeRequest`
+  before the window, with **no URL filter**: a pattern list that omits a scheme lets that scheme
+  through unseen, and Electron keeps one listener per event (no other registration exists in the
+  repo, `cdp-drive.mjs` and `tools/` included). It cancels every request that `confine.mjs`
+  `egressAllowed(url, aiOrigins())` refuses. The first cancel in a process logs one line naming only
+  the scheme and the resource type, because a cancelled URL can carry what the page read.
+- **The rule** (`egressAllowed`). The URL is the whole input. The method, the resource type and the
+  sender are not consulted: a shared worker's request carries no `webContentsId` (measured), so the
+  rule applies to every request the session makes, page or not.
+  - **Local schemes pass:** `app:`, `blob:`, `data:`, `file:`, `chrome:`, `chrome-extension:` and
+    `devtools:` (the bundle and §0.63 E116's clip route, blob media, the PDF viewer, the harness's
+    `data:` window, DevTools).
+    `file:` is then refused by its own §0.60 handler.
+  - **A network request passes only if all of these hold:**
+    - the scheme is `http:`, with no userinfo;
+    - the path holds no `%`, because ai-service routes on the DECODED path (`/api/pro%6E` is its
+      `/api/pron`);
+    - the path starts with an `AI_ROUTES` entry minus its `*`: the CORS hook's prefix semantics,
+      so `/api/pronX` passes as `/api/pron*` admits it, and `/api/memoirX` does not;
+    - the hostname and the port equal those of an `http:` origin in `aiOrigins()`: Memoir's fixed
+      `http://127.0.0.1:8770` and the reduced `CAIRN_AI_BASE` (§0.56 E109, loopback http only).
+      A default port counts as `:80`. Another name for the host (`localhost` for `127.0.0.1`) is
+      another hostname and is cancelled, while `127.1` and `0x7f.0.0.1` are parsed to `127.0.0.1`
+      first, as Chromium does; `localhost`, `127.0.0.1` and `[::1]` each work as the base's own
+      spelling (measured).
+  - **Everything else is cancelled:** https, ws and wss (to the ai port too), every other scheme,
+    and a URL that does not parse. A redirect from an allowed route is a new request to its target,
+    and it is cancelled (measured).
+- **What the hook never sees, and what closes it.** Each lever was measured to let traffic out
+  without it (Debian, X11; every number below is from the final code with that one lever removed):
+  - **A SharedWorker's WebSocket** never reaches `onBeforeRequest`: with a cancel-all hook, its
+    upgrades still reached the servers. The window sets `disableBlinkFeatures: 'SharedWorker'`
+    (`EGRESS_BLINK_OFF`), so `typeof SharedWorker` is `undefined` in the page, a dedicated worker,
+    a `blob:` frame and a srcdoc frame. `src/` uses none.
+  - **FedCM** (`navigator.credentials.get({identity})`) fetches its config and well-known files
+    from the BROWSER, so the hook never sees them, and an http config URL on an ai origin is inside
+    the proxy bypass: a page-chosen path and query reached ai-service, Memoir's fixed `8770`
+    included (2 connections to each; found by review). `--disable-features=FedCm` is appended at
+    module top through `withFeaturesOff` (`EGRESS_FEATURES_OFF`), keeping any feature the command
+    line already turned off. Adding `FedCm` to `disableBlinkFeatures` instead hides the API and
+    still sends (measured).
+  - **WebRTC over UDP** (STUN, ICE) ignores the session proxy: 103 packets left without the lever.
+    `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')` (`WEBRTC_POLICY`), before `loadURL`.
+  - **WebRTC over TCP (TURN, ICE), WebTransport and the spellchecker's dictionary download** go
+    to a proxy that is not there. `session.setProxy(egressProxy(origins))`, before the window,
+    sets `socks5://127.0.0.1:1`. The refused connect ends the request on this machine, and a single
+    fixed proxy never falls back to DIRECT (measured: nothing reached the target). The bypass list
+    is `<-loopback>`, which drops Chromium's implicit loopback bypass so local services are covered
+    too, plus `http://<host>:<port>` for each ai origin. It is http-only because a bare
+    `host:port` let https, TURN and WebTransport reach the ai port (3 connections, measured).
+    Without the proxy, TURN over TCP reached the ai port (1 connection); traffic to other hosts
+    stayed at 0, because the resolver rules below refuse those hosts too.
+  - **DNS.** `<link rel=dns-prefetch>` resolves any name the page writes, a `.local` one through the
+    system resolver; a WebRTC candidate named `x.local` sends an mDNS query to the LAN; the
+    dictionary download resolves `redirector.gvt1.com` (all measured). `--host-resolver-rules` is
+    appended at module top from `egressHostRules`: `MAP *.local 127.0.0.1, MAP * ~NOTFOUND,
+    EXCLUDE <each ai host>`. The network service reads the switch when it starts, so module top is
+    in time (measured). `~NOTFOUND` alone still sent an mDNS query for the literal name
+    "~NOTFOUND", hence the `.local` rule. DoH-only DNS with no server missed `.local` and closed
+    nothing these rules leave open (both measured), so it is not used. `MAP * ~NOTFOUND` also
+    refuses an IP-literal host that is not an ai host (measured by review: with ws let through the
+    hook and no proxy, `127.0.0.2` got no upgrade until these rules were removed too), so every host
+    but the ai origins sits behind two levers.
+- **Measured closed**, by servers counting on their own side (Debian, X11; the dev shell and the
+  packaged `cairn`):
+
+  | Channel | Closed by |
+  |---|---|
+  | `fetch` (cors, no-cors, POST, keepalive), XHR, `sendBeacon`, `fetchLater`, EventSource, `import()`, `importScripts`, `<script>`, `<img>` (`srcset`, `attributionsrc`), a stylesheet, CSS `url()`, `@import`, `@font-face`, `<iframe>`, `<object>`, `<embed>`, `<video>`, `<audio>`, a poster, SVG `<image>`, `<a ping>`, a form, `window.open`, `location`, prefetch, preload, modulepreload and speculation rules, from the page, a dedicated worker, a `blob:` frame and a srcdoc frame | the hook; to any host but an ai origin, also the dead proxy and the resolver rules |
+  | the same battery aimed at an ai origin, outside its three routes | the hook alone |
+  | ws, wss, `WebSocketStream` | the hook (it sees them from the page, a worker and both frames), with the dead proxy behind it, the ai port included |
+  | a SharedWorker | the Blink switch |
+  | ai-service's other routes, a `%`-path, a WebSocket to its port, a redirect from an allowed route | the hook |
+  | WebRTC over UDP | the WebRTC policy |
+  | FedCM, to any origin, an ai origin and `8770` included | `--disable-features=FedCm` |
+  | WebRTC over TCP, WebTransport; https, TURN or WebTransport to the ai port | the dead proxy and its http-only bypass |
+  | dns-prefetch of any name; the dictionary's DNS; a `.local` name to the resolver or to mDNS | the resolver rules |
+
+  A one-off probe, not a suite, tried 23 more kinds, among them `feImage`, `<input type=image>`,
+  `<picture><source>`, paint and audio worklets, `image-set()`, `cursor: url()`, a notification's
+  icon, image and badge, and a module worker's `import`. None reached its server; on the pre-E114
+  shell, 11 did. **Not channels here:** `<link rel=preconnect>` is a no-op in this Electron (no
+  connect, no DNS); a service worker cannot register on `app://cairn` ("The URL protocol of the
+  current origin ('app://cairn') is not supported"); `PaymentRequest` has no service
+  (`UnknownError`, no connection); the PDF viewer is its own webContents, on `chrome-extension:`
+  and `chrome:` only.
+- **What still sends, or was not measured:**
+  - **`open_external` (command 22), only right after a real click or key press (§0.62 E115).**
+    Main hands an http, https or mailto URL the page names to `shell.openExternal` only while the
+    page holds transient user activation. A key press counts, so page script that waits for the
+    user to type can still send data it chose through the system browser or mail client, any
+    number of times within about 5 s of each press (by ruling; KNOWN-ISSUES X-17).
+  - **Main's clip fetch (§0.63 E116), by ruling.** Merriam-Webster sees the clip's file name, which
+    the page chooses within the rule: up to 48 characters of `[a-z0-9_-]` per request (the folder
+    follows from the name). That is the accepted leak.
+  - **The three routes are a send.** The page can post anything it reads to `/api/explain` or
+    `/api/memoir/check`: those are the routes the ruling admits.
+  - **Desktop notifications.** Main's permission handler refuses only `openExternal` (§0.62
+    E115) and sets no check handler, so the page can still post one (read from the code; the
+    `granted` reading was measured before that handler existed). Its icon, image and badge fetches
+    are cancelled (measured); nothing else about it was measured.
+  - **`webkitSpeechRecognition` exists** (`typeof` is `function`). `start()` was not called,
+    because it would open the microphone, so where its audio would go is not measured.
+  - **DevTools.** CDP's `Network.loadNetworkResource` (what DevTools uses for source maps) is the
+    browser's: it reached ai-service and `8770` at any path, while other hosts failed at the dead
+    proxy (measured by review). It needs DevTools open.
+  - **The dead proxy is a port anyone could bind on macOS.** Linux keeps ports below 1024 for
+    root; macOS lets any user listen on `127.0.0.1:1`, and a process there would receive what the
+    proxy carries. Not measured.
+  - **macOS: not measured.** C18 skips off Linux, and the packaged check has run on Debian only.
+- **What E114 stops that the app used:**
+  - **The spellchecker's dictionary.** On a fresh profile Chromium downloads it; under E114 the
+    download fails at once and is not retried (measured by review on Debian: `dict-fail en-US`
+    22 ms after `dict-begin`, nothing on stderr or the console). Every editable element at boot has
+    `spellcheck=false`, but three inputs keep Chromium's default: the note-title rename
+    (`src/editor.ts` `beginTitleRename`), the name prompt (`src/main.ts` `promptForName`) and the
+    TOTP label (`src/totp.ts`). On a profile with no dictionary they get no squiggles. A profile that
+    already has one keeps it; macOS uses the system spellchecker (not measured).
+- **The pronunciation clip: user ruling (2026-12-07), §0.63 E116.** ai-service names each clip
+  as `https://media.merriam-webster.com/audio/prons/…mp3`. The page's own request to that URL is
+  still cancelled here (U8 pins the URL; C22 measures `net::ERR_BLOCKED_BY_CLIENT`), and the badge
+  plays `app://cairn/mw-clip?src=<that URL>` instead, which main judges and fetches.
+- **It holds only while K6 keeps Node out of the page** (KNOWN-ISSUES X-12), as §0.60 does: Node's
+  own sockets in the page would not pass through Chromium's network stack at all (inferred, not
+  measured).
+- **Not changed:**
+  - B12: no CSP. E114 is a main-process hook and five engine settings, not a policy in the page;
+  - §0.60 E113's CORS hook, which still answers for the three routes E114 lets through;
+  - the navigation guards and `open_external`'s allowlist (E85), with §0.62 E115's gesture check
+    behind the allowlist;
+  - the IPC table (30): neither E115 nor E116 adds a command.
+- **Covered by:**
+  - `tests/frontend/confine.test.mjs`:
+    - U8, U8b, U8c (`egressAllowed`): host spellings (`localhost`, `LOCALHOST`, `[::1]`,
+      `0.0.0.0`, `127.1`, hex) and userinfo; the default port, `:80` and other ports; `%`-escaped
+      and `..`-collapsed paths, prefix lookalikes and query strings; ws and wss to the ai host and
+      port; accepted and refused `CAIRN_AI_BASE` values through `aiOrigins`;
+    - U9 (`egressProxy`), U11 (`egressHostRules`), U10 (the levers' values, and `withFeaturesOff`
+      adding `FedCm` to what the command line had);
+    - the wiring test: one filterless `onBeforeRequest`, the proxy and the resolver rules built
+      from `aiOrigins()`, `--disable-features` appended once at module top, the Blink switch and the
+      WebRTC policy, all before the window.
+  - `electron-shell/confinement.test.mjs`, launches 3 and 4, in the dev shell and against the
+    packaged binary with `CAIRN_CONFINE_BIN`:
+    - C15: the battery runs from the page, a dedicated worker and a `blob:` frame (at least 40, 14
+      and 40 kinds must have run) and reaches none of three servers: two loopback http hosts and a
+      TLS counter;
+    - C16: no context has a SharedWorker, and the srcdoc frame's battery reaches no server;
+    - C17: ai-service gets `GET /api/pron`, `POST /api/explain`, `POST /api/memoir/check` and
+      their preflights, and nothing else (not `/api/credits`, `/api/pro%6E`, `/api/memoirX`, an
+      `<audio>` of `/audio/glimmer.wav`, a WebSocket to its port, a `<script>`, a no-cors `POST /api/screenshot` or a beacon to
+      `/api/credits`); a redirect from `/api/pron` reaches no one, and the three routes on another
+      port of the same host reach nothing;
+    - C17b: the C15 battery, aimed at the ai origin outside its three routes, from the page, a
+      worker, a `blob:` frame and a srcdoc frame, reaches nothing: there the hook is the only lever;
+    - C17z: after the frames are removed (an unload sends what was deferred to it) and 6 s, totals
+      that no test resets show nothing reached any of launch 3's servers late;
+    - C18, Linux only: it re-runs inside `unshare --user --map-root-user --net` with a DNS stub, an
+      mDNS listener and its own listener on `127.0.0.1:8770`, and skips elsewhere. STUN, TURN over
+      TCP, ICE over UDP and TCP, a `.local` candidate, WebTransport, TURN and WebTransport aimed at
+      the ai port, FedCM with an https and an http config on the ai port and an http one on `8770`,
+      dns-prefetch of a `.test` and a `.local` name, and preconnect send nothing: `stun 0, quic 0,
+      tcp 0, aiPort 0, memoirPort 0`, `dns []`, `mdns 0`. Every attempt must have settled, so a
+      page script that never ran fails it.
+  - **Fail-first.** On the pre-E114 shell C15–C18 all fail. C15's local server got 21
+    connections, and C18 counted `stun 54`, `quic 5`, `tcp` 2 connections and 4,934 B, `aiPort` 3
+    connections, `dns [redirector.gvt1.com, cairn-e114-prefetch.test, cairn-e114-prefetch.local]`
+    and `mdns 1`. C18's FedCM rows failed on the E114 shell before FedCM was turned off: `aiPort`
+    2 connections / 811 B, `memoirPort` 2 / 809 B. On the final code, each change below fails the
+    named cases (copied shell with one file changed, `CAIRN_CONFINE_OVERLAY`):
+    - no hook, or a hook that allows everything → C17 and C17b (ai-service saw `/api/credits`,
+      `/api/pro%6E`, `/api/memoirX`, `/api/screenshot`, `/audio/glimmer.wav` and the battery's
+      paths);
+    - a hook that lets every POST through → C17 (`POST /api/screenshot`, `POST /api/credits`) and
+      C17b;
+    - a hook and a proxy bypass that ignore the port → C17 (the local server got the routes);
+    - a hook that lets late requests through 8 s later → C17z alone (C17b passes);
+    - FedCM left on → C18 (`aiPort` 2, `memoirPort` 2);
+    - no dead proxy → C18 (`aiPort` 1 connection, 140 B);
+    - no resolver rules → C18 (`dns [cairn-e114-prefetch.test, cairn-e114-prefetch.local]`,
+      1 mDNS query for `cairn-e114-candidate.local`);
+    - no Blink switch → C16 (`the page can make a SharedWorker`);
+    - no WebRTC policy → C18 (`stun 103`).
+
+    A hook that lets ws and wss through fails no engine case: the dead proxy holds them too, the ai
+    port included. U8 is that rule's only pin.
+  - **Launch 5** (§0.62 E115, §0.63 E116) keeps one E114 pin: C22, the page's own requests to
+    Merriam-Webster are still cancelled at the hook. C22 runs only when re-run alone in a private
+    network namespace, because it aims the page at the real host.
+
+### §0.62 — `open_external` opens a link only right after a real click or key press (E115)
+
+**User ruling (2026-12-07), on KNOWN-ISSUES X-17's `open_external` item:** *"Require a click: a
+link opens only within a few seconds of a real click or key press. Clicking links works as now.
+Partial: typing counts too, so a script could wait for you to type."* §0.38 E85's http/https/mailto
+allowlist stays. Without this rule, page script could hand any URL that allowlist admits, data
+included, to the system browser or mail client with no input at all (measured with a stub launcher:
+`open_external({url:'mailto:a@b.example?body=DATA-ipc'})` returned `{ok:true}`, and the stub logged
+`xdg-email mailto:a@b.example?body=DATA-ipc`).
+
+- **Command 22's order** (`openExternalCommand` in `app-main.mjs`):
+  1. the URL parses (`Not a URL.`);
+  2. E85's scheme allowlist, unchanged and still first;
+  3. the gesture check. A refusal is §1.5 `invalidPath` with the reason *"Cairn opens a link only
+     right after a click or a key press."*, and the first refusal in a process logs
+     `cairn: open_external refused a link with no click or key press (shown once)`, naming no URL;
+  4. `shell.openExternal`.
+
+  There is no new error kind and no dialog: every call site's `onError` sends the refusal to the
+  console (`cairn[open-external]: …`, `cairn[explain-link]: …`), and nothing is left stuck.
+- **The check** (`hasUserActivation(e)` in `confine.mjs`) is true only when all of these hold:
+  - the `webContents` that sent the IPC is still alive;
+  - the IPC came from its main frame (the only frame with the preload);
+  - `navigator.userActivation.isActive`, read with `executeJavaScriptInIsolatedWorld` in world
+    `GESTURE_WORLD = 1009` and without granting a gesture, is exactly `true`.
+
+  Anything else, an error included, is no gesture. World 1009 is neither the page's (0) nor the
+  preload's (999), so a page that redefines `Navigator.prototype.userActivation` changes only what
+  it reads itself (measured: the page read `true`, main `false`). The read grants nothing (measured:
+  `false` before any input).
+- **What counts** (measured on Debian, X11, with CDP's trusted input):
+  - a real mouse press. A middle click grants it too, but no call site opens on one;
+  - a key press, Escape excluded: a typed letter counts, and Enter on a focused link raises a
+    trusted click, which opens it;
+  - for about 5 s: after a real click, a synchronous call and a 1 s timer were admitted and a 6 s
+    timer was refused; a letter's activation had expired 5.2 s later;
+  - any number of opens inside that window: an activation is not used up;
+  - the window starts at the press, not the release: a mouse press held over about 5 s before its
+    release opens nothing (measured: no launcher ran, and the console said
+    `cairn[open-external]: Cairn opens a link only right after a click or a key press.`);
+  - CDP `Runtime.evaluate` with `userGesture: true`, which only DevTools and the test harness can
+    send.
+- **What does not count** (measured): no input; dispatched pointer, mouse and key events;
+  `element.click()`; `window.focus()` and `input.focus()`; a call from a `blob:` or srcdoc frame
+  through `parent.cairn` (the sender is still the main frame, which holds no activation); a worker,
+  which has no bridge (`typeof self.cairn` is `'undefined'`), relaying its URL through the page; a
+  page-world redefinition of `userActivation`; a timer 6 s after a real click.
+- **`cairn:invoke` takes only an own string key** (`invokeCommand`). `['open_external']` named
+  command 22 by coercion (measured: it reached `xdg-open …/array`), and a prototype name is not a
+  command, so anything else throws `unknown command`. The IPC event goes to the command as its
+  second argument; only command 22 reads it.
+- **Main refuses Electron's `openExternal` permission** (`setPermissionRequestHandler` answers
+  `permission !== 'openExternal'`, so every other permission is granted as before). Electron hands a
+  navigation to `mailto:` or another OS-handled scheme to the OS under that permission, past
+  command 22's allowlist and gesture check. The navigation guards (`will-navigate`,
+  `will-frame-navigate`) already stop those navigations: with them, none of 11 attempts reached a
+  launcher, a real click on a `mailto:` anchor included. With the guards removed, 9 of 11 reached
+  `xdg-open` or `xdg-email` with no gesture (`xdg-open cairnprobe://nav/DATA`, for one); with the
+  guards still removed and the permission refused, none did (all measured with stub launchers). So
+  either lever alone holds. The ruling does not name this lever; it closes a second route to the
+  same launchers and changes nothing that works.
+- **The call sites, as measured** (stub launchers on `PATH`, DBus unset; each real case opened
+  exactly once):
+  - **note links** (`src/main.ts` `linkHost`): a real click on `[site](…)`, a Mod-click on a bare
+    url and a click on a `mailto:` link each open once; a plain click on a bare url opens nothing,
+    as in Obsidian (§0.38). No keyboard path opens a note link;
+  - **the book's external link** (`src/reader.ts`) **and the answer's link** (`src/explain.ts`,
+    `a.ex-link`): a real click opens it once, and the band stays open; Enter on the focused link
+    opens it once, even when a script moved the focus there; a script's click opens nothing and
+    logs `cairn[open-external]` or `cairn[explain-link]`; a middle or right click opens nothing,
+    and no window appears;
+  - middle and right clicks on note links were not driven, because a middle click in the editor
+    pastes the X selection and its menu reads the clipboard. `livepreview.ts` takes a left click
+    only, and the editor's menu holds only Copy and Paste (read from the code).
+- **What still gets through** is recorded in KNOWN-ISSUES X-17: typing counts, an activation is not
+  used up, macOS is not measured, and `reveal_in_os` and the native pickers are outside this rule.
+- **Not changed:** E85's allowlist and its place in front; §1.5's error kinds; the IPC table (30);
+  `preload.cjs`, so `confinement.test.mjs` C1b still pins `window.cairn` as its three functions;
+  B12.
+- **Covered by:**
+  - `tests/frontend/confine.test.mjs`:
+    - U17 (`hasUserActivation`): true only when the main frame says exactly `true`, read in world
+      1009;
+    - U18 (command 22): the allowlist first, then the gesture, then the OS; a refusal is a quiet,
+      typed `invalidPath`;
+    - U19 (`cairn:invoke`): only an own string key names a command, and the command gets the IPC
+      event;
+    - "the clip and the gesture — app-main's wiring": `cairn:invoke` is `invokeCommand`, command 22
+      is `openExternalCommand`, `shell.openExternal(` appears exactly once, and the permission
+      handler is installed exactly once, before the window.
+  - `electron-shell/confinement.test.mjs`, launch 5, Linux only (off Linux `shell.openExternal`
+    ignores `PATH`, so no stub can stand in for the browser, and these cases skip):
+    - C23: with no real input, command 22 reaches no launcher: a direct call, a `mailto:`, a
+      script's and a dispatched click, a focus change, a `blob:` and a srcdoc frame, a worker's URL,
+      an array as the command name and a redefined `userActivation`;
+    - C24: a real click opens once and a 1 s timer opens; a 6 s timer is refused; a typed `a`
+      opens and Escape does not;
+    - C25: a note's links, as listed above;
+    - C26: a navigation to `mailto:` or an OS-handled scheme (by `location`, a frame, an anchor, a
+      form, `window.open`, a srcdoc frame, and a real click on a `mailto:` anchor) reaches no
+      launcher, and the page does not navigate. The scripted ones run while the page holds a typed
+      key's activation, which the case asserts first;
+    - C27z: over the whole launch, exactly C24's and C25's six opens, after a 4 s wait. Each case
+      reads only its own 0.9 s window, so a launcher that ran later would be in no case's count.
+  - `electron-shell/explain.test.mjs`'s 8-case block "E85 a link opens only on a real click or key
+    press (stub launchers)": the book's and the answer's links, as listed above, and the same
+    whole-block count (exactly the four real opens).
+  - **Fail-first**, on the code before this rule:
+    - `confine.test.mjs`: `ℹ tests 27`, `ℹ pass 18`, `ℹ fail 9` (with §0.63's), among them U17
+      `+ undefined - 1009`, U18 `app-main.mjs no longer declares const NO_GESTURE` and U19
+      `… no longer defines invokeCommand()`;
+    - explain's block alone: `7 / 6 / 1`, `+ ok: true` where `invalidPath` was expected;
+    - C23: `a launcher ran with no gesture`, 10 lines, `xdg-open …/array` among them;
+    - C24: `+ 'xdg-open https://cairn-e115.example/after-6s'`;
+    - C25 passed there by design: it pins that the call sites still open. C26 passed too, because
+      the guards already held; with overlays, removing both levers fails it (9 launches), and
+      removing either one alone passes.
+  - **Mutants**, each caught: the gesture read in the page's world (0) fails C23 (`…/redefined`
+    opened); `hasBeenActive` in place of `isActive` fails C24 (`…/after-6s` opened); a refusal that
+    opens anyway 3 s later fails C27z (`a launcher ran that no case asked for, or after its case`,
+    C23's ten URLs among the extra lines) and explain's whole-block case (`a launcher ran outside
+    its own case's window`). Before those two cases it passed C23, C24 and all of explain.
+  - **Held by unit tests only**, because no engine case can see them: a sub-frame read (frame calls
+    arrive from the main frame), world 999 (the page cannot reach it) and the `openExternal`
+    permission (C26 passes on the navigation guards alone).
+  - **An independent end-to-end probe** (the verifier's, CDP input only) refused a script's https
+    and `mailto:` opens before any input and after the activation expired (no launcher ran) and
+    opened a real click on the answer's link, the book's link and a note's `[site](…)` once each.
+    The same probe on the shell before this rule reached `xdg-open …?d=DATA` and
+    `xdg-email mailto:…?body=DATA` with no input.
+
+### §0.63 — Main fetches the pronunciation clip (E116)
+
+**User ruling (2026-12-07), on §0.61 E114's open conflict:** *"Main fetches the MP3: Cairn's main
+process downloads only merriam-webster.com/audio/prons/\*.mp3 and hands it to the page. The page
+itself still can't reach the internet. The only leak left: a crafted MP3 address seen by
+Merriam-Webster."* It is E114's one exception. E114's hook, rule and levers are unchanged, and the
+page's own request to Merriam-Webster is still cancelled. No IPC command is added (the table stays
+at 30).
+
+- **The page.** `src/explain.ts` plays `new Audio(clipUrl(url))`, where `clipUrl(mp3)` is
+  `'app://cairn/mw-clip?src=' + encodeURIComponent(mp3)`. The badge's `data-mp3` and the
+  `deps.audio` test seam keep the MW URL (§0.56 E109).
+- **The route.** `protocol.handle('app')` is `withClips(clipHandler(…), appHandler(…))`. A request
+  whose URL is `app:`, host `cairn`, path exactly `/mw-clip` goes to `clipHandler`, whatever its
+  query; everything else goes to §0.60's bundle handler, unchanged. The page and a worker can both
+  load an admitted clip (measured).
+- **The rule** (`clipSource`, then `clipPath`, in `confine.mjs`). The request must be a `GET` with
+  exactly one query parameter, `src`. Its value, as the URL parser gives it and with nothing decoded
+  or normalised after that, must match
+
+  `^https://media\.merriam-webster\.com/audio/prons/en/us/mp3/(bix|gg|number|[a-z])/([a-z0-9_][a-z0-9_-]{0,47})\.mp3$`
+
+  and the folder must be the one MW's own rule gives the name: a name starting `bix` goes in `bix`,
+  `gg` in `gg`, a digit or `_` in `number`, anything else in its first letter. So no other host,
+  port, userinfo, query, fragment, `%`, `..`, uppercase letter, language (Spanish `es/me` included)
+  or format passes, and a name over 48 characters is refused. The shape is ai-service's `audioURL`
+  (`internal/mw/mw.go`) with the names MW uses. In a private copy of ai-service's cache, since
+  deleted, all 169 distinct clip URLs were `en/us` and `mp3` and followed the folder rule, with names
+  of 3 to 13 characters from `[a-z0-9_-]` (measured). The test fixtures use made-up names.
+- **Where main fetches** (`clipOrigin`, read once at startup from `CAIRN_MW_ORIGIN`):
+  - unset or empty: `https://media.merriam-webster.com`;
+  - a loopback http origin (`127.0.0.1`, `localhost`, `[::1]`): that origin, reduced as
+    `CAIRN_AI_BASE` is. This is the test seam;
+  - anything else: no clip is fetched at all, and main logs `CAIRN_MW_ORIGIN refused: not a loopback
+    http origin; no pronunciation clip is fetched`.
+
+  The admitted path is appended to that origin.
+- **The fetch** (`fetchClip`). It uses Node's own `http`/`https` client with `agent: false`, never
+  the session: the session's dead proxy and resolver rules (§0.61) hold every request the page
+  makes, and its cookie jar is not involved.
+  - It sends `GET` with `user-agent: Mozilla/5.0` and `accept: audio/mpeg`, and no cookie, origin,
+    referer or range (measured, even after the server had set a cookie).
+  - It needs status 200. No redirect is followed: a 3xx is a failure, to another server or to a
+    clip the rule admits (measured).
+  - It needs a `content-type` of `audio/mpeg` or `audio/mp3`, no content encoding (an empty
+    `content-encoding` header lists none), at most 1 MiB (checked against the declared length and
+    while reading), and 10 s for the whole fetch. Main uses these defaults: `clipFetcher(CLIP_ORIGIN)`
+    passes no limits of its own.
+  - A failure carries a short reason that never names the URL.
+- **The answer** (`clipHandler`):
+  - a request the rule refuses is an empty 404, and nothing is fetched;
+  - at most 4 fetches run at once; the rest are refused and are not queued;
+  - a failed fetch, and a request past the four, is a network error (`Response.error()`), never a
+    status. Chromium's media loader takes an `app:` response's status as no error: an empty 502 or
+    503 became the clip itself, and every play of that URL failed at once for the next 20–30 s
+    without reaching main (measured). It keeps no network error, so the next play fetches again
+    (measured, C27). A 404 is the rule's answer and never changes, so it stays a 404;
+  - a clip is a 200 with `content-type: audio/mpeg`, `content-length`,
+    `x-content-type-options: nosniff` and `cache-control: no-store`. None of the server's headers
+    pass through.
+
+  The first refusal and the first failure in a process each log one line,
+  `cairn: refused a pronunciation clip outside the Merriam-Webster rule (shown once)` and
+  `cairn: a pronunciation clip could not be fetched (<reason>; shown once)`. Neither names the clip,
+  because a refused address can carry what the page read.
+- **Chromium's media load** (measured): it sends `GET` with `range: bytes=0-` and plays the full
+  200 body: `playing` at 39 ms and `ended` at 1341 ms for a 1.2 s clip. A clip that played is
+  replayed from the page's own media cache: a second play, 40–70 s later included, reached neither
+  main nor the stand-in (measured), whatever `no-store` says. Main reads the whole clip before the
+  page gets any of it, so a slow upstream delays `playing` to the last byte (measured: a 1.2 s clip
+  sent over 2.5 s played at 2290 ms).
+- **Rejected:** an `onBeforeRequest` redirect from the MW URL to the clip route. It plays
+  (measured), but it would make the page's own request to MW a fetch by main, and the ruling keeps
+  the page off the internet. C22 is its pin.
+- **What it sends: the accepted leak.** Merriam-Webster sees a `GET` for a path the page chose
+  within the rule: a file name of up to 48 characters of `[a-z0-9_-]`, the folder following from the
+  name. A compromised page could spell what it read in such names, 4 requests at a time with no
+  other limit (read from the code). The lookup of `media.merriam-webster.com` goes through Node,
+  so the system resolver, not §0.61's resolver rules, answers it; the name is fixed (read from the
+  code).
+- **Not measured** (KNOWN-ISSUES X-17): the real Merriam-Webster, by rule, because every test uses a
+  loopback stand-in. Whether it serves Node's client, with `Mozilla/5.0`, a 200 `audio/mpeg` body
+  and no redirect is open; if it does not, the badge stays silent and main logs the failure line
+  once. macOS: the code is platform-neutral, but it has run only on Debian.
+- **Not changed:** E114's hook, rule and five levers (U8 still pins the MW URL as cancelled); §0.60's
+  bundle handler; the IPC table (30); `preload.cjs`.
+- **Covered by:**
+  - `tests/frontend/confine.test.mjs`:
+    - U12 (`clipPath`): ai-service's `audioURL` with MW's own names, and nothing a crafted address
+      could add;
+    - U13 (`clipSource`, `isClipRoute`): the `app:` request names exactly one clip, and nothing
+      else reaches the rule;
+    - U14 (`clipOrigin`): Merriam-Webster, or a loopback http stand-in; anything else fetches
+      nothing;
+    - U15 (`clipHandler`): a refused request is a 404 that fetches nothing; a clip is served as
+      `audio/mpeg`; at most four at once; a failed fetch and a fifth at once are network errors;
+    - U16 (`fetchClip`): no redirect, the size cap, the timeout, an audio type (an empty
+      `content-encoding` passes), no cookies, the generic User-Agent. Each fetch races a 3 s
+      deadline, so a lost timeout fails the test instead of hanging it;
+    - U16b: the limits main uses, `clipFetcher` with no options: 1 MiB passes and one byte more
+      does not (declared or chunked), and the timeout is 10 s on a mocked clock (not at 9,999 ms,
+      then at 10,000);
+    - "the clip and the gesture — app-main's wiring": `CLIP_ORIGIN` is
+      `clipOrigin(process.env.CAIRN_MW_ORIGIN)`, and `app:` routes through
+      `withClips(clipHandler(clipFetcher(CLIP_ORIGIN)…`.
+  - `tests/frontend/explain-panel.test.mjs` (57): "audio: with no seam, a badge plays the app's own
+    clip route, never Merriam-Webster itself".
+  - `electron-shell/confinement.test.mjs`, launch 5, with a loopback Merriam-Webster stand-in that
+    sets a cookie, through `CAIRN_MW_ORIGIN`:
+    - C19: a clip the rule admits is fetched by main once and plays to its end; the stand-in sees
+      `Mozilla/5.0` and no cookie, origin, referer or range, and no cookie on a second fetch;
+    - C20: 12 refused addresses from the page, a POST, 3 `<audio>` elements, 4 from a worker and 2
+      from a `blob:` frame all fail (an empty 404, or media error 4), and the stand-in sees nothing; as a
+      control, the admitted clip loads once from the page and once from a worker;
+    - C21: main follows no redirect, to another server or to a clip the rule admits;
+    - C22: the page's own `new Audio`, no-cors `fetch` and `<img>` to MW each fail
+      `net::ERR_BLOCKED_BY_CLIENT` at E114's hook, and main fetches nothing for them. It aims the
+      page at the real MW host, so it runs only when re-run alone in a private network namespace, as
+      C12c does, where that host resolves and routes nowhere; off Linux it skips;
+    - C27: a clip whose fetch failed is fetched again on its next play, after an upstream 500 and
+      after it was the fifth while four were held open;
+    - C27z: over the whole launch, the stand-in saw exactly the fetches the cases made (its log
+      is never cleared), and no other server was reached.
+  - `electron-shell/explain.test.mjs`'s "a click on a real badge plays its clip and marks it
+    playing until the clip ends": the fake ai-service names real MW clip URLs and stands in for MW
+    through `CAIRN_MW_ORIGIN`, and it must see exactly `['g/glimme01.mp3']`, fetched with
+    `Mozilla/5.0`.
+  - **Fail-first**, on the code before this rule:
+    - `confine.test.mjs`: `ℹ tests 27`, `ℹ pass 18`, `ℹ fail 9` (with §0.62's), among them U12
+      `+ undefined - 'https://media.merriam-webster.com'`, U15
+      `TypeError: confine.clipHandler is not a function` and the wiring test's
+      `the clip origin is not clipOrigin(CAIRN_MW_ORIGIN)`;
+    - `explain-panel.test.mjs`: `57 / 56 / 1`,
+      `+ 'https://media.merriam-webster.com/…/m/mate0001.mp3' - 'app://cairn/mw-clip?src=https%3A%2F%2F…'`;
+    - explain's badge case: `the clip was never requested, or not once: + [] - ['g/glimme01.mp3']`;
+    - C19 `actual: { ev: [ 'error' ], err: 4 }`; C20 `the admitted clip did not load … { page: 404,
+      worker: 404 }`; C21 `main did not ask … + []`. C22 passed there by design: it pins that the
+      page's own request stays cancelled.
+  - **Fail-first for the network-error answer**, on the 502/503 code: C27 `the clip did not play on
+    the play after an upstream error`, `actual: { ev: [ 'error' ], err: 4 }`, the stand-in having
+    seen one fetch; with an overlay that fixed only the 502, `the refused fifth clip did not play
+    once the four had finished`, the stand-in having seen only the four held clips; U15 `an
+    upstream failure was a 502, not a network error`. For the empty encoding, U16
+    `+ emptyEncoding: 'encoding '`.
+  - **Mutants**, each caught: no folder check in `clipPath` fails C20 (`a clip outside the rule was
+    fetched`); the hook redirecting MW to the clip route fails C22 (in the namespace: `audio:
+    'PLAYING'`); the hook letting MW through fails C22 in the namespace with
+    `net::ERR_PROXY_CONNECTION_FAILED` where `net::ERR_BLOCKED_BY_CLIENT` was expected; no timeout
+    in `fetchClip` fails U16 in 6 s (`slow: 'NO SETTLE'`; it used to hang the run); the defaults
+    widened to `1e9` ms and `Infinity` fail U16b (`the default size cap is not 1 MiB`), and the
+    timeout default alone fails it (`the default timeout is not 10 s`).
+  - **Held by unit tests only**, because no engine case can see them: `https?` in the rule (main
+    always fetches the fixed https origin) and the size cap and timeout (no engine case reaches the
+    limits).
+  - **An independent end-to-end probe** (the verifier's): a real click on a badge made the page
+    request only `app://cairn/mw-clip?src=…verifr01.mp3`; the stand-in saw exactly
+    `GET /audio/prons/en/us/mp3/v/verifr01.mp3` with `Mozilla/5.0` and no cookie, origin, referer or
+    range; the badge was `.is-playing` until the clip ended. On the shell before this rule the
+    stand-in saw nothing and the badge never played.
+  - **The latest runs** (Debian, X11, screen unlocked, build hash `708a4b8523ec3c70`):
+    `confinement.test.mjs` 40 of 40, none skipped (C12c, C18 and C22 re-run in a network
+    namespace: `ok 1` each), and 40 of 40 against the packaged binary (an extracted `.deb`, through
+    `CAIRN_CONFINE_BIN`); `explain.test.mjs` `ℹ tests 73`, `ℹ pass 73`, `ℹ fail 0`, the live leg
+    not run; `explain-badge.test.mjs` 21 of 21, the dpr 1.25 row included; `npm test`
+    `ℹ tests 1068`, `ℹ pass 1068`, `ℹ fail 0`.
+
 ## 1. The IPC contract
 
 ### 1.1 Conventions (normative)
@@ -2412,15 +3238,17 @@ the stream, the error lines, the badges, the follow-up and the close rules.
   §1.5 condition. The binding prefixes the serialised error with `cairn.VaultError:` and the shell
   splits on it.
 - All paths in and out are **vault-relative, `/`-separated, no leading slash, `.md` retained for
-  notes, `.epub` retained for books, `""` for the vault root**. Not `NodeId`, ever.
+  notes, `.epub` retained for books, an attachment's full on-disk name (§0.59 E112), `""` for the
+  vault root**. Not `NodeId`, ever.
 - Timestamps crossing the boundary are `i64` **milliseconds** since the Unix epoch.
 - Every command returns `Result<T, VaultError>` (§1.5). No command returns `String` as its error.
 - **`src/ipc.ts` is the only frontend module that talks to the core.** Owner: 02. The core is
   `core/`, behind a Node-API addon; `core/napi/src/lib.rs` is the binding layer and it **holds no
   logic** — every `#[napi]` body is an argument conversion and one call into `app.rs`. It declares
-  no wire type either: the bytes come from `tree.rs` and `note_frame.rs`, and the JSON is
-  `serde_json` over the very structs X13 annotates.
-- **Raw bytes cross as a `Uint8Array` / `ArrayBuffer`** (note content, `TreeBlob`), never as a JSON
+  no wire type either: the bytes come from `tree.rs`, `note_frame.rs` and `fsops.rs` (a book's
+  bytes, command 30's frame), and the JSON is `serde_json` over the very structs X13 annotates.
+- **Raw bytes cross as a `Uint8Array` / `ArrayBuffer`** (note content, `TreeBlob`, a book, command
+  30's frame), never as a JSON
   number array — the frontend's `decodeNote` refuses one rather than accepting it (a transport that
   degrades to JSON is the 4×-slower editor §2.2 guards against).
 - `core/src/note_frame.rs`'s `parse_write_headers` survives with **no production caller**. The write
@@ -2434,6 +3262,7 @@ the stream, the error lines, the badges, the follow-up and the close rules.
 |---|---|
 | note content, both directions | **raw bytes** — a `Uint8Array` in, an `ArrayBuffer` out, with §2's 24-byte frame carrying mtime and flags |
 | `TreeBlob` | **raw bytes** — one `ArrayBuffer`, adopted with typed-array views |
+| `read_epub`, `read_file` | **raw bytes** out — a book's whole `ArrayBuffer`; command 30's 24-byte `CRF1` frame (size, mtime, then the head), decoded in `ipc.ts` as a view, no copy (§0.59 E112) |
 | everything else | JSON |
 | search results | ordered per-call messages; the subscription outlives the call and ends on `complete` or `error` (E31) |
 
@@ -2443,40 +3272,40 @@ bus; it uses the per-call subscription `searchStart` registers and tears down it
 
 ### 1.3 The command table
 
-**THE TABLE IS CLOSED AT TWENTY-NINE.** Nine commands were added after the original twenty —
+**THE TABLE IS CLOSED AT THIRTY.** Ten commands were added after the original twenty —
 **21 `forget_vault`** (§0.30 E70), **22 `open_external`** (§0.38 E85, shell-implemented),
 **23 `copy_text`** (§0.46 E94, shell-implemented), **24 `move_entry`** (drag-to-move),
 **25 `secret_notes`** (secret files, user ruling), **26 `read_text`**
 (note/memoir context menu, shell-implemented), **27 `copy_image`** (§0.54 E107,
-shell-implemented), **28 `read_epub`** (§0.55 E108, addon) and **29 `import_epub`** (§0.55 E108,
-shell-implemented).
-Every *"§1.3 stays closed at twenty"* in this document is a dated record of a ruling that added
-none.
+shell-implemented), **28 `read_epub`** (§0.55 E108, addon), **29 `import_epub`** (§0.55 E108,
+shell-implemented) and **30 `read_file`** (§0.59 E112, addon).
+Every *"§1.3 stays closed at twenty"* and *"the table stays at 29"* in this document is a dated
+record of a ruling that added none.
 
 | # | Command | TypeScript signature | Transport |
 |---|---|---|---|
-| 1 | `pick_vault` | `pickVault(): Promise<string \| null>` | shell: `dialog.showOpenDialog`, MAIN process |
-| 2 | `open_vault` | `openVault(path: string): Promise<VaultInfo>` | JSON |
+| 1 | `pick_vault` | `pickVault(): Promise<string \| null>` | shell: `dialog.showOpenDialog`, MAIN process; the result is registered with the `open_vault` gate before it is returned (§0.60 E113) |
+| 2 | `open_vault` | `openVault(path: string): Promise<VaultInfo>` | JSON; **shell-gated**: a path the user did not choose (picked, recent, opened this run, or `CAIRN_VAULT`) is `invalidPath` (§0.60 E113) |
 | 3 | `current_vault` | `currentVault(): Promise<VaultState>` | JSON |
 | 4 | `recent_vaults` | `recentVaults(): Promise<RecentVault[]>` | JSON |
 | 5 | `rescan_all` | `rescanAll(): Promise<VaultInfo>` | JSON |
 | 6 | `tree_snapshot` | `treeSnapshot(): Promise<ArrayBuffer>` | **raw out** |
 | 7 | `set_sort` | `setSort(sort: SortMode \| number): Promise<number>` → new epoch | JSON |
-| 8 | `read_note` | `readNote(path: VaultPath, claimOpen?: boolean): Promise<NoteRead>` | **raw out**, §2 frame; `claimOpen: false` reads without making the note the §1.4 open-note filter's subject |
-| 9 | `write_note` | `writeNote(path, text, flags, baseMtimeMs: number \| null, create: boolean): Promise<WriteReceipt>` | **raw in**, typed args |
+| 8 | `read_note` | `readNote(path: VaultPath, claimOpen?: boolean): Promise<NoteRead>` | **raw out**, §2 frame; `claimOpen: false` reads without making the note the §1.4 open-note filter's subject; a non-`.md` path is `invalidPath` (§0.59 E112) |
+| 9 | `write_note` | `writeNote(path, text, flags, baseMtimeMs: number \| null, create: boolean): Promise<WriteReceipt>` | **raw in**, typed args; a non-`.md` path is `invalidPath` (§0.59 E112) |
 | 10 | `create_note` | `createNote(parent: VaultPath, name?: string): Promise<CreateResult>` | JSON |
 | 11 | `create_folder` | `createFolder(parent: VaultPath, name?: string): Promise<CreateResult>` | JSON |
 | 12 | `rename_entry` | `renameEntry(path: VaultPath, newName: string): Promise<RenameResult>` | JSON |
 | 13 | `delete_entry` | `deleteEntry(path: VaultPath, permanent: boolean): Promise<DeleteResult>` | JSON |
 | 14 | `search_start` | `searchStart(query: string, generation: number, onMsg: (m: SearchMsg) => void): Promise<void>` | JSON + subscription |
-| 15 | `search_expand` | `searchExpand(query: string, rel: VaultPath): Promise<Snippet[]>` | JSON |
+| 15 | `search_expand` | `searchExpand(query: string, rel: VaultPath): Promise<Snippet[]>` | JSON; resolves through the arena, so a path outside it expands to `[]` (§0.60 E113) |
 | 16 | `search_cancel` | `searchCancel(generation: number): Promise<void>` | JSON |
 | 17 | `save_ui_state` | `saveUiState(patch: UiPatch): Promise<void>` | JSON |
 | 18 | `confirm_close` | `confirmClose(ok: boolean, reason?: string): Promise<void>` | JSON |
 | 19 | `debug_mem` | `debugMem(): Promise<{ arenaBytes: number; nodes: number }>` | JSON, **absent from a release addon** |
 | 20 | `reveal_in_os` | `revealInOs(path: VaultPath): Promise<void>` | JSON, **macOS-only permanently** (E59; §1.5 `io` elsewhere) |
 | 21 | `forget_vault` | `forgetVault(root: string): Promise<void>` | JSON; `invalidPath` for the open vault (§0.30 E70) |
-| 22 | `open_external` | `openExternal(url: string): Promise<void>` | **shell** (`shell.openExternal`), allowlist in the MAIN process (§0.38 E85) |
+| 22 | `open_external` | `openExternal(url: string): Promise<void>` | **shell** (`shell.openExternal`), allowlist in the MAIN process (§0.38 E85); then only while the page holds a real click's or key press's activation, else `invalidPath` (§0.62 E115) |
 | 23 | `copy_text` | `copyText(text: string): Promise<void>` | **shell** (main-process `clipboard`); no allowlist, a 4,096-char sanity cap (§0.46 E94) |
 | 24 | `move_entry` | `moveEntry(path: VaultPath, destParent: VaultPath): Promise<RenameResult>` | JSON; drag-to-move |
 | 25 | `secret_notes` | `secretNotes(): Promise<string[]>` | JSON; `[]` with no vault open, never an error |
@@ -2484,6 +3313,7 @@ none.
 | 27 | `copy_image` | `copyImage(dataUrl: string): Promise<void>` | **shell** (main-process `clipboard.writeImage`); a base64 PNG or JPEG data URL, refused when it does not decode or is over 256 MiB (§0.54 E107) |
 | 28 | `read_epub` | `readEpub(path: VaultPath): Promise<ArrayBuffer>` | **raw out**; an EPUB's bytes, no frame; 256 MiB cap, `.epub` paths only (§0.55 E108) |
 | 29 | `import_epub` | `importEpub(parent: VaultPath): Promise<CreateResult \| null>` | **shell** (main-process file picker, then the addon's `importEpub`); MOVES the chosen EPUB into `parent`, `null` on cancel (§0.55 E108) |
+| 30 | `read_file` | `readFile(path: VaultPath, maxBytes: number): Promise<FileRead>` | **raw out**; the `CRF1` frame of any file that is not a note: magic u32, header length u32 (24), size u64, mtime_ms i64, then the first `max_bytes` bytes, clamped to 256 MiB (`0` is a stat); a note is `invalidPath`, a folder `notFound` (§0.59 E112) |
 
 **There are no others.** `list_tree`, `set_expanded`, `reveal`, `tree_load`, `fs_create_note`,
 `fs_create_folder`, `fs_rename`, `fs_delete`, `fs_reveal`, `vault_pick`, `vault_recents`,
@@ -2495,6 +3325,11 @@ shell's window-show hook (`app-main.mjs`; `ipc.ts`'s `showMainWindow`, which `ma
 at boot beside `emitFrontendReady`): no arguments, no vault data, no wire type, a no-op under
 `CAIRN_HEADLESS`, and a caller without a shell swallows its failure. It stands outside the numbered
 table and its count.
+
+**`cairn:invoke` names a command only by an own string key of the shell's table** (§0.62 E115).
+Anything else — an array such as `['open_external']`, which a plain property lookup coerces to the
+key, or a prototype name — throws `unknown command`. The handler passes the IPC event to the command as a
+second argument; only command 22 reads it.
 
 **Command 20 is the restored "Reveal in Finder" affordance (X11).** It resolves the path through
 the arena exactly as `read_note` does (so §7.3 case 13's traversal guarantee is unchanged) and
@@ -2516,6 +3351,16 @@ deliberately no create/write EPUB command and no `New EPUB` row: a book arrives 
 copy or the Import picker, and is mutated through command 12 (rename), 24 (move) and 13 (delete)
 like any other file.
 
+**Command 30 reads the head, or the whole, of an attachment** for the preview (§0.59 E112). It is
+not the note frame and validates nothing; it opens with `O_NONBLOCK | O_NOFOLLOW` and refuses a
+non-regular file on the open handle. Commands 8, 14 (its workers), 15, 25 (its head read) and 28
+open a walked entry the same way, through `fsops::open_regular`: an entry swapped for a symlink or
+a FIFO after the walk is `notFound` for 8, 28 and 30, a skipped file for 14, `[]` for 15 and no
+secret mark for 25. `ipc.ts` clamps `maxBytes` to an integer in [0, 256 MiB]
+before the call, because napi's `u32` wraps any other number, and gives it command 28's 120 s
+timeout rather than the 30 s default. A successful read claims `AppState.open_note`; an open the
+page abandons re-sends its `lastNote` to take the claim back (§0.59 E112, `reassertOpenDocument`).
+
 Mutating commands (10–13, 24, 29) return `{ path, epoch }`-shaped results and **never** a blob; the
 frontend follows with `tree_snapshot()`, which keeps every binary payload on one code path.
 
@@ -2529,7 +3374,7 @@ One namespace: **`nc://`**. `vault://`, `note://` and `tree:` are STRUCK everywh
 | `nc://tree-changed` | `{ epoch: number }` | one per watcher flush, ≥150 ms apart, ≤750 ms of accumulation | tree, search |
 | `nc://vault-lost` | `{ path: string }` | the vault root was deleted, renamed or unmounted | chrome — §7.3 case 8 |
 | `nc://watch-degraded` | `{ reason: "watch-limit" \| "watch-error", hint: string }` | at most once per vault | chrome — draws the `.watch-degraded` banner (§0.12 E14) |
-| `nc://note-external-change` | `{ path, mtimeMs, size }` | only for `AppState.open_note` | editor |
+| `nc://note-external-change` | `{ path, mtimeMs, size }` | only for `AppState.open_note`, and only when it is a note: content hits are `.md`-only and the overflow backstop checks `is_md`, so an open book or attachment never gets one (§0.59 E112) | editor |
 | `nc://flush-and-close` | `{ deadlineMs: 2000 }` | a close/quit was intercepted; the frontend must flush | editor |
 | `nc://flush-for-reload` | `{}` | **dev shell only:** a rebuilt bundle was detected; flush before the window reloads | editor / memoir / state |
 | `reload-ready` | `{ ok: boolean, detail?: string }` | the page's answer to `nc://flush-for-reload` | `electron-shell/app-main.mjs` |
@@ -2566,7 +3411,7 @@ export const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc 
 export interface VaultInfo {
   root: string;              // absolute, for the vault-switcher button. ALSO the state.json key (§7.6)
   name: string;              // final path component
-  nNotes: number;            // markdown notes only; EPUBs are tree entries, not search files
+  nNotes: number;            // markdown notes only; EPUBs and attachments are tree entries, not search files
   nDirs: number;
   sort: SortMode;            // 0..3
   epoch: number;             // matches the blob header
@@ -2600,6 +3445,8 @@ export interface WriteReceipt { mtimeMs: number; size: number }              // 
 export interface CreateResult { path: VaultPath; epoch: number }
 export interface RenameResult { path: VaultPath; epoch: number }
 export interface DeleteResult { epoch: number }
+/** §0.59 E112, command 30. `bytes` is a VIEW over the transported buffer. */
+export interface FileRead { size: number; mtimeMs: number; bytes: Uint8Array }
 
 /** §0.55 E108. One book's last position. `chapter` is the 0-based spine index,
  *  `href` the spine document's path inside the ZIP, `offset` the fraction through
@@ -2621,6 +3468,8 @@ export interface UiPatch {
    *  release of the band's grip and on each arrow-key step. Rust refuses a value outside
    *  [140, 4000] and drops one on load. */
   explainH?: number;
+  /** The note tab's document: a note, a book or an attachment (§0.59 E112). A present `null`
+   *  CLEARS it; an absent field leaves it (Rust reads it with a `present` deserializer). */
   lastNote?: VaultPath | null;
   sort?: SortMode;
   expanded?: VaultPath[];    // folders only; capped at 2000, see §7.6
@@ -2994,16 +3843,23 @@ off        size        field
  32+12N+4  u8[N]       depth       0 = top level; hard cap 255
  32+13N+4  u8[N]       kind        bit0 = is_directory; bits 1..2 = note extension case;
                                   bit3 = an EPUB book; bits 4..7 = book extension case
-                                  (zero for notes and folders)
+                                  (zero for notes and folders); exactly 0x80 = an
+                                  attachment (§0.59 E112)
  32+14N+4  u8[M]       names       concatenated UTF-8 DISPLAY names, no separators
 ```
 
 `total = 36 + 14N + M`. Measured: **191,975 B** at N=5,620, M=113,259.
 
 `names` holds **display** names: a note's trailing `.md` and a book's trailing `.epub` are
-stripped by Rust; a folder's name is untouched. The real filename is `display` plus the extension
-in its on-disk case for notes and books, and `display` for folders. A note's case is `kind` bits
-1..2; a book's is bits 4..7, one bit per letter of `.epub` (`E/P/U/B`).
+stripped by Rust; a folder's and an attachment's names are untouched. The real filename is
+`display` plus the extension in its on-disk case for notes and books, and `display` for folders and
+attachments. A note's case is `kind` bits 1..2; a book's is bits 4..7, one bit per letter of `.epub`
+(`E/P/U/B`).
+
+**Decode order:** bit 0 → folder; else bit 3 → book (bits 4..7 its case); else `kind == 0x80` →
+attachment; else a note (bits 1..2 its case, bits 3..7 zero — `0x10`, `0x90`, `0xC0`, `0x80|M` and
+the like stay "reserved bit" corruption, and `0x81` "marks a folder as a file"). There is no
+version bump, on E108's precedent.
 
 **`subtree[i]` is still what `hasKids()` means, but the CHEVRON is not keyed off it: EVERY folder
 draws a chevron, empty or not** (§0.17 E19 — Obsidian's `setCollapsible(true)` is unconditional, and
@@ -3019,8 +3875,10 @@ The frontend adopts the blob with typed-array **views** — no copy, no parse, n
 | nodes | **50,000** | header `flags` bit 0 | the walk stops descending; the UI shows one line above the tree: `This vault is very large; only the first 50,000 items are shown.` |
 | depth | **255** | header `flags` bit 1 | the subtree is not descended into; the UI shows `Some folders are nested too deeply to display.` |
 
-Both caps live in `scan.rs`. Depth truncation gets its own bit; overloading `nc://watch-degraded`
-for it is STRUCK. Both bits are surfaced on `VaultInfo` as `truncated` and `truncatedDepth` (§1.5)
+Both caps live in `scan.rs`. Every node counts toward the 50,000 — folders, notes, books and
+attachments alike (§0.59 E112, accepted) — so a vault with many attachments reaches the cap sooner,
+and what the walk would have reached after the cut, notes included, is not shown. Depth truncation
+gets its own bit; overloading `nc://watch-degraded` for it is STRUCK. Both bits are surfaced on `VaultInfo` as `truncated` and `truncatedDepth` (§1.5)
 so the banner's owner can read them without parsing the blob.
 
 **The banners have an owner and a geometry (X9).** Owner **01**, in `src/chrome.ts` / `chrome.css`,
@@ -3113,17 +3971,22 @@ tree by walk-time mtimes.
 
 ### 3.6 What the tree contains
 
-Directories, and regular files whose name ends `.md` or `.epub` (ASCII case-insensitive, stem
-required). Excluded by the scanner: any name starting `.` (covers `.obsidian`, `.git`, `.trash`,
-`.DS_Store`, and our own temp files), symlinks (not followed, not shown), and every other file.
-Empty folders **are** shown.
+Directories and every regular file (§0.59 E112): notes (`.md`), books (`.epub`, both ASCII
+case-insensitive, stem required) and attachments (everything else). Excluded by the scanner: any
+name starting `.` (covers `.obsidian`, `.git`, `.trash`, `.DS_Store`, and our own temp files),
+symlinks (not followed, not shown), FIFOs, sockets and devices, and non-UTF-8 names. Empty folders
+**are** shown.
 
-**Four recorded divergences/additions:** a deliberate divergence from Obsidian (the filter above,
-agreed by the specs); **vault-root `Memoir.md` is hidden from the sidebar** (the fixed Memoir tab's
+**The filter is a ruling, not a transcription.** Admitting every regular file is Obsidian with
+"Show all file types" ON (`showUnsupportedFiles`) — `[C]`, Obsidian's default is off (§0.59 E112).
+It replaces the old notes-and-books filter, which was the deliberate divergence here. **Four
+recorded additions:** **vault-root `Memoir.md` is hidden from the sidebar** (the fixed Memoir tab's
 note — `notes/Memoir.md` is an ordinary note); **secret files carry a tree mark** (`is-secret`,
-resolved from the `cairn-type: secrets` frontmatter, command 25); and **EPUB books are tree entries**
-with their own `is-book` mark, command 28 read path and reader (§0.55 E108). Books are excluded from
-`VaultSnapshot.files`, so vault-wide search remains markdown-only.
+resolved from the `cairn-type: secrets` frontmatter, command 25); **EPUB books are tree entries**
+with their own `is-book` mark, command 28 read path and reader (§0.55 E108); and **attachments are
+tree entries** with an extension tag, their own `is-attachment` mark, command 30 and a preview
+(§0.59 E112). Books and attachments are excluded from `VaultSnapshot.files` (§4.2), so vault-wide
+search remains markdown-only. Every node counts toward §3.3's 50,000-node cap.
 
 ## 4. The search engine (B4, B20, B5, M47, M48)
 
@@ -3201,6 +4064,9 @@ in-flight search's paths can never dangle. Cost when cold: one pass over the are
 
 Consequences, all normative:
 
+- **`files` holds notes only.** Books (§0.55 E108) and attachments (§0.59 E112) are tree nodes but
+  are skipped by name (`is_md`, the same rule as command 8), so neither filename nor content
+  search ever sees one.
 - "Paths are reconstructed, never stored" **stands at rest** and for every non-search code path.
 - **A search job pins the `Arc` it started with for its whole life.** Files deleted mid-scan surface
   as `skipped += 1`, never as an error; files created mid-scan appear on the next search.
@@ -3333,6 +4199,7 @@ Obsidian provenance, retained for reference):
 | row hover / row active | `--bg-modifier-hover`, `--bg-modifier-active` | `rgba(170,205,240,.08)` — **one value, declared as one** (§0.22 E44) |
 | tree ink | `--text-muted` | `#a5b1c2` |
 | book row ink | `--text-book` | `#8fcf9a` (§0.55 E108; sage green, distinct from the secret row's `--text-accent`) |
+| attachment row ink | `--text-attachment` | `#8c8c8c` (§0.59 E112, `[C]`; a neutral grey, darker than the note ink) |
 | caret | `--caret-color` | `#d7dfe9` |
 | selection | `--text-selection` | `color-mix(in oklch, var(--accent) 33%, transparent)` |
 | search match | `--text-highlight` | `rgba(255,208,0,.30)` |
@@ -3390,8 +4257,11 @@ AFTER the exemption, so the preference wins on source order (measured; KNOWN-ISS
 }
 ```
 
-The row is ONE pooled element: one text node, the chevron as an inline `<svg class="chev">` child
-(§0.50 E98 — it was a `::before` mask), the guides as a `repeating-linear-gradient` on the row
+The row is ONE pooled element: the chevron as an inline `<svg class="chev">` child (§0.50 E98 — it
+was a `::before` mask), then a `<span class="tr-tag" aria-hidden="true">` holding one text node (the
+extension tag, floated right; empty, and so box-less, on every row but an attachment with an
+extension — §0.59 E112), then the label's one text node, the guides as a
+`repeating-linear-gradient` on the row
 itself, and the active fill as an inset rounded rect on `.tr::before`:
 
 - `padding-left: calc(var(--tx0) + var(--d) * var(--row-indent))`, so a file and a folder at the
@@ -3798,6 +4668,8 @@ scrolls in any of them):
 | reader, explanation band open | the sidebar's, `.ep-scroller`, `.ex-scroll` — **3** | ruled (§0.56 E109): only while open; closed is `display: none` |
 | reader, explanation band split | the sidebar's, `.ep-scroller`, two `.ex-scroll` — **4** | ruled (§0.57 E110): only while split, and while one panel previews the right half; otherwise the right column is `display: none` |
 | Memoir tab | the sidebar's, `textarea#mm-editor`, the check drawer's `.mm-scroll` — **3**, drawer open or closed | **measured, never ruled** (KNOWN-ISSUES X-14) |
+| preview (§0.59 E112) | the sidebar's, `.pv-scroller` — **2**, for every kind but a PDF (image, text, ZIP listing, audio, video, banner) | ruled (§0.59 E112); measured by `electron-shell/preview.test.mjs` |
+| preview, PDF | the sidebar's — **1**; `.pv-scroller` is `overflow: hidden` and Chromium's viewer scrolls inside its own out-of-process frame, which the page's rendered-box count cannot see | **measured** (§0.59 E112), `electron-shell/preview.test.mjs`; a hidden preview (Memoir) renders none |
 
 The Memoir drawer counts while it is closed because closed is `transform: translateX(100%)`, not
 `display: none`: the box is clipped by `.editor`'s paint containment (§0.52 E100) but still has
@@ -3874,6 +4746,15 @@ session header in `src/` or `electron-shell/`. The Tauri CSP string and its
 no subject on this shell. **Whether Electron should get a CSP is an open question for the
 user/security team, not something to invent here.**
 
+**This shell does confine what the page can READ, and that is not a CSP.** The page is served from
+`app://cairn` and `file:` is refused (§0.60 E113). That is an origin and a protocol handler, not a
+policy. Where the page may send is not a policy either: a main-process request hook and five engine
+settings limit it to ai-service's three routes (§0.61 E114, user ruling 2026-12-07); main itself
+fetches the pronunciation clip (§0.63 E116), and command 22 opens a link only right after a real
+click or key press (§0.62 E115). With no CSP,
+the dev binary logs Electron's "Insecure Content-Security-Policy" warning once per load, as the
+`file://` page did before §0.60. It is expected, and it is not a test failure.
+
 #### §6.1.1 — DELETED (the Tauri CSP/nonce machinery; this shell ships no CSP — §6.1).
 
 ### 6.2 `Cargo.toml` and `[profile.release]`
@@ -3926,7 +4807,7 @@ One builder: **`electron-shell/build-app.mjs`**, owner 07.
 | bundler | **esbuild 0.28.2** directly. No Vite, no Rollup, no PostCSS, no framework. |
 | output format | **`iife`**, one `app.js` + a plain `<script>` |
 | target | **`chrome142`** — the pinned Electron's Chrome, which is also the build being cloned |
-| CSS | esbuild the CSS in **`CSS_ORDER`**, ten sheets (`tokens.css, base.css, chrome.css, tree.css, editor.css, search.css, find.css, memoir.css, reader.css, explain.css`), then `electron-shell/app-chrome.css` (the Electron-only drag region, §5.7) LAST, in one pass, and **string-substitute it into the page as a `<style>` block**. `.ttf` is a **`dataurl`** loader (`data:font/ttf`), so `explain.css`'s two Lora faces (§0.56 E109) are inlined too, their bytes unchanged, and the page stays one self-contained file (E34) |
+| CSS | esbuild the CSS in **`CSS_ORDER`**, eleven sheets (`tokens.css, base.css, chrome.css, tree.css, editor.css, search.css, find.css, memoir.css, reader.css, explain.css, preview.css`), then `electron-shell/app-chrome.css` (the Electron-only drag region, §5.7) LAST, in one pass, and **string-substitute it into the page as a `<style>` block**. `.ttf` is a **`dataurl`** loader (`data:font/ttf`), so `explain.css`'s two Lora faces (§0.56 E109) are inlined too, their bytes unchanged, and the page stays one self-contained file (E34) |
 | importable | `build-app.mjs` exports `CSS_ORDER` and `bundleCss()` (the real stylesheet pass, returning the CSS without writing anything) and builds only when it is run as a script, so a unit test can check the real pass without rewriting `electron-shell/app/` |
 | size gates | **BOTH RETIRED** — CSS by §0.19 E26, JS by §0.47 E95. `build-app.mjs` still PRINTS `js=` and `css=`; neither fails the build |
 | pins | `electron` 39.8.3, `esbuild` 0.28.2, `typescript` 5.9.3; `@codemirror/state` 6.7.2, `@codemirror/view` 6.43.10, `@codemirror/commands` 6.11.0 |
@@ -3964,6 +4845,7 @@ src/memoir.ts            03  the Memoir tab
 src/epub.ts              02  the EPUB container, OPF/spine/TOC and chapter text
 src/reader.ts            03  the EPUB reader surface, sanitising renderer and word pick (E109)
 src/find.ts              03  the find bar, shared by the note viewer and the reader
+src/preview.ts           03  E112's preview of an attachment: kind, sniff, banners, ZIP listing, release
 src/bookpick.ts          03  E109's word, sentences and passage — pure, no DOM
 src/explain.ts           03  E109's explanation band, E110's controller: layout, staging, gestures, audio, grip
 src/explain-thread.ts    03  E110's one half of the band: its column, rounds, stream and ai-service I/O; no listener
@@ -3979,12 +4861,14 @@ src/styles/tokens.css    01  the only declaration site (§5.1)
 src/styles/tree.css      01  declares the grouped .tree-scroller/.search-scroller rule; search.css consumes it
 src/styles/reader.css    03  the EPUB reader's one-band surface (E108)
 src/styles/explain.css   03  the explanation band, its two halves and comart's frozen badge (E109, E110)
+src/styles/preview.css   03  the preview's one scroller, its PDF frame and banner (E112)
 src/styles/fonts/*.ttf   03  Lora, regular and italic, Cyreal's unchanged files — the only font files shipped (E109)
 src/styles/*             05  search.css; the rest are 01/03/04 by module
 core/src/*               02  fsops, tree, scan, watcher, search, prefs, note_frame, error, app
 core/napi/src/lib.rs     07  the binding layer — no logic, no wire types (§6.2)
 core/tests/*             02  vault_ops, dataloss, path_safety, search_int, frame_fixtures, …
-electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation guard, capture probes
+electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112), capture probes
+electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
 electron-shell/preload.cjs    07  the page bridge
 electron-shell/native.mjs     07  the addon loader and the value envelope
 electron-shell/build-app.mjs  07  the frontend build (§6.3)
@@ -4033,7 +4917,7 @@ arena showed up as a **−0.26 MB** process delta) and wall-clock timings **up t
 | G3 | Cold walk of the fixture | ≤ 50 ms (**measured 40 ms**) |
 | G4 | Full-text scan, 4 threads, 10 MB corpus | ≤ 65 ms (**median measured 48.9 ms**); the gate corpus is the 10 MB one, the 25 MB one is informational |
 | G7 | No `unwrap` / `expect` / `indexing_slicing` in the six modules named in §6.2 | 0 |
-| G8 | The vault is written to only for notes | 0 stray files (§7.3 case 1) |
+| G8 | The vault holds only what the user put there: a whole session — create, write, rename, delete, a `state.json` flush, an external edit under a live watcher — leaves exactly the user's notes and folders; command 9 writes notes only; the preview writes nothing | 0 stray files and 0 temps, `state.json` outside the vault (§7.3 case 1; `dl_21`, `vault_ops.rs` `g8_a_whole_session_leaves_only_the_users_notes`); command 9 refuses a non-note on both branches (`app.rs` `read_note_and_write_note_refuse_an_attachment`, `native.test.mjs` command 30); the preview writes nothing (`electron-shell/preview.test.mjs` "the preview wrote nothing into the vault") |
 | G9 | `./tools/run-g9-electron.sh` → `report.ok` | **0 failures, 0 skips**, both folded into `ok` (§5.11); evaluated only on a plain `--pixeltest` run at 1920 × 964, and quote it with its dpr |
 | G-RT | The §2.4 round-trip invariant, all 7 cases | byte-identical |
 

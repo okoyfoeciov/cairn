@@ -121,10 +121,11 @@ class TreeBlob {
 ```
 
 The field offsets are CONTRACT §3.2's; if the two ever disagree, CONTRACT.md is right and
-`treeblob.ts` is a bug. `names` holds display names with `.md` stripped, which is why `pathOf`
-re-appends the extension — sound only because the tree contains nothing but directories and `.md`
-files (§3.6) — and it re-appends `extOf`'s case rather than a literal `.md`, because a `.MD` file is
-a note on disk and must keep its spelling on the wire.
+`treeblob.ts` is a bug. `names` holds display names with a note's `.md` and a book's `.epub`
+stripped, which is why `pathOf` re-appends the extension — and it re-appends `extOf`'s case rather
+than a literal `.md`, because a `.MD` file is a note on disk and must keep its spelling on the wire.
+An attachment (CONTRACT §0.59 E112, `kind` exactly `0x80`) keeps its full name in `names`, so its
+`extOf` is `''`; `stemOf`/`tagOf` split it for the row's title and extension tag.
 
 Heap: blob 183 KB + `ui` 5.5 KB + `visible` 22 KB + the capped name cache ≈ **250 KB** (CONTRACT
 §3.2), one big allocation and three small ones. `nameCache` is a hard-capped `Map` cleared wholesale
@@ -134,8 +135,9 @@ rather than LRU-evicted — a clear costs one 1,024-entry drop and the refill is
 
 Normative: see CONTRACT.md §3.6.
 
-The one behavioural consequence this spec owns: because attachments are never rows, there is no row
-in this tree that a click can do nothing with. Every file row opens; every folder row toggles (§6.1).
+The one behavioural consequence this spec owns: every row does something on a click. Every file row
+opens — a note in the editor, a book in the reader, an attachment (every other regular file,
+CONTRACT §0.59 E112) in the preview — and every folder row toggles (§6.1).
 
 ---
 

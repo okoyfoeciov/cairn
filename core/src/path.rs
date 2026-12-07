@@ -156,17 +156,38 @@ pub fn is_epub(name: &str) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case(".epub"))
 }
 
-/// The one predicate for "a regular file belongs in the tree": notes and books.
-#[must_use]
-pub fn is_tree_file(name: &str) -> bool {
-    is_md(name) || is_epub(name)
+/// The byte index of the dot that starts a file name's extension, Obsidian's
+/// rule (`Fl` / `Ll`, app.js 1.13.7) and exactly `splitExt` in
+/// `src/inline-edit.ts`: the LAST `.`, and none when the name has no dot or
+/// its last dot is its first or its last character.  `.` is ASCII, so the byte
+/// index and the UTF-16 index agree on "first" and "last".
+fn ext_dot(name: &str) -> Option<usize> {
+    let i = name.rfind('.')?;
+    (i > 0 && i + 1 < name.len()).then_some(i)
 }
 
-/// CONTRACT §3.2: `names` holds **display** names — a file's trailing `.md` or
-/// `.epub` is stripped by Rust, a folder's name is untouched.  The real
-/// filename is `display` plus the extension in its on-disk case for files
-/// (`md_ext_case` / `epub_ext_case` carry that case in the blob's `kind`), and
-/// `display` for folders.
+/// A file's Obsidian basename: the name without its last extension
+/// (`x.tar.gz` -> `x.tar`, `README` -> `README`, `.bashrc` -> `.bashrc`).
+/// What a FILE sorts by (§3.2/E112) and what an attachment's rename edits.
+#[must_use]
+pub fn file_stem(name: &str) -> &str {
+    ext_dot(name).and_then(|i| name.get(..i)).unwrap_or(name)
+}
+
+/// A file's last extension, WITHOUT the dot and IN ITS ON-DISK CASE (Obsidian
+/// lowercases it; a caller that wants that does it itself).  `""` when
+/// `file_stem` is the whole name.
+#[must_use]
+pub fn file_ext(name: &str) -> &str {
+    ext_dot(name).and_then(|i| name.get(i + 1..)).unwrap_or("")
+}
+
+/// CONTRACT §3.2: `names` holds **display** names — a note's trailing `.md` or
+/// a book's `.epub` is stripped by Rust; a folder's name and an attachment's
+/// (E112: any other file) are untouched.  The real filename is `display` plus
+/// the extension in its on-disk case for notes and books (`md_ext_case` /
+/// `epub_ext_case` carry that case in the blob's `kind`), and `display` itself
+/// for folders and attachments.
 #[must_use]
 pub fn display_name(name: &str, is_dir: bool) -> &str {
     if is_dir {

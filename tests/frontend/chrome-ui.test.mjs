@@ -277,6 +277,17 @@ test('§0.16 E18 — a FILE row offers no create rows; a FOLDER row does', () =>
   assert.equal(file.filter((e) => e.separator).length, 1)
   assert.equal(folder.filter((e) => e.separator).length, 2)
 
+  // E112: an attachment's menu is the book's — `entryRows` and nothing else.
+  // No `Copy file content` (command 8 refuses a non-note), no create rows, no
+  // Reveal, no Open in default app (there is no command that could act).
+  const attachment = M.bookRowMenu(acts)
+  assert.deepEqual(labels(attachment), ['Rename…', 'Copy absolute path', 'Delete'])
+  assert.deepEqual(attachment.filter((e) => !e.separator).map((e) => e.icon), ['edit-3', 'clipboard', 'trash-2'])
+  assert.equal(attachment.filter((e) => e.separator).length, 1)
+  calls.length = 0
+  for (const e of attachment.filter((x) => !x.separator)) e.onSelect()
+  assert.deepEqual(calls, ['rename', 'copyPath', 'remove'])
+
   // The empty-space menu OMITS rename/delete rather than disabling them: a
   // permanently greyed row is the inert decoration §9 E4 rejects. It offers
   // the creates and, since user ruling 2026-10-23, `Copy absolute path` for the
@@ -544,10 +555,13 @@ test('§9 E4 / §0.12 E14 — every glyph in icons.ts has a host, and no glyph i
   // src/tree.ts is the FIFTH, added by drag-to-move: its `.drag-ghost-icon`
   // hosts are `dataset['icon'] = 'file' | 'folder-open' | 'files'` (form three),
   // Obsidian's own per-kind `dragFile`/`dragFolder`/`dragFiles` strings.
+  //
+  // src/preview.ts is the SIXTH (E112): a ZIP listing's encrypted entry carries
+  // `dataset['icon'] = 'lock'` (form three), the glyph `New secret file` uses.
   const hosts = [indexHtml, read('src/menu.ts'), chromeTs, read('src/main.ts'),
                  read('src/vaultbar.ts'), read('src/tabstrip.ts'),
                  read('src/search.ts'), read('src/properties.ts'),
-                 read('src/tree.ts')].join('\n')
+                 read('src/tree.ts'), read('src/preview.ts')].join('\n')
   for (const name of declared) {
     assert.ok(hosts.includes(`data-icon="${name}"`) || hosts.includes(`icon: '${name}'`) ||
               hosts.includes(`dataset['icon'] = '${name}'`),
@@ -671,6 +685,37 @@ test('every ground is the Oceanic value (user ruling 2026-09-30, no longer Obsid
     'the indent guide must be Oceanic ice-blue, not a hex frozen against one ground')
   assert.match(tokens, /--bg-modifier-hover:\s*rgba\(170,205,240,\.08\)/,
     'hover is Oceanic ice-blue 8%')
+})
+
+test('E112 — an attachment row has its own neutral-grey ink, placed like the book\'s', () => {
+  // [C] Cairn: books are sage green, secret notes ice-blue, and attachments a
+  // grey with no blue in it, darker than note ink (--text-muted #a5b1c2).
+  const tokens = read('src/styles/tokens.css')
+  const decl = /^\s*--text-attachment:\s*(#[0-9a-fA-F]{6});[^\n]*$/m.exec(tokens)
+  assert.ok(decl, '--text-attachment is not declared as a hex in tokens.css')
+  assert.equal(decl[1].toLowerCase(), '#8c8c8c', '--text-attachment must stay #8c8c8c')
+  assert.match(decl[0], /\[C\]/, '--text-attachment is a Cairn choice and must carry its [C] tag')
+
+  const tree = stripCssComments(read('src/styles/tree.css'))
+  assert.match(tree, /\.tr\.is-attachment\s*\{\s*color:\s*var\(--text-attachment\);\s*\}/)
+  // Right after the book's rule: equal specificity, so source order makes it
+  // survive the hover, active and selected fills, and the drop and drag inks
+  // that come later still win while they are live.
+  const at = (sel) => tree.indexOf(sel)
+  const book = at('.tr.is-book')
+  const mine = at('.tr.is-attachment')
+  assert.ok(book >= 0 && mine > book, '.tr.is-attachment must follow .tr.is-book')
+  assert.equal(tree.slice(book, mine).match(/\}/g).length, 1, 'nothing may sit between the two rules')
+  for (const later of ['.tr.is-drop ', '.tr.is-drag ', '.tr.s ', '.tr.a ', '.tr:hover::before']) {
+    const i = at(later)
+    assert.ok(i >= 0, `${later} is missing`)
+    if (later.startsWith('.tr.is-dr')) assert.ok(i > mine, `${later} must come after .tr.is-attachment`)
+    else assert.ok(i < mine, `${later} must come before .tr.is-attachment`)
+  }
+  // The tag keeps Obsidian's own ink.
+  assert.match(tree, /\.tr-tag\s*\{[^}]*color:\s*var\(--text-faint\);/)
+  assert.match(tree, /\.tr:hover > \.tr-tag\s*\{\s*color:\s*var\(--text-muted\);/)
+  assert.match(tree, /\.tr\.a > \.tr-tag\s*\{\s*color:\s*var\(--text-muted\);/)
 })
 
 test('§5.1 rule 5 / M59 — chrome.css declares no transition and no animation', () => {
@@ -1228,6 +1273,27 @@ test('§7.4 — neither tab carries a close button, and the module wires none', 
   f.tab.dispatch('click', clickEvent())
   await settle()
   assert.deepEqual(calls, [], 'a click on the active tab requested a switch')
+})
+
+test('E112 — the note tab names any file by its Obsidian basename (the stem)', async () => {
+  const { doc } = installDom()
+  const f = tabFixture(doc)
+  const { deps } = spyDeps()
+  const strip = C.createTabStrip(deps, f.root)
+  // `getDisplayText` is `file.basename`: the name without its last extension,
+  // for an attachment as for a note or a book.  The title keeps the full path.
+  for (const [path, label] of [
+    ['pics/Photo.PNG', 'Photo'],
+    ['a.b.tar.gz', 'a.b.tar'],
+    ['LICENSE', 'LICENSE'],
+    ['Books/Novel.epub', 'Novel'],
+    ['Notes/Misc.md', 'Misc'],
+    ['Shout.MD', 'Shout'],
+  ]) {
+    strip.setNote(path)
+    assert.equal(f.label.textContent, label, path)
+    assert.equal(f.tab.getAttribute('title'), path)
+  }
 })
 
 test('§0.30 E71 — the tab strip holds the tab and NOTHING ELSE', async () => {

@@ -665,6 +665,10 @@
      note's ice-blue (`--text-accent` #8cbfe6) and from warning amber.  Sage
      green, chosen against the #252f3a sidebar ground. */
   --text-book: #8fcf9a;     /* [C] Cairn: the book row's sage green          */
+  /* E112 — an attachment row's ink: a neutral grey with no blue in it, darker
+     than note ink (`--text-muted` #a5b1c2), so a file that is not a note reads
+     as one at a glance. */
+  --text-attachment: #8c8c8c;  /* [C] Cairn: the attachment row's neutral grey */
 
   /* [S] app.css:2539-2553's `--pill-*`, but ONLY the two that survive
      app.css:11457's override: inside a property value the border width and both

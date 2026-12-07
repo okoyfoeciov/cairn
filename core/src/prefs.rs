@@ -143,6 +143,9 @@ fn sane_bookmark(b: &mut Bookmark) -> bool {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiPatch {
+    /// `present`: serde's own `Option` reads a present `null` as the OUTER
+    /// `None`, which would make every clear from the page a no-op.
+    #[serde(default, deserialize_with = "present")]
     pub last_note: Option<Option<String>>,
     pub sort: Option<u8>,
     pub expanded: Option<Vec<String>>,
@@ -216,6 +219,16 @@ pub struct VaultUi {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub bookmarks: BTreeMap<String, Bookmark>,
+}
+
+/// A field that is present is `Some`, a present `null` included; with
+/// `#[serde(default)]` an absent one stays `None`.
+fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
 }
 
 /// A present value of the wrong type becomes the default, never an error that
@@ -1150,6 +1163,19 @@ mod tests {
             },
         );
         assert_eq!(st.ui("/A").unwrap().last_note, None);
+    }
+
+    /// The same three states THROUGH THE WIRE, which is where command 17 gets
+    /// them: `UiPatch` is deserialised from the page's JSON.  A present `null`
+    /// must be `Some(None)`; serde's plain `Option` reads it as absent.
+    #[test]
+    fn a_wire_null_last_note_clears_and_an_absent_one_does_not() {
+        let null: UiPatch = serde_json::from_str(r#"{"lastNote":null}"#).unwrap();
+        assert_eq!(null.last_note, Some(None), "a present null is a clear");
+        let absent: UiPatch = serde_json::from_str(r#"{"scrollTop":5}"#).unwrap();
+        assert_eq!(absent.last_note, None, "an absent field leaves it alone");
+        let set: UiPatch = serde_json::from_str(r#"{"lastNote":"n.md"}"#).unwrap();
+        assert_eq!(set.last_note, Some(Some("n.md".into())));
     }
 
     /* ── caps and pruning (§7.6) ──────────────────────────────────────────── */

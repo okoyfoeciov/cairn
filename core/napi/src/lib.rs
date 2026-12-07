@@ -453,6 +453,25 @@ pub async fn read_epub(path: String) -> napi::Result<Buffer> {
     Ok(Buffer::from(v(bytes)?))
 }
 
+/// Command 30 (E112).  RAW OUT: the `CRF1` frame `fsops::read_file` builds —
+/// the file's size and mtime and its first `max_bytes` (clamped in Rust to
+/// 256 MiB) — for the preview of any file that is not a note.
+#[napi]
+pub async fn read_file(path: String, max_bytes: u32) -> napi::Result<Buffer> {
+    let ctx = ctx()?.clone();
+    let framed = cairn_lib::spawn_blocking(move || {
+        app::read_file(ctx.app_state(), &path, u64::from(max_bytes))
+    })
+    .await
+    .map_err(|e| {
+        napi::Error::new(
+            Status::GenericFailure,
+            format!("cairn: read_file panicked: {e}"),
+        )
+    })?;
+    Ok(Buffer::from(v(framed)?))
+}
+
 /// Command 9.  RAW IN plus the four write arguments.
 ///
 /// THE GUARD IS THE TYPE: `Either<f64, Null>` accepts a number (guarded) and

@@ -816,27 +816,46 @@ mod xattr_sys {
 
 /* ── read (spec-02 §6.1) ──────────────────────────────────────────────────── */
 
+/// The one way a read opens a file the walk listed (commands 8, 14, 15, 25, 28
+/// and 30).  The tree can be one repair behind the disk, so the entry may have
+/// been swapped since the walk:
+///   * ONE `open`, `O_NONBLOCK` (F15: a FIFO swapped in cannot park the blocking
+///     worker until a writer appears) and `O_NOFOLLOW` (a symlink swapped in as
+///     the final component is not followed out of the vault);
+///   * then `fstat` on the HANDLE, never the path again, which must say
+///     regular file — no race between the check and the read.
+///
+/// A final symlink (ELOOP), a FIFO, a directory or anything else `fstat` does
+/// not call regular is `ErrorKind::NotFound`, so `VaultError::from_io` makes it
+/// `notFound`: the entry the tree listed is no longer a regular file.  A socket
+/// is refused by `open(2)` itself (ENXIO on Linux) and stays an `io` error.
+pub(crate) fn open_regular(abs: &Path) -> std::io::Result<(File, Metadata)> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(abs)
+        .map_err(|e| {
+            // ELOOP is what O_NOFOLLOW answers for a final symlink.
+            if e.raw_os_error() == Some(libc::ELOOP) {
+                std::io::Error::from(std::io::ErrorKind::NotFound)
+            } else {
+                e
+            }
+        })?;
+    let md = file.metadata()?;
+    if !md.is_file() {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+    }
+    Ok((file, md))
+}
+
 /// `rel` is carried only so that every error names the path the USER typed
 /// rather than an absolute path from a machine they have never seen.
 pub fn read_note(abs: &Path, rel: &str) -> Result<NoteRead, VaultError> {
-    // One `open`, then `metadata()` on the OPEN HANDLE — one lookup, no race
-    // between the size check and the read.  F15: non-blocking, and a regular
-    // file is required — a FIFO substituted for an open note would otherwise
-    // park this blocking worker until a writer appears, and a read that
-    // returned its (empty) bytes would look like a wiped note.
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(abs);
-    let mut file = file.map_err(|e| VaultError::from_io(rel, &e))?;
-    let md = file.metadata().map_err(|e| VaultError::io(rel, &e))?;
-
-    if md.is_dir() {
-        return Err(VaultError::not_found(rel));
-    }
-    if !md.is_file() {
-        return Err(VaultError::not_found(rel));
-    }
+    // A read that returned a FIFO's (empty) bytes would look like a wiped
+    // note, and one that followed a symlink would show the editor a file from
+    // outside the vault.
+    let (mut file, md) = open_regular(abs).map_err(|e| VaultError::from_io(rel, &e))?;
 
     // §7.3 case 15.  Refused, with no truncated preview and no read-only
     // fallback: a truncated view the user might edit is a data-loss path, not a
@@ -846,11 +865,12 @@ pub fn read_note(abs: &Path, rel: &str) -> Result<NoteRead, VaultError> {
     }
 
     let mut raw = Vec::with_capacity(md.len() as usize);
-    std::io::Read::read_to_end(&mut file, &mut raw).map_err(|e| VaultError::io(rel, &e))?;
-
-    // A file that GREW between the stat and the read is still refused, because
-    // the cap is a footprint guard and a racing writer must not be able to walk
-    // through it.
+    // `take`: a file that GREW between the stat and the read is still refused,
+    // and is never read past the cap first, because the cap is a footprint
+    // guard and a racing writer must not be able to walk through it.
+    std::io::Read::take(&mut file, MAX_NOTE_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| VaultError::io(rel, &e))?;
     if raw.len() as u64 > MAX_NOTE_BYTES {
         return Err(VaultError::too_large(rel, raw.len() as u64, MAX_NOTE_BYTES));
     }
@@ -887,11 +907,9 @@ pub const MAX_BOOK_BYTES: u64 = 256 * 1024 * 1024;
 /// Read an EPUB's raw bytes.  NO FRAME, NO UTF-8 CHECK, NO NORMALISATION: the
 /// renderer's ZIP reader needs exactly the bytes on disk.
 ///
-/// The same two guards `read_note` uses apply, for the same reasons: one
-/// `open` plus `metadata()` on the open handle (no TOCTOU size check), and
-/// `O_NONBLOCK` so a FIFO substituted after the scan cannot park a blocking
-/// worker.  A non-EPUB path is refused here as well as at the frontend, because
-/// this is the one command that can return arbitrary vault bytes.
+/// Opened through `open_regular`, as `read_note` is: a FIFO or symlink swapped
+/// in after the walk is `notFound`, and the size check runs on the handle.  A
+/// non-EPUB path is refused here as well as at the frontend.
 pub fn read_book(abs: &Path, rel: &str) -> Result<Vec<u8>, VaultError> {
     if !path::is_epub(rel) {
         return Err(VaultError::InvalidPath {
@@ -899,15 +917,7 @@ pub fn read_book(abs: &Path, rel: &str) -> Result<Vec<u8>, VaultError> {
             reason: "not an EPUB book".to_string(),
         });
     }
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(abs);
-    let mut file = file.map_err(|e| VaultError::from_io(rel, &e))?;
-    let md = file.metadata().map_err(|e| VaultError::io(rel, &e))?;
-    if !md.is_file() {
-        return Err(VaultError::not_found(rel));
-    }
+    let (mut file, md) = open_regular(abs).map_err(|e| VaultError::from_io(rel, &e))?;
     if md.len() > MAX_BOOK_BYTES {
         return Err(VaultError::too_large(rel, md.len(), MAX_BOOK_BYTES));
     }
@@ -921,6 +931,62 @@ pub fn read_book(abs: &Path, rel: &str) -> Result<Vec<u8>, VaultError> {
         return Err(VaultError::too_large(rel, raw.len() as u64, MAX_BOOK_BYTES));
     }
     Ok(raw)
+}
+
+/// E112, command 30.  The most `read_file` returns of one file: `max_bytes` is
+/// CLAMPED to it, never refused, so the preview asks for a whole image or a
+/// 1 MiB text head with one rule.  The same footprint guard as a book.
+pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// Command 30's frame magic: the bytes `C R F 1`, little-endian.
+pub const FILE_FRAME_MAGIC: u32 = 0x3146_5243;
+/// Command 30's header length, carried at offset 4 so the payload offset is
+/// read, not assumed.
+pub const FILE_FRAME_HEADER: u32 = 24;
+
+/// Command 30 (E112): the head of any vault file that is not a note, framed.
+/// RAW, NO UTF-8 CHECK, NO NORMALISATION — the preview sniffs the bytes itself.
+///
+/// The frame, little-endian: `u32` magic `FILE_FRAME_MAGIC`, `u32` header
+/// length (24), `u64` size and `i64` mtime ms from the fstat (0 when unknown),
+/// then the first `min(size, clamp(max_bytes))` bytes.  `max_bytes == 0` is a
+/// stat.
+///
+/// A NOTE IS REFUSED HERE, not trusted to the caller: command 8 is the only
+/// way to read one (its frame carries the BOM/CRLF flags the write path
+/// needs).  Opened through `open_regular`: a FIFO or symlink swapped in after
+/// the walk is `notFound`.
+pub fn read_file(abs: &Path, rel: &str, max_bytes: u64) -> Result<Vec<u8>, VaultError> {
+    if path::is_md(rel) {
+        return Err(VaultError::invalid_path(
+            rel,
+            "a note is read through read_note",
+        ));
+    }
+    let (mut file, md) = open_regular(abs).map_err(|e| VaultError::from_io(rel, &e))?;
+    read_file_from(&mut file, &md, rel, max_bytes)
+}
+
+/// `read_file`'s frame, from a handle already checked.  `md` is that handle's
+/// fstat: `take(n)` bounds the read by it, so a file that GREW since cannot
+/// grow the allocation, and one that SHRANK yields fewer payload bytes, which
+/// is not an error — `size` still says what the fstat saw.
+fn read_file_from(
+    file: &mut File,
+    md: &Metadata,
+    rel: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, VaultError> {
+    let size = md.len();
+    let n = size.min(max_bytes.min(MAX_FILE_BYTES));
+    let mut out = Vec::with_capacity(FILE_FRAME_HEADER as usize + n as usize);
+    out.extend_from_slice(&FILE_FRAME_MAGIC.to_le_bytes());
+    out.extend_from_slice(&FILE_FRAME_HEADER.to_le_bytes());
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&mtime_ms(md).to_le_bytes());
+    file.take(n)
+        .read_to_end(&mut out)
+        .map_err(|e| VaultError::io(rel, &e))?;
+    Ok(out)
 }
 
 /* ── write (§7.1 rule 2, all eleven steps) ────────────────────────────────── */
@@ -995,8 +1061,13 @@ pub fn write_note(
         ));
     }
 
-    // Step 7's input (M68): preserve an existing destination's mode, else 0o644.
-    let prior_mode = existing.as_ref().map(|md| md.permissions().mode() & 0o7777);
+    // Step 7's input (M68): preserve an existing note's mode, else 0o644.  Only
+    // a regular file's: a symlink swapped in has mode 0777 on Linux, which
+    // would leave the note world-writable.
+    let prior_mode = existing
+        .as_ref()
+        .filter(|md| md.file_type().is_file())
+        .map(|md| md.permissions().mode() & 0o7777);
 
     // What the destination must still be just before the rename (`Expect`).
     // Steps 1b and 1c have already refused the other two combinations.
@@ -1077,6 +1148,21 @@ fn with_epub(name: &str) -> String {
     } else {
         format!("{name}{EPUB}")
     }
+}
+
+/// The attachment half (E112): the rename edits the STEM and the source's
+/// extension stays, in its ON-DISK case (`[C]`: Obsidian lowercases it).  A
+/// typed name already ending in that extension, in any case, has it replaced
+/// by the on-disk spelling; any other name gets it appended, so `x.md` typed
+/// for `photo.png` is `x.md.png` and the file never changes kind.  `ext` is
+/// `path::file_ext` of the source and never empty here.
+fn with_ext(name: &str, ext: &str) -> String {
+    let stem = if path::file_ext(name).eq_ignore_ascii_case(ext) {
+        path::file_stem(name)
+    } else {
+        name
+    };
+    format!("{stem}.{ext}")
 }
 
 /// The name that will actually land on disk, checked as `path.rs`'s
@@ -1336,15 +1422,17 @@ fn rename_entry_locked(
 ///
 /// For a note, `.md` is ENSURED rather than assumed: a name that does not
 /// already end in `.md` gets it appended, so `notes.txt` becomes
-/// `notes.txt.md`.  For a book, `.epub` is ensured the same way.  This is what
-/// Obsidian does, and it makes it structurally impossible for a rename to hide
-/// a tree file (§3.6 shows notes and books).
+/// `notes.txt.md`.  For a book, `.epub` is ensured the same way, and for an
+/// attachment its own last extension (`with_ext`, E112).  This is what
+/// Obsidian does, and it makes it structurally impossible for a rename to
+/// change what a file is.
 ///
 /// THE KIND COMES FROM THE SOURCE, NOT THE TYPED NAME.  `rename_entry` passes
-/// "regular file" for both notes and books; deriving it here from
-/// `src_abs`'s own spelling means a book renamed to `x.md` becomes `x.md.epub`
-/// and a note renamed to `x.epub` becomes `x.epub.md` — each stays visible
-/// instead of changing type behind the tree's back.
+/// "regular file" for every file kind; deriving it here from `src_abs`'s own
+/// spelling means a book renamed to `x.md` becomes `x.md.epub`, a note renamed
+/// to `x.epub` becomes `x.epub.md` and `photo.png` renamed to `x.md` becomes
+/// `x.md.png`.  The one exception is an attachment with NO extension, which
+/// keeps the typed name (E112 ruling 5).
 ///
 /// DIVERGENCE FROM spec-02 §6.4, STATED: that section says "renaming a note to
 /// a different extension is rejected (InvalidName)", and its stated REASON is
@@ -1362,10 +1450,16 @@ pub fn rename_target(src_abs: &Path, new_name: &str, is_file: bool) -> Result<Pa
     let src_name = src_abs.file_name().and_then(|s| s.to_str()).unwrap_or("");
     let name = if !is_file {
         new_name.to_string()
+    } else if path::is_md(src_name) {
+        with_md(new_name)
     } else if path::is_epub(src_name) {
         with_epub(new_name)
+    } else if path::file_ext(src_name).is_empty() {
+        // An extensionless attachment has no extension to keep: the typed
+        // name stands, and `x.md` makes it a note, as Obsidian allows.
+        new_name.to_string()
     } else {
-        with_md(new_name)
+        with_ext(new_name, path::file_ext(src_name))
     };
     validate_created_name(new_name, &name)?;
     Ok(dir.join(name))
@@ -2345,6 +2439,181 @@ mod tests {
         );
     }
 
+    /// Command 30's frame, field by field (E112): magic `CRF1`, header length
+    /// 24, the fstat size, the fstat mtime, then the payload.
+    fn frame(raw: &[u8]) -> (u32, u32, u64, i64, &[u8]) {
+        let u32_at = |o: usize| u32::from_le_bytes(raw[o..o + 4].try_into().unwrap());
+        let header = u32_at(4);
+        (
+            u32_at(0),
+            header,
+            u64::from_le_bytes(raw[8..16].try_into().unwrap()),
+            i64::from_le_bytes(raw[16..24].try_into().unwrap()),
+            &raw[header as usize..],
+        )
+    }
+
+    #[test]
+    fn read_file_frames_the_head_of_any_file_that_is_not_a_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let abs = dir.path().join("photo.png");
+        let raw = b"\x89PNG\r\n\x1a\n\x00\xff".to_vec();
+        fs::write(&abs, &raw).unwrap();
+        let md = fs::metadata(&abs).unwrap();
+
+        let got = read_file(&abs, "photo.png", 1 << 20).unwrap();
+        assert_eq!(&got[..4], b"CRF1", "the magic is the bytes C R F 1");
+        let (magic, header, size, mtime, payload) = frame(&got);
+        assert_eq!(magic, FILE_FRAME_MAGIC);
+        assert_eq!(header, 24);
+        assert_eq!(header, FILE_FRAME_HEADER);
+        assert_eq!(size, raw.len() as u64);
+        assert_eq!(mtime, mtime_ms(&md));
+        assert_eq!(
+            payload,
+            &raw[..],
+            "raw bytes, no frame of their own, no UTF-8 check"
+        );
+        assert_eq!(got.len(), 24 + raw.len());
+
+        // A head read: the size is still the whole file's.
+        let head = read_file(&abs, "photo.png", 4).unwrap();
+        let (_, _, size, _, payload) = frame(&head);
+        assert_eq!((size, payload), (raw.len() as u64, &raw[..4]));
+
+        // A book is accepted too (harmless: the reader has its own command).
+        let book = dir.path().join("Book.epub");
+        fs::write(&book, b"PK\x03\x04").unwrap();
+        assert_eq!(
+            frame(&read_file(&book, "Book.epub", 64).unwrap()).4,
+            b"PK\x03\x04"
+        );
+        // An extensionless file is an attachment like any other.
+        let readme = dir.path().join("README");
+        fs::write(&readme, b"read me\n").unwrap();
+        assert_eq!(
+            frame(&read_file(&readme, "README", 64).unwrap()).4,
+            b"read me\n"
+        );
+    }
+
+    /// `max_bytes == 0` is a valid stat-only read: the size and mtime, no bytes.
+    #[test]
+    fn read_file_with_max_bytes_zero_is_a_stat() {
+        let dir = tempfile::tempdir().unwrap();
+        let abs = dir.path().join("clip.mp4");
+        fs::write(&abs, vec![7u8; 5000]).unwrap();
+        let got = read_file(&abs, "clip.mp4", 0).unwrap();
+        assert_eq!(got.len(), 24);
+        let (_, _, size, _, payload) = frame(&got);
+        assert_eq!((size, payload.len()), (5000, 0));
+
+        // An empty file frames as a header and nothing else.
+        let empty = dir.path().join("empty.bin");
+        fs::write(&empty, b"").unwrap();
+        let got = read_file(&empty, "empty.bin", 1 << 20).unwrap();
+        assert_eq!((got.len(), frame(&got).2), (24, 0));
+    }
+
+    /// `max_bytes` is CLAMPED to `MAX_FILE_BYTES`, never an error.  The file is
+    /// sparse, so the test costs the read and not the disk.
+    #[test]
+    fn read_file_clamps_max_bytes_to_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let abs = dir.path().join("huge.iso");
+        let f = File::create(&abs).unwrap();
+        f.set_len(MAX_FILE_BYTES + 4096).unwrap();
+        drop(f);
+        let got = read_file(&abs, "huge.iso", u64::MAX).unwrap();
+        let (_, header, size, _, payload) = frame(&got);
+        assert_eq!(
+            size,
+            MAX_FILE_BYTES + 4096,
+            "the size is the file's, not the cap"
+        );
+        assert_eq!(
+            payload.len() as u64,
+            MAX_FILE_BYTES,
+            "the payload is the cap"
+        );
+        assert_eq!(got.len() as u64, u64::from(header) + MAX_FILE_BYTES);
+        assert_eq!(
+            MAX_FILE_BYTES, MAX_BOOK_BYTES,
+            "the same footprint guard as a book"
+        );
+    }
+
+    /// A note is read through command 8 and nothing else (E112 ruling 6); a
+    /// folder is not a file.
+    #[test]
+    fn read_file_refuses_a_note_and_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("Note.MD");
+        fs::write(&note, b"text").unwrap();
+        let err = read_file(&note, "Note.MD", 64).unwrap_err();
+        assert_eq!(err.kind(), "invalidPath", "{err:?}");
+        assert!(err.to_string().contains("read_note"), "{err}");
+
+        fs::create_dir(dir.path().join("Folder")).unwrap();
+        assert_eq!(
+            read_file(&dir.path().join("Folder"), "Folder", 64)
+                .unwrap_err()
+                .kind(),
+            "notFound"
+        );
+        assert_eq!(
+            read_file(&dir.path().join("gone.png"), "gone.png", 64)
+                .unwrap_err()
+                .kind(),
+            "notFound"
+        );
+    }
+
+    /// The walk never admits a symlink, but the disk can change after it: an
+    /// attachment swapped for a symlink to a file OUTSIDE the vault must not be
+    /// followed (`O_NOFOLLOW`), or command 30 would read anything on the disk.
+    #[test]
+    fn read_file_refuses_a_symlink_swapped_in_after_the_walk() {
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("id_rsa");
+        fs::write(&secret, b"PRIVATE KEY").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let abs = dir.path().join("img.png");
+        std::os::unix::fs::symlink(&secret, &abs).unwrap();
+        let got = read_file(&abs, "img.png", 1 << 20);
+        let err = got.expect_err("a symlink swapped in was followed");
+        assert_eq!(err.kind(), "notFound", "{err:?}");
+    }
+
+    /// The fstat names `n`; the read is `take(n)`.  A file that SHRANK after the
+    /// fstat yields fewer payload bytes (not an error), and one that GREW cannot
+    /// return more than `n` — so a racing writer cannot grow the allocation.
+    #[test]
+    fn read_file_reads_what_is_there_when_the_file_shrank_or_grew() {
+        let dir = tempfile::tempdir().unwrap();
+        let abs = dir.path().join("log.txt");
+
+        fs::write(&abs, vec![b'a'; 100]).unwrap();
+        let mut f = File::open(&abs).unwrap();
+        let md = f.metadata().unwrap();
+        fs::write(&abs, b"short").unwrap(); // truncates the same inode
+        let got = read_file_from(&mut f, &md, "log.txt", 1 << 20).unwrap();
+        let (_, _, size, _, payload) = frame(&got);
+        assert_eq!((size, payload), (100, &b"short"[..]));
+
+        fs::write(&abs, b"tiny").unwrap();
+        let mut f = File::open(&abs).unwrap();
+        let md = f.metadata().unwrap();
+        fs::write(&abs, vec![b'z'; 10_000]).unwrap();
+        let got = read_file_from(&mut f, &md, "log.txt", 1 << 20).unwrap();
+        let (_, _, size, _, payload) = frame(&got);
+        assert_eq!(
+            (size, payload.len()),
+            (4, 4),
+            "never more than the fstat's size"
+        );
+    }
+
     /* ── create ───────────────────────────────────────────────────────────── */
 
     #[test]
@@ -2622,6 +2891,74 @@ mod tests {
         // Renaming does not move.
         assert!(rename_target(src, "../elsewhere", true).is_err());
         assert!(rename_target(src, "sub/deeper", true).is_err());
+    }
+
+    /// E112: an attachment's rename edits the STEM and keeps the extension in
+    /// its ON-DISK case (`[C]`: Obsidian lowercases it).  The frontend sends
+    /// `stem + "." + ext`, so the common case is a no-op suffix; a typed name
+    /// that ends in another extension keeps the source's, so the kind never
+    /// changes behind the tree's back.  An extensionless file has nothing to
+    /// keep: its typed name is used as is, and `x.md` makes it a note, as in
+    /// Obsidian.
+    #[test]
+    fn rename_target_keeps_an_attachments_extension_in_its_on_disk_case() {
+        let png = Path::new("/v/A/photo.png");
+        for (typed, want) in [
+            ("Renamed.png", "Renamed.png"),
+            ("Renamed", "Renamed.png"),
+            ("Renamed.PNG", "Renamed.png"),
+            ("Trying.md", "Trying.md.png"),
+            ("Trying.epub", "Trying.epub.png"),
+            ("v1.2 plan.png", "v1.2 plan.png"),
+            ("a.png.png", "a.png.png"),
+        ] {
+            assert_eq!(
+                rename_target(png, typed, true).unwrap(),
+                Path::new("/v/A").join(want),
+                "photo.png <- {typed:?}"
+            );
+        }
+        let upper = Path::new("/v/A/Scan.PNG");
+        assert_eq!(
+            rename_target(upper, "Renamed.PNG", true).unwrap(),
+            Path::new("/v/A/Renamed.PNG")
+        );
+        assert_eq!(
+            rename_target(upper, "Renamed.png", true).unwrap(),
+            Path::new("/v/A/Renamed.PNG"),
+            "the ON-DISK case is kept"
+        );
+        let gz = Path::new("/v/A/archive.tar.gz");
+        assert_eq!(
+            rename_target(gz, "y.tar.gz", true).unwrap(),
+            Path::new("/v/A/y.tar.gz")
+        );
+        assert_eq!(
+            rename_target(gz, "y.gz", true).unwrap(),
+            Path::new("/v/A/y.gz"),
+            "the stem is everything before the LAST dot"
+        );
+
+        let readme = Path::new("/v/A/README");
+        assert_eq!(
+            rename_target(readme, "LICENSE", true).unwrap(),
+            Path::new("/v/A/LICENSE")
+        );
+        assert_eq!(
+            rename_target(readme, "x.md", true).unwrap(),
+            Path::new("/v/A/x.md"),
+            "an extensionless file renamed to x.md becomes a note"
+        );
+        assert_eq!(
+            rename_target(readme, ".hidden", true).unwrap_err().kind(),
+            "invalidName"
+        );
+        assert_eq!(
+            rename_target(png, ".png", true).unwrap_err().kind(),
+            "invalidName",
+            "an empty stem would hide the file"
+        );
+        assert!(rename_target(png, "../elsewhere.png", true).is_err());
     }
 
     /// §0.55 E108 — Import MOVES the source, uniquifies at the destination, and

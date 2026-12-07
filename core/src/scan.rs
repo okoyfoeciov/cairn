@@ -1,5 +1,6 @@
 //! core/src/scan.rs — Owner: 02.
-//! Spec: CONTRACT.md §3.3 (the two caps, M38), §3.6 (what the tree contains),
+//! Spec: CONTRACT.md §3.3 (the two caps, M38), §3.6 (what the tree contains,
+//! E108 books, E112 attachments),
 //! §7.3 case 1 (the PID-aware temp sweep, M67), §7.3 case 12 (symlinks),
 //! spec-02 §4.6, M37, gates G2 and G3.
 //!
@@ -24,7 +25,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::VaultError;
 use crate::fsops;
-use crate::path as vpath;
 use crate::tree::{NodeId, SortMode, VaultTree, ROOT};
 
 /// CONTRACT §3.3 (M38).
@@ -48,8 +48,10 @@ pub struct ScanResult {
 ///     deeply-nested tree must not blow the stack.
 ///  2. pre-reserve `nodes`/`kids`/`names` (`VaultTree::new`).
 ///  3. skip rules per `DirEntry`, IN THIS ORDER: symlink, non-UTF-8, leading
-///     `.`, and a non-directory that is neither a note nor an EPUB.  Empty
-///     folders ARE kept.
+///     `.`, and anything that is neither a directory nor a REGULAR file (a
+///     FIFO, socket or device).  Every regular file is admitted whatever its
+///     name — notes, books and attachments (E112); `add_children` classifies
+///     them.  Empty folders ARE kept.
 ///  4. the two caps.
 ///  5. `stat` eagerly — `DirEntry::metadata()` costs a measured +6 ms over the
 ///     whole 5,000-note walk, and a lazy-stat state machine to save that is not
@@ -124,10 +126,10 @@ pub fn walk_vault(root: &Path, sort: SortMode, epoch: u64) -> Result<ScanResult,
                 continue;
             }
             let is_dir = ft.is_dir();
-            // A tree file is a REGULAR file.  A FIFO, socket or device named
-            // `*.md`/`*.epub` is not one, and opening a FIFO to read it blocks
+            // A tree file is a REGULAR file, whatever its name (E112).  A FIFO,
+            // socket or device is not one, and opening a FIFO to read it blocks
             // until a writer appears — a worker parked for good per attempt.
-            if !is_dir && !(ft.is_file() && vpath::is_tree_file(name)) {
+            if !is_dir && !ft.is_file() {
                 continue;
             }
             let mtime = entry

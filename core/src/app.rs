@@ -1,5 +1,5 @@
 //! core/src/app.rs — Owner: 07.  **NEW FILE, NOT IN CONTRACT §6.4's TABLE.**
-//! Spec: CONTRACT.md §1.3 (the twenty-nine commands), §1.4 (the seven events), §1.6
+//! Spec: CONTRACT.md §1.3 (the thirty commands), §1.4 (the seven events), §1.6
 //! (the flush-on-quit handshake), §3.5 (echo suppression and repair), §4.2/§4.3
 //! (the snapshot seam and the switch order), §7.5 (first run), §7.6 (state.json).
 //!
@@ -867,7 +867,10 @@ fn on_watch_event(app: &impl AppCtx, ev: WatchEvent) {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone();
-                rel.and_then(|rel| {
+                // Only a NOTE: the frontend answers this event by re-reading
+                // through command 8, which refuses a book or an attachment
+                // (E112 ruling 12: no external-change reload of a preview).
+                rel.filter(|rel| vpath::is_md(rel)).and_then(|rel| {
                     let v = state.vault()?;
                     // ONE read guard, dropped before `repair` takes the write
                     // lock — holding it across `repair` would deadlock.
@@ -1032,6 +1035,11 @@ pub fn read_note_with_claim(
     if is_dir {
         return Err(VaultError::not_found(path));
     }
+    // E112: every regular file is in the tree, and only a note may reach the
+    // editor — whose autosave would otherwise write `notes.txt` back.
+    if !vpath::is_md(path) {
+        return Err(VaultError::invalid_path(path, "not a note"));
+    }
     let framed = fsops::read_note_framed(&abs, path)?;
     if claim_open_note {
         state.set_open_note(Some(path.to_string()));
@@ -1054,6 +1062,24 @@ pub fn read_book(state: &AppState, path: &str) -> Result<Vec<u8>, VaultError> {
     let bytes = fsops::read_book(&abs, path)?;
     state.set_open_note(Some(path.to_string()));
     Ok(bytes)
+}
+
+/// Command 30 (E112).  RAW OUT: the `CRF1` frame of `fsops::read_file` — the
+/// fstat size and mtime plus the first `max_bytes` (clamped) of any file that
+/// is not a note.
+///
+/// Resolved through the arena exactly as `read_book` is (§7.3 cases 12/13); a
+/// folder is `notFound`.  The preview is the open document, so a successful
+/// read claims `AppState.open_note` as a book's does.
+pub fn read_file(state: &AppState, path: &str, max_bytes: u64) -> Result<Vec<u8>, VaultError> {
+    let vault = state.require_vault()?;
+    let (abs, is_dir) = resolve(&vault, path)?;
+    if is_dir {
+        return Err(VaultError::not_found(path));
+    }
+    let framed = fsops::read_file(&abs, path, max_bytes)?;
+    state.set_open_note(Some(path.to_string()));
+    Ok(framed)
 }
 
 /// Command 9.  RAW IN + headers.  `write_note` NEVER CREATES unless `x-create`
@@ -1081,6 +1107,11 @@ pub fn write_note(
         }
         (abs, false)
     };
+    // G8 / E112: command 9 writes notes and nothing else — on both branches,
+    // or it would overwrite any attachment in the tree or Save-As a new one.
+    if !vpath::is_md(&args.rel) {
+        return Err(VaultError::invalid_path(&args.rel, "not a note"));
+    }
 
     let receipt = fsops::write_note(&abs, args, body, &state.self_writes)?;
     // The secret-row mark's cache is keyed on whole-second mtime, so a create
@@ -1383,12 +1414,28 @@ pub async fn search_start<S: MsgSink + Send + 'static>(
     search::start(&state.search, snapshot, query, generation, on_event).await
 }
 
-/// Command 15.
+/// Command 15.  Resolves THROUGH THE ARENA, like command 8 (§0.60 E113): a
+/// join onto the root followed a symlink the user made in the vault.  A note
+/// the arena does not hold (a symlink, a vanished file) expands to `[]`, the
+/// answer `search::expand` gives a deleted file; a folder or a non-note is
+/// `invalidPath`, as `search::expand` refuses it.
 pub fn search_expand(state: &AppState, query: &str, rel: &str) -> Result<Vec<Snippet>, VaultError> {
     let Some(vault) = state.vault() else {
         return Ok(Vec::new());
     };
-    search::expand(&vault.root(), query, rel)
+    vpath::validate_rel_for_lookup(rel)?;
+    if !vpath::is_md(rel) {
+        return Err(VaultError::invalid_path(rel, "not a note"));
+    }
+    let (abs, is_dir) = match resolve(&vault, rel) {
+        Ok(found) => found,
+        Err(VaultError::NotFound { .. }) => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    if is_dir {
+        return Err(VaultError::invalid_path(rel, "a folder is not a note"));
+    }
+    Ok(search::expand_at(&abs, query))
 }
 
 /// Command 16.  A vault switch CANCELS rather than bumping (§4.3, X15).
@@ -2094,6 +2141,138 @@ mod tests {
         // not disturb the editor's note.
         assert!(read_note_with_claim(&state, "Projects", false).is_err());
         assert!(state.open_note_is("Projects/Plan.md"));
+    }
+
+    /// E112 ruling 6: notes stay notes.  An attachment is in the tree now, so
+    /// command 8 must refuse it (the editor would hold `notes.txt` and autosave
+    /// would write it back) and command 9 must refuse it on both branches (G8:
+    /// it would otherwise overwrite any file in the tree, or Save-As one).
+    #[test]
+    fn read_note_and_write_note_refuse_an_attachment() {
+        let (dir, state) = fixture();
+        let root = dir.path();
+        fs::write(root.join("notes.txt"), "plain utf-8\n").expect("write");
+        fs::write(root.join("README"), "readme\n").expect("write");
+        repair(&state).expect("repair");
+        state.set_open_note(Some("Top.md".into()));
+
+        for rel in ["notes.txt", "README"] {
+            let err = read_note(&state, rel).expect_err(rel);
+            assert_eq!(err.kind(), "invalidPath", "{rel}: {err:?}");
+            assert!(err.to_string().contains("not a note"), "{err}");
+            assert_eq!(
+                read_note_with_claim(&state, rel, false)
+                    .expect_err(rel)
+                    .kind(),
+                "invalidPath"
+            );
+        }
+        assert!(
+            state.open_note_is("Top.md"),
+            "a refused read claims nothing"
+        );
+
+        let ctx = Rec {
+            state: Arc::new(state),
+            events: Arc::default(),
+        };
+        let write = |rel: &str, create: bool| {
+            write_note(
+                &ctx,
+                &ctx.state,
+                &WriteArgs {
+                    rel: rel.into(),
+                    flags: 0,
+                    base_mtime_ms: None,
+                    create,
+                },
+                b"clobbered\n",
+            )
+        };
+        let err = write("notes.txt", false).expect_err("overwrote an attachment");
+        assert_eq!(err.kind(), "invalidPath", "{err:?}");
+        assert_eq!(
+            fs::read(root.join("notes.txt")).expect("read"),
+            b"plain utf-8\n"
+        );
+        let err = write("Projects/new.txt", true).expect_err("Save-As made a non-note");
+        assert_eq!(err.kind(), "invalidPath", "{err:?}");
+        assert!(!root.join("Projects/new.txt").exists());
+        // A note still writes.
+        write("Top.md", false).expect("a note still saves");
+    }
+
+    /// Command 30 at the seam: it resolves through the arena (§7.3 cases 12/13),
+    /// refuses a folder as `notFound` and a note as `invalidPath`, and claims the
+    /// open document like a book does.
+    #[test]
+    fn read_file_resolves_through_the_arena_and_claims_the_open_document() {
+        let (dir, state) = fixture();
+        let root = dir.path();
+        fs::write(root.join("Projects/photo.png"), b"\x89PNG\r\n").expect("write");
+        fs::write(root.join("Book.epub"), b"PK\x03\x04").expect("write");
+        repair(&state).expect("repair");
+        state.set_open_note(Some("Top.md".into()));
+
+        let framed = read_file(&state, "Projects/photo.png", 1 << 20).expect("read");
+        assert_eq!(framed.get(..4), Some(&b"CRF1"[..]));
+        assert_eq!(framed.get(24..), Some(&b"\x89PNG\r\n"[..]));
+        assert!(
+            state.open_note_is("Projects/photo.png"),
+            "the preview is the open document"
+        );
+
+        assert!(
+            read_file(&state, "Book.epub", 8).is_ok(),
+            "a book is accepted"
+        );
+
+        state.set_open_note(Some("Top.md".into()));
+        for (rel, kind) in [
+            ("Top.md", "invalidPath"),
+            ("Projects", "notFound"),
+            ("", "notFound"),
+            ("Projects/missing.png", "notFound"),
+            ("../outside.png", "invalidPath"),
+            ("Projects/../Top.md", "invalidPath"),
+        ] {
+            let err = read_file(&state, rel, 8).expect_err(rel);
+            assert_eq!(err.kind(), kind, "{rel:?}: {err:?}");
+        }
+        assert!(
+            state.open_note_is("Top.md"),
+            "a refused read claims nothing"
+        );
+    }
+
+    /// The core half of `reassertOpenDocument` (main.ts).  A preview read the
+    /// page abandoned (a newer surface won, a later step failed) has claimed
+    /// `open_note` by the time it lands, and the core cannot tell it was
+    /// abandoned; the page's re-sent `lastNote` is what takes it back.
+    #[test]
+    fn a_late_read_file_claim_is_taken_back_by_the_pages_last_note() {
+        let (dir, state) = fixture();
+        let prefs = tempfile::tempdir().expect("tempdir");
+        state.init_prefs(prefs.path().join("state.json"));
+        fs::write(dir.path().join("Projects/clip.mp4"), [7_u8; 64]).expect("write");
+        repair(&state).expect("repair");
+
+        read_note_with_claim(&state, "Top.md", true).expect("the note opens");
+        read_file(&state, "Projects/clip.mp4", 1 << 20).expect("the late read lands");
+        assert!(state.open_note_is("Projects/clip.mp4"), "fixture: the late read claimed");
+
+        save_ui_state(
+            &state,
+            &UiPatch {
+                last_note: Some(Some("Top.md".into())),
+                ..UiPatch::default()
+            },
+        );
+        assert!(
+            state.open_note_is("Top.md"),
+            "the note in the editor did not get its external changes back"
+        );
+        flush_prefs(&state);
     }
 
     /* ── §7.5 / §1.5: the three vault states ──────────────────────────────── */
@@ -3033,6 +3212,133 @@ mod tests {
         assert!(
             rescan(),
             "the backstop no longer reports a real external change"
+        );
+    }
+
+    /// `nc://note-external-change` makes the frontend re-read the open path
+    /// through command 8 — which refuses anything that is not a note.  An open
+    /// attachment (or book) whose mtime moved during an overflowing flush gets
+    /// the tree refresh and nothing else (E112 ruling 12).
+    #[test]
+    fn the_overflow_backstop_ignores_an_open_attachment() {
+        let (dir, state) = fixture();
+        fs::write(dir.path().join("photo.png"), b"\x89PNG").expect("write");
+        fs::write(dir.path().join("Book.epub"), b"PK\x03\x04").expect("write");
+        repair(&state).expect("repair");
+        let ctx = Rec {
+            state: Arc::new(state),
+            events: Arc::default(),
+        };
+        let st = &ctx.state;
+        let v = st.vault().expect("vault");
+        for rel in ["photo.png", "Book.epub", "Top.md"] {
+            st.set_open_note(Some(rel.into()));
+            ctx.events.lock().unwrap().clear();
+            // The arena's mtime no longer matches the disk, as after a change.
+            touch_mtime(&v, rel, 0);
+            on_watch_event(
+                &ctx,
+                WatchEvent::Flush(crate::watcher::Flush {
+                    full_rescan: true,
+                    ..Default::default()
+                }),
+            );
+            let told = ctx
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e == "nc://note-external-change");
+            assert_eq!(told, rel == "Top.md", "{rel}: only a note is reloaded");
+        }
+    }
+
+    /* ── §0.60 E113, C-1: command 15 resolves through the arena ───────────── */
+
+    /// `search_expand` used to join `rel` onto the root and follow it, so a
+    /// symlink the user made in the vault expanded into the file it points at.
+    /// Every case is collected before the one assert, so a failure names them all.
+    #[test]
+    fn search_expand_reads_only_what_the_arena_holds() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = fsops::canonical_root(dir.path()).expect("canonical");
+        let (root, outside) = (base.join("vault"), base.join("outside"));
+        fs::create_dir_all(root.join("Folder.md")).expect("mkdir");
+        fs::create_dir(root.join("Projects")).expect("mkdir");
+        fs::create_dir(&outside).expect("mkdir");
+        fs::write(root.join("Top.md"), "CONFINE top\n").expect("write");
+        fs::write(root.join("Folder.md/in.md"), "CONFINE in\n").expect("write");
+        fs::write(
+            root.join("Creds.md"),
+            "---\ncairn-type: secrets\n---\nCONFINE pw\n",
+        )
+        .expect("write");
+        // An attachment (E112): in the arena, so only the is_md rule refuses it.
+        fs::write(root.join("notes.txt"), "CONFINE att\n").expect("write");
+        fs::write(outside.join("secret.md"), "CONFINE secret\n").expect("write");
+        fs::write(outside.join("x.md"), "CONFINE x\n").expect("write");
+        symlink(outside.join("secret.md"), root.join("link.md")).expect("symlink");
+        symlink(&outside, root.join("dir-link")).expect("symlink");
+
+        // No prefs store, so nothing reaches a state.json.
+        let ctx = Rec {
+            state: Arc::new(AppState::new()),
+            events: Arc::default(),
+        };
+        open_vault_blocking(&ctx, &ctx.state, root.to_str().expect("utf-8")).expect("open");
+        // The watcher would drop a vanished `Top.md` from the arena; stopped, the
+        // arena keeps the entry the disk lost, which is the race the last two
+        // cases pin.
+        // Dropped outside the lock, as `open_vault_blocking` does.
+        let watcher = ctx.state.watcher.lock().expect("watcher").take();
+        drop(watcher);
+        let st = &ctx.state;
+        let vault = st.vault().expect("vault");
+        let expand = |rel: &str| search_expand(st, "CONFINE", rel);
+        let mut bad: Vec<String> = Vec::new();
+        let want_empty = |rel: &str, why: &str, bad: &mut Vec<String>| match expand(rel) {
+            Ok(v) if v.is_empty() => {}
+            got => bad.push(format!("{rel} ({why}): want Ok([]), got {got:?}")),
+        };
+        let want_invalid = |rel: &str, why: &str, bad: &mut Vec<String>| match expand(rel) {
+            Err(VaultError::InvalidPath { .. }) => {}
+            got => bad.push(format!("{rel} ({why}): want invalidPath, got {got:?}")),
+        };
+
+        match expand("Top.md") {
+            Ok(v) if !v.is_empty() => {}
+            got => bad.push(format!("Top.md: want a snippet, got {got:?}")),
+        }
+        // Fail first: the old join followed both links out of the vault.
+        want_empty("link.md", "a symlinked note, never in the arena", &mut bad);
+        want_empty("dir-link/x.md", "under a symlinked folder", &mut bad);
+        // Fail first: the old join opened the directory.
+        want_invalid("Folder.md", "a folder whose name passes is_md", &mut bad);
+        // Guards, not fail-first: the old `safe_rel` refused a non-note name too.
+        // `Projects` is a folder (the is_dir rule refuses it as well); `notes.txt`
+        // is the case that pins is_md.
+        want_invalid("Projects", "not a note", &mut bad);
+        assert!(resolve(&vault, "notes.txt").is_ok(), "the arena lost notes.txt");
+        want_invalid("notes.txt", "an attachment the arena holds (E112)", &mut bad);
+        // A guard: the secrets check now runs on the one open handle.
+        want_empty("Creds.md", "a secrets note", &mut bad);
+
+        assert!(resolve(&vault, "Top.md").is_ok(), "the arena lost Top.md");
+        // Fail first: a note swapped for a symlink after the walk is still in
+        // the arena; only O_NOFOLLOW on the open keeps it from being followed.
+        fs::remove_file(root.join("Top.md")).expect("rm");
+        symlink(outside.join("secret.md"), root.join("Top.md")).expect("symlink");
+        want_empty("Top.md", "swapped for a symlink after the walk", &mut bad);
+        // A guard: a note gone from disk but still in the arena is an empty answer.
+        fs::remove_file(root.join("Top.md")).expect("rm");
+        assert!(resolve(&vault, "Top.md").is_ok(), "the arena lost Top.md");
+        want_empty("Top.md", "deleted after the open", &mut bad);
+
+        assert!(
+            bad.is_empty(),
+            "search_expand escaped the arena:\n{}",
+            bad.join("\n")
         );
     }
 }

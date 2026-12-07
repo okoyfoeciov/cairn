@@ -1,7 +1,7 @@
 //! core/src/tree.rs — Owner: 02.
 //! Spec: CONTRACT.md §3 (the tree transport, B1/B19/M49/M38/M61), §3.2 (TreeBlob
-//! v1's layout), §3.5 (M69), §4.2 (the `Arc<VaultSnapshot>` seam, X14),
-//! spec-02 §4 (the arena), M28/M53, gates G1, G2.
+//! v1's layout; E108 books, E112 attachments), §3.5 (M69), §4.2 (the
+//! `Arc<VaultSnapshot>` seam, X14), spec-02 §4 (the arena), M28/M53, gates G1, G2.
 //!
 //! GATE G1 IS A COMPILE-TIME ASSERT: `size_of::<Node>() == 24`.  It was 28
 //! before `ctime` was removed (M53), and `Node.ctime` does not come back — there
@@ -46,7 +46,10 @@ pub mod flag {
     pub const DIR: u8 = 1 << 0;
     /// EPUB book (§0.55 E108).  Regular files only; mutually exclusive with DIR.
     pub const BOOK: u8 = 1 << 1;
-    // bits 2..7 reserved; keep the field a u8.
+    /// Attachment (E112): a regular file that is neither a note nor a book.
+    /// Mutually exclusive with DIR and BOOK; a note is still `flags == 0`.
+    pub const ATTACHMENT: u8 = 1 << 2;
+    // bits 3..7 reserved; keep the field a u8.
     // There is deliberately no EXPANDED bit — expansion is frontend-owned
     // (CONTRACT §3.4).
 }
@@ -84,11 +87,17 @@ impl Node {
         self.flags & flag::DIR != 0
     }
 
-    /// An EPUB book (CONTRACT §0.55 E108): a regular tree file that is not a
-    /// note and not a directory.
+    /// An EPUB book (CONTRACT §0.55 E108): a regular tree file named `*.epub`.
     #[must_use]
     pub fn is_book(&self) -> bool {
         self.flags & flag::BOOK != 0
+    }
+
+    /// An attachment (E112): any regular tree file that is not a note and not
+    /// a book.  Shown and previewed, never opened as a note.
+    #[must_use]
+    pub fn is_attachment(&self) -> bool {
+        self.flags & flag::ATTACHMENT != 0
     }
 }
 
@@ -208,35 +217,39 @@ fn char_at(s: &str, i: usize) -> Option<char> {
 ///   2. Within a group, compare by the mode's key.
 ///   3. Time modes tie-break by `nat_cmp`, so the order is total and stable
 ///      across rescans.
+///   4. Two FILES whose keys are byte-identical (`photo.md` / `photo.png`)
+///      fall to the on-disk name in byte order, mirrored by `NameDesc` like
+///      the rest of the name order, so `read_dir` order never decides (E112).
 ///
-/// COMPARES DISPLAY NAMES, NOT ON-DISK NAMES — user report, 2026-09-15:
-/// `"Note 0212 a very long filename…"` sorted BEFORE `"Note 0212"` in Cairn and
-/// after it in Obsidian.  A space (0x20) sorts before a dot (0x2E), so
-/// comparing the on-disk names — `"Note 0212 a….md"` against `"Note 0212.md"`
-/// — puts the longer one first at the first byte they differ on, which is
-/// inside the OTHER file's extension.  Read from Obsidian's own bundle
-/// (§0.17's method — `app.js`, offset 1443629): its alphabetical mode is
-/// `(e,t) => Sw(e.basename, t.basename)`, `Sw` being `Intl.Collator(undefined,
-/// {usage:"sort", sensitivity:"base", numeric:true}).compare` — sorted on the
-/// FILE's basename (extension stripped), never its on-disk name.  Folders
-/// compare by `.name` — untouched — which `vpath::display_name` already gives
-/// for a directory (folders carry no `.md` to strip), so one call covers both
-/// arms without a directory branch of its own. `set_sort`'s comparator was the
-/// other call site and got the same fix for free — `node_key` below already
-/// hands it the same `(&str, bool, u32)` shape.
+/// A FILE COMPARES BY ITS OBSIDIAN BASENAME (`file_stem`), A FOLDER BY ITS NAME
+/// — user report, 2026-09-15: `"Note 0212 a very long filename…"` sorted
+/// BEFORE `"Note 0212"` in Cairn and after it in Obsidian.  A space (0x20)
+/// sorts before a dot (0x2E), so comparing the on-disk names — `"Note 0212
+/// a….md"` against `"Note 0212.md"` — puts the longer one first at the first
+/// byte they differ on, which is inside the OTHER file's extension.  Read from
+/// Obsidian's own bundle (§0.17's method — `app.js`, offset 1443629): its
+/// alphabetical mode is `(e,t) => Sw(e.basename, t.basename)`, `Sw` being
+/// `Intl.Collator(undefined, {usage:"sort", sensitivity:"base", numeric:true})
+/// .compare` — sorted on the FILE's basename (last extension stripped), never
+/// its on-disk name.  For a note or a book `file_stem` is exactly the display
+/// name; for an attachment (E112) it strips the last extension, which its
+/// display name keeps.  `set_sort`'s comparator is the other call site and
+/// gets the same rule — `node_key` below hands it the same
+/// `(&str, bool, u32)` shape.
 fn cmp_key(mode: SortMode, a: (&str, bool, u32), b: (&str, bool, u32)) -> Ordering {
     match (a.1, b.1) {
         (true, false) => return Ordering::Less,
         (false, true) => return Ordering::Greater,
         _ => {}
     }
-    let da = crate::path::display_name(a.0, a.1);
-    let db = crate::path::display_name(b.0, b.1);
+    let da = if a.1 { a.0 } else { vpath::file_stem(a.0) };
+    let db = if b.1 { b.0 } else { vpath::file_stem(b.0) };
+    let by_name = || nat_cmp(da, db).then_with(|| a.0.cmp(b.0));
     match mode {
-        SortMode::NameAsc => nat_cmp(da, db),
-        SortMode::NameDesc => nat_cmp(db, da),
-        SortMode::MtimeDesc => b.2.cmp(&a.2).then_with(|| nat_cmp(da, db)),
-        SortMode::MtimeAsc => a.2.cmp(&b.2).then_with(|| nat_cmp(da, db)),
+        SortMode::NameAsc => by_name(),
+        SortMode::NameDesc => by_name().reverse(),
+        SortMode::MtimeDesc => b.2.cmp(&a.2).then_with(by_name),
+        SortMode::MtimeAsc => a.2.cmp(&b.2).then_with(by_name),
     }
 }
 
@@ -278,6 +291,9 @@ pub struct VaultTree {
     pub n_notes: u32,
     /// EPUB books (§0.55 E108).  Regular files; never directories.
     pub n_books: u32,
+    /// Every other regular file (E112).  Counted apart so `nNotes` stays
+    /// notes-only.
+    pub n_attachments: u32,
     pub n_dirs: u32,
     /// The 50,000-node cap was hit — header `flags` bit 0, `VaultInfo.truncated`.
     pub truncated_nodes: bool,
@@ -310,6 +326,7 @@ impl VaultTree {
             epoch,
             n_notes: 0,
             n_books: 0,
+            n_attachments: 0,
             n_dirs: 0,
             truncated_nodes: false,
             truncated_depth: false,
@@ -370,10 +387,23 @@ impl VaultTree {
         let off = self.kids.len() as u32;
         for (name, is_dir, mtime) in entries.iter() {
             let (name_off, name_len) = self.intern(name);
-            // The scanner admits exactly notes and books as regular files, so
-            // the extension is the whole classification.  Deriving it here
-            // keeps `add_children`'s tuple shape, which the sorter shares.
-            let is_book = !*is_dir && vpath::is_epub(name);
+            // The scanner admits every regular file (E112); the name is the
+            // classification: `.md` a note, `.epub` a book, anything else an
+            // attachment.  Deriving it here keeps `add_children`'s tuple
+            // shape, which the sorter shares.
+            let flags = if *is_dir {
+                self.n_dirs += 1;
+                flag::DIR
+            } else if vpath::is_md(name) {
+                self.n_notes += 1;
+                0
+            } else if vpath::is_epub(name) {
+                self.n_books += 1;
+                flag::BOOK
+            } else {
+                self.n_attachments += 1;
+                flag::ATTACHMENT
+            };
             let id = self.alloc_node(Node {
                 parent,
                 name_off,
@@ -382,22 +412,9 @@ impl VaultTree {
                 mtime: *mtime,
                 name_len,
                 depth,
-                flags: if *is_dir {
-                    flag::DIR
-                } else if is_book {
-                    flag::BOOK
-                } else {
-                    0
-                },
+                flags,
             });
             self.kids.push(id);
-            if *is_dir {
-                self.n_dirs += 1;
-            } else if is_book {
-                self.n_books += 1;
-            } else {
-                self.n_notes += 1;
-            }
         }
         let len = entries.len() as u32;
         // A directory that is re-read (the watcher's unit of repair is a
@@ -635,14 +652,17 @@ impl VaultTree {
             }
         }
 
-        // Pass 3 — the names section, display names (§3.2).
+        // Pass 3 — the names section, display names (§3.2).  A folder's and an
+        // attachment's display name is the whole on-disk name.
         let n = order.len();
         let mut names: String = String::with_capacity(self.names.len());
         let mut name_off: Vec<u32> = Vec::with_capacity(n + 1);
         for &id in &order {
             name_off.push(names.len() as u32);
-            let is_dir = self.get(id).is_some_and(Node::is_dir);
-            names.push_str(vpath::display_name(self.name(id), is_dir));
+            let whole = self
+                .get(id)
+                .is_some_and(|nd| nd.is_dir() || nd.is_attachment());
+            names.push_str(vpath::display_name(self.name(id), whole));
         }
         name_off.push(names.len() as u32);
         let m = names.len();
@@ -681,6 +701,8 @@ impl VaultTree {
                 Some(nd) if nd.is_dir() => KIND_DIR,
                 // A book lost `.epub`; its high nibble gives the case back.
                 Some(nd) if nd.is_book() => KIND_BOOK | (vpath::epub_ext_case(self.name(id)) << 4),
+                // Its name is whole, so there is no case to carry.
+                Some(nd) if nd.is_attachment() => KIND_ATTACHMENT,
                 Some(_) => vpath::md_ext_case(self.name(id)) << 1,
                 None => 0,
             };
@@ -712,8 +734,9 @@ impl VaultTree {
                 continue;
             }
             // The snapshot is the SEARCH index space and search reads note
-            // text.  A book is a ZIP container, not UTF-8 prose, so it stays
-            // out of `files` even though it is a tree node (§0.55 E108).
+            // text.  A book is a ZIP container and an attachment anything at
+            // all, so both stay out of `files` though they are tree nodes
+            // (§0.55 E108, E112).  By NAME, the same rule as command 8.
             if !vpath::is_md(self.name(id)) {
                 continue;
             }
@@ -764,6 +787,15 @@ pub const KIND_EXT_UPPER_D: u8 = 1 << 2;
 /// it.  Bits 4..7 carry the four-letter extension case (`epub_ext_case`), and
 /// are zero for every note and folder.  A folder never sets 1..7.
 pub const KIND_BOOK: u8 = 1 << 3;
+/// `kind` == `0x80` EXACTLY — an attachment (E112), any regular file that is
+/// neither a note nor a book.  Its `names` entry is the FULL on-disk name, so
+/// there is no extension case to carry and bits 0..6 are zero.  Bit 7 is also
+/// a book's `B`-case bit, so decode in this
+/// order: bit 0 folder; else bit 3 book; else `== 0x80` attachment; else note,
+/// whose bits 3..7 must be zero (`0x10` and friends stay reserved).  No version
+/// bump, as with E108: an old decoder refuses the reserved bit loudly instead
+/// of rebuilding `photo.png` as `photo.png.md`.
+pub const KIND_ATTACHMENT: u8 = 1 << 7;
 
 /* ── the vault-path seam (§4.2) ───────────────────────────────────────────── */
 
@@ -955,19 +987,11 @@ impl Vault {
 /// file cannot be opened at all (deleted mid-scan: the caller treats it as
 /// ordinary and does not cache the verdict).
 fn read_head_is_secret(root: &Path, rel: &str) -> Option<bool> {
-    use std::os::unix::fs::OpenOptionsExt;
     // The snapshot can be one refresh behind the disk, and a path it lists may
-    // now be a FIFO: a blocking open would park this thread, and the
-    // `secrets_cache` lock every later caller waits on, until a writer
-    // appears.  O_NONBLOCK does nothing to a regular file's reads.
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(root.join(rel))
-        .ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
+    // now be a FIFO (a blocking open would park this thread, and the
+    // `secrets_cache` lock every later caller waits on) or a symlink out of
+    // the vault (the mark would say what an outside file holds).
+    let (mut file, _) = crate::fsops::open_regular(&root.join(rel)).ok()?;
     crate::search::read_secret_verdict(&mut file)
 }
 

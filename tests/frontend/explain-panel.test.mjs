@@ -225,7 +225,7 @@ function mount(opts = {}) {
     openExternal: async (u) => { log.opened.push(u) },
     onError: (err, ctx) => { log.errors.push([ctx, err]) },
     fetch: svc.fetch,
-    audio: (url) => { const a = fakeAudio(url); log.audios.push(a); return a },
+    audio: opts.defaultAudio ? undefined : (url) => { const a = fakeAudio(url); log.audios.push(a); return a },
   })
   mounted.push(panel)
   const el = panel.element()
@@ -934,6 +934,29 @@ test('audio: a real badge plays, the previous clip stops and loses .is-playing, 
   await settle()
   assert.ok(content.contains(b1), 'the same node')
   assert.ok(b1.classList.contains('is-playing'))
+})
+
+test('audio: with no seam, a badge plays the app\'s own clip route, never Merriam-Webster itself (§0.63 E116)', async () => {
+  const made = []
+  const saved = globalThis.Audio
+  globalThis.Audio = function Audio(url) { const a = fakeAudio(url); made.push(a); return a }
+  try {
+    const { content, call } = await started({ defaultAudio: true })
+    call.send('pron-data', { prons: { mate: MATE } })
+    await answer(call, 'a [[PRON word="mate" pos="noun"]]')
+    const [b] = inside(content, '.ex-round', '.pron-badge')
+    assert.equal(b.getAttribute('data-mp3'), MP3, 'the badge keeps the URL ai-service gave')
+    fire(b, 'click', { detail: 1 })
+    assert.equal(made.length, 1)
+    // main judges the MW URL and fetches it (electron-shell/confine.mjs clipSource)
+    assert.equal(made[0].url, 'app://cairn/mw-clip?src=' + encodeURIComponent(MP3))
+    assert.equal(made[0].played, 1)
+    assert.ok(b.classList.contains('is-playing'))
+    made[0].emit('ended')
+    assert.equal(b.classList.contains('is-playing'), false)
+  } finally {
+    globalThis.Audio = saved
+  }
 })
 
 test('audio: loading, failed and AI badges play nothing', async () => {

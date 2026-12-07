@@ -631,7 +631,11 @@ export function fileRowMenu(a: FileActions): MenuEntry[] {
 
 /** §0.55 E108 — an EPUB is a file row, but it has no text body to copy: its
  *  bytes are a ZIP container.  Offering `Copy file content` would read it
- *  through the note frame and fail with `notUtf8` every time. */
+ *  through the note frame and fail with `notUtf8` every time.
+ *
+ *  E112 — an ATTACHMENT (any file that is neither a note nor a book) takes
+ *  this menu too: command 8 refuses a non-note, and there is no command that
+ *  could open it in another app or reveal it (E14/E59, §9 E4). */
 export function bookRowMenu(a: EntryActions): MenuEntry[] {
   return entryRows(a)
 }
