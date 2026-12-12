@@ -129,7 +129,8 @@ emulation is not a rasterisation scale.
 - A LOCKED SCREEN invalidates graphics and memory numbers: report them as not taken, never disable
   the check to produce a figure.
 - Never `git add -A` / `git add .`: `.claude-session-active` and `.claude/` stay out of the repo.
-- Commit nothing unless asked. Never push.
+- When a change is done and its tests pass, commit it and push it to `main`, as usual. Every push to
+  `main` rebuilds and republishes the public `v1.0.0` release (§9 E5), so push finished, tested work.
 
 ---
 
