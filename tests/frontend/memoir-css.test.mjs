@@ -152,3 +152,27 @@ test('the page has exactly two scrollers, both inside #memoir where the bar rule
     ['.mm-scroll', 'overflow-y', 'auto'],
   ])
 })
+
+/* ── the not_general_american card ────────────────────────────────────────── */
+// ai-service's tenth category is a British or regional form: correct English,
+// so its card must not read as an error.  The card carries no category class,
+// so the pill is the hook.  electron-shell/memoir.test.mjs reads the painted
+// result in the engine.
+
+test('a not_general_american pill is amber, in its own capitals', () => {
+  const pill = rule('.mm-issue-cat.not_general_american')
+  assert.equal(pill.color, 'var(--text-warning)')
+  assert.equal(pill['border-color'], 'color-mix(in srgb, var(--text-warning) 35%, transparent)')
+  assert.equal(pill['text-transform'], 'none')
+})
+
+test('a not_general_american card\'s original is an amber box, not a red strike-through', () => {
+  const orig = rule('.mm-issue:has(.mm-issue-cat.not_general_american) .mm-orig')
+  assert.equal(orig.background, 'color-mix(in srgb, var(--text-warning) 12%, transparent)')
+  assert.equal(orig['border-color'], 'color-mix(in srgb, var(--text-warning) 25%, transparent)')
+  assert.equal(orig['text-decoration'], 'none')
+  // Every other card is still struck through in red.
+  const base = rule('.mm-issue-body .mm-orig')
+  assert.equal(base['text-decoration'], 'line-through')
+  assert.equal(base.background, 'color-mix(in srgb, var(--text-error) 12%, transparent)')
+})

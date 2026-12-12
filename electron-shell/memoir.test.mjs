@@ -240,9 +240,18 @@ test('Memoir — typing autosaves to disk and Check returns issues', {
  * feature or photograph a bar, so these legs drive the page over the
  * DevTools protocol.  `window.fetch` is stubbed for ai-service's origin before
  * Check is pressed: the checking state stays up while the stub is pending,
- * the stub's answer fills the drawer, and nothing reaches a billed route. */
+ * the stub's answer fills the drawer, and nothing reaches a billed route.
+ * The answer opens with SAMPLE, so the same run also reads how a
+ * `not_general_american` card paints beside two error cards. */
 
 const ISSUES = 24
+// ai-service's tenth category is a British or regional form: correct English,
+// only not General American, so its card must not read as an error.
+const SAMPLE = [
+  { category: 'spelling', original: 'recieve', suggestion: 'receive', reason: 'misspelled' },
+  { category: 'not_general_american', original: 'colour', suggestion: 'color', reason: 'British: General American drops the u' },
+  { category: 'grammar', original: 'go', suggestion: 'went', reason: 'past tense' },
+]
 
 async function runBars() {
   const app = await cdpLaunch({ files: { 'Agent/Memory.md': 'a memoir probe note\n' }, note: 'Agent/Memory.md' })
@@ -305,9 +314,10 @@ async function runBars() {
     const reduced = await motion('reduce')
     await send('Emulation.setEmulatedMedia', { features: [] })
 
-    // The stub's answer: enough cards to overflow the drawer.
+    // The stub's answer: SAMPLE, then enough cards to overflow the drawer.
     await evaluate(`(() => {
-      const issues = Array.from({ length: ${ISSUES} }, () =>
+      const sample = ${JSON.stringify(SAMPLE)}
+      const issues = Array.from({ length: ${ISSUES} }, (_, i) => sample[i] ??
         ({ category: 'grammar', original: 'go', suggestion: 'went', reason: 'past tense' }))
       window.__mm.release(new Response(JSON.stringify({ issues }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }))
@@ -315,6 +325,38 @@ async function runBars() {
     })()`)
     await until('the issue cards', `document.querySelectorAll('#mm-checkPanel .mm-issue').length === ${ISSUES}`)
     await frames()
+
+    // SAMPLE's cards as painted.  `innerText` applies `text-transform`; the
+    // expected colours are the page's own tokens, resolved in a probe span.
+    const cards = await evaluate(`(() => {
+      const host = document.getElementById('memoir')
+      const resolve = (prop, value) => {
+        const s = document.createElement('span')
+        s.style[prop] = value
+        host.appendChild(s)
+        const v = getComputedStyle(s)[prop]
+        s.remove()
+        return v
+      }
+      const tokens = {}
+      for (const t of ['warning', 'error', 'accent']) {
+        tokens[t] = resolve('color', 'var(--text-' + t + ')')
+        tokens[t + 'Wash'] = resolve('backgroundColor', 'color-mix(in srgb, var(--text-' + t + ') 12%, transparent)')
+      }
+      const read = Array.from(document.querySelectorAll('#mm-checkPanel .mm-issue'))
+        .slice(0, ${SAMPLE.length})
+        .map((card) => {
+          const pill = card.querySelector('.mm-issue-cat')
+          const orig = card.querySelector('.mm-orig')
+          const p = getComputedStyle(pill)
+          const o = getComputedStyle(orig)
+          return {
+            label: pill.innerText, color: p.color, transform: p.textTransform,
+            strike: o.textDecorationLine, wash: o.backgroundColor,
+          }
+        })
+      return { tokens, read }
+    })()`)
 
     // The width the bar takes out of the box: everything offsetWidth holds
     // that clientWidth does not, less the borders.
@@ -364,7 +406,7 @@ async function runBars() {
     const editor = await bar('#mm-editor')
     const editorPixels = await shoot(editor)
     const calls = await evaluate('window.__mm.calls.slice()')
-    return { normal, reduced, drawer, editor, pixels: { drawer: drawerPixels, editor: editorPixels }, calls }
+    return { normal, reduced, drawer, editor, pixels: { drawer: drawerPixels, editor: editorPixels }, calls, cards }
   } finally {
     await app.close()
   }
@@ -432,4 +474,22 @@ test('Memoir — the journal\'s thumb inset shows the page\'s own ground', { ski
   assert.notDeepEqual(b.pixels.editor.ground, b.pixels.drawer.ground,
     'the page and the drawer share a ground colour: ' + JSON.stringify(b.pixels))
   insetShowsGround('textarea#mm-editor (--bg-primary)', b.pixels.editor, b.editor)
+})
+
+test('Memoir — a not_general_american card is amber and unstruck; the error cards beside it are not', { skip: SKIP }, async () => {
+  const { cards: { tokens, read } } = await bars()
+  const at = ': ' + JSON.stringify({ tokens, read })
+  const [spelling, nga, grammar] = read
+  assert.equal(nga.label, 'not General American', 'the pill does not say so in words' + at)
+  assert.equal(nga.transform, 'none', 'the pill is set in capitals' + at)
+  assert.equal(nga.color, tokens.warning, 'the pill is not amber' + at)
+  assert.equal(nga.strike, 'none', 'the original is struck through like an error' + at)
+  assert.equal(nga.wash, tokens.warningWash, 'the original is not on an amber wash' + at)
+  // The controls keep the error look.
+  assert.deepEqual(spelling, {
+    label: 'SPELLING', color: tokens.error, transform: 'uppercase', strike: 'line-through', wash: tokens.errorWash,
+  }, 'the spelling card changed' + at)
+  assert.deepEqual(grammar, {
+    label: 'GRAMMAR', color: tokens.accent, transform: 'uppercase', strike: 'line-through', wash: tokens.errorWash,
+  }, 'the grammar card changed' + at)
 })

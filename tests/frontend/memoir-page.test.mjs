@@ -348,6 +348,52 @@ test('F48: the Check deadline outlasts a full-size check and still fires', async
   }
 })
 
+/* ai-service's tenth category, `not_general_american`, is a British or
+ * regional form: correct English, only not General American. Its pill says
+ * so in words (memoir.css keys the amber and the missing strike-through off
+ * the class, memoir-css.test.mjs); every other category still shows its own
+ * name. */
+test('a not_general_american pill reads "not General American"; the others keep their category', async () => {
+  const t = makeTransport()
+  const pane = globalThis.document.createElement('div')
+  const v = MO.mountMemoir(pane, {
+    path: 'Memoir.md',
+    transport: t,
+    onDirtyChanged: () => {},
+    onFirstCreate: () => {},
+    onError: () => {},
+  })
+  v.show()
+  await settle()
+  await settle()
+  const issues = [
+    { category: 'spelling', original: 'recieve', suggestion: 'receive', reason: 'misspelled' },
+    { category: 'not_general_american', original: 'colour', suggestion: 'color', reason: 'British: General American drops the u' },
+    { category: 'grammar', original: 'go', suggestion: 'went', reason: 'past tense' },
+  ]
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ issues }) })
+  try {
+    const btn = pane.descendants().find((e) => e.tagName === 'BUTTON' && e.id === 'mm-checkBtn')
+    assert.ok(btn, 'no Check button')
+    btn.dispatch('click', {})
+    for (let i = 0; i < 10 && btn.disabled; i += 1) await settle()
+    assert.equal(btn.disabled, false, 'Check never finished')
+    const cards = pane.descendants().filter((e) => e.classList.contains('mm-issue'))
+    const read = (card, cls) => card.descendants().find((e) => e.classList.contains(cls))
+    assert.deepEqual(cards.map((c) => {
+      const pill = read(c, 'mm-issue-cat')
+      return [pill.className, pill.textContent, read(c, 'mm-orig').textContent, read(c, 'mm-sugg').textContent]
+    }), [
+      ['mm-issue-cat spelling', 'spelling', 'recieve', 'receive'],
+      ['mm-issue-cat not_general_american', 'not General American', 'colour', 'color'],
+      ['mm-issue-cat grammar', 'grammar', 'go', 'went'],
+    ])
+  } finally {
+    delete globalThis.fetch
+    v.reset()
+  }
+})
+
 /* A right mousedown on selected journal text must not collapse it:
  * Chromium moves the caret as the mousedown's default action, so without the
  * guard the selection is gone by `contextmenu` time and Copy could never be

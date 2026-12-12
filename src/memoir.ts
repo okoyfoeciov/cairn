@@ -686,7 +686,11 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       const reason = String(it.reason ?? it.explanation ?? '').trim() || 'fix'
       const card = el('div', 'mm-issue')
       const head = el('div', 'mm-issue-head')
-      const tag = el('span', 'mm-issue-cat ' + cat, cat)
+      // ai-service's tenth category marks a British or regional American
+      // form: correct English, only not General American. Its pill says so in
+      // words, and memoir.css takes the error red off the card.
+      const label = cat === 'not_general_american' ? 'not General American' : cat
+      const tag = el('span', 'mm-issue-cat ' + cat, label)
       const num = el('span', '', '#' + (idx + 1))
       head.appendChild(tag)
       head.appendChild(num)
