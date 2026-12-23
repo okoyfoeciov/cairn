@@ -2,35 +2,15 @@
  * thread, starts another one when a dead disk holds that, and owns the close
  * handshake (CONTRACT §1.6), which must work even then. */
 
-import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { MessageChannel, Worker } from 'node:worker_threads'
 
-import type { UiPatch, VaultInfo, VaultState } from '../../src/ipc-types.ts'
-import { diskAnswers, probeDir, startAsking, within } from './disk-probe.ts'
+import type { UiPatch, VaultState } from '../../src/ipc-types.ts'
+import { CoreThread, vaultError } from './core-thread.ts'
+import type { OnEvent, Pending, TrashItem } from './core-thread.ts'
+import { diskAnswers, startAsking, within } from './disk-probe.ts'
 import { errorText } from './error.ts'
-import type { VaultErrorWire } from './error.ts'
 import { log } from './log.ts'
-import {
-  AT_WORK,
-  LOADING,
-  NO_PROGRAMS,
-  OS_THREAD,
-  SHARED_BYTES,
-  siblingUrl,
-  TRASH_SIGNAL,
-} from './protocol.ts'
-import type {
-  Call,
-  CoreInit,
-  FromCore,
-  ProbeReply,
-  ProbeRequest,
-  Reply,
-  ToCore,
-  TrashReply,
-  TrashRequest,
-} from './protocol.ts'
+import type { Call } from './protocol.ts'
 
 /** How long the page has to answer "flush and close" while nothing is being
  *  written. */
@@ -54,11 +34,6 @@ const IMPORT_ANSWER_MS = 30_000
 /** How long the core may wait for one answer, of a disk that is alive, while the
  *  user wants to get to another vault. A disk may have to start turning first. */
 const ONE_WAIT_MS = 15_000
-/** How long a vault folder on a dead disk may delay the list of vaults. */
-const DIR_PROBE_MS = 300
-
-/** `electron-shell/native.mjs` looks for this in front of a §1.5 error. */
-const VAULT_ERROR = 'cairn.VaultError:'
 
 /** Calls that change the vault. While one runs, the close waits for it. */
 const MUTATIONS = new Set([
@@ -81,197 +56,6 @@ const FREE_OF_THE_VAULT = new Set([
   'forgetVault',
 ])
 
-export interface StartOptions {
-  /** macOS's trash. Electron's `shell.trashItem` in the app. */
-  trashItem?: TrashItem
-  closeHardCapMs?: number
-  oneWaitMs?: number
-}
-
-type OnEvent = (event: string, payload: unknown) => void
-type TrashItem = (abs: string) => Promise<void>
-/** `stuck`: a thread did not end, so an orderly exit, which waits for every
- *  thread, could hang for as long as a dead disk does. */
-type OnQuit = (code: number, stuck: boolean) => void
-
-/** A call without an answer. */
-interface Pending extends Call {
-  resolve: (value: unknown) => void
-  reject: (e: Error) => void
-}
-
-const vaultError = (wire: VaultErrorWire): Error => new Error(VAULT_ERROR + JSON.stringify(wire))
-
-/* ── one thread ───────────────────────────────────────────────────────────── */
-
-/** The thread of the core, and the calls that it has not answered. */
-class CoreThread {
-  /** The vault it has open, or had last. */
-  root: string | undefined
-  /** The number of the last vault or tree that it told about. */
-  epoch: number
-  readonly #worker: Worker
-  readonly #shared = new SharedArrayBuffer(SHARED_BYTES)
-  readonly #flags = new Int32Array(this.#shared)
-  readonly #pending = new Map<number, Pending>()
-  readonly #onEvent: OnEvent
-  readonly #trashItem: TrashItem
-  readonly #trashPort: MessageChannel['port1']
-  #dead: Error | undefined
-  #wait: { number: string; since: number } | undefined
-
-  constructor(prefsPath: string | null, epoch: number, onEvent: OnEvent, trashItem: TrashItem) {
-    this.epoch = epoch
-    this.#onEvent = onEvent
-    this.#trashItem = trashItem
-    const { port1, port2 } = new MessageChannel()
-    this.#trashPort = port1
-    port1.unref()
-    const workerData: CoreInit = { prefsPath, epoch, shared: this.#shared, trashPort: port2 }
-    this.#worker = new Worker(siblingUrl('worker', import.meta.url), {
-      name: 'cairn-core',
-      workerData,
-      transferList: [port2],
-    })
-    this.#worker.on('message', (m: FromCore) => this.#receive(m))
-    this.#worker.on('error', (e: unknown) => this.#stopped(e))
-    this.#worker.on('exit', (code) => this.#stopped(new Error(`exit code ${code}`)))
-    /* The core never keeps the process alive by itself; a call in flight does. */
-    this.#worker.unref()
-  }
-
-  get loading(): boolean {
-    return Atomics.load(this.#flags, LOADING) === 1
-  }
-  set loading(on: boolean) {
-    Atomics.store(this.#flags, LOADING, on ? 1 : 0)
-  }
-
-  set mayStartPrograms(on: boolean) {
-    Atomics.store(this.#flags, NO_PROGRAMS, on ? 0 : 1)
-  }
-
-  get atWork(): Pending | undefined {
-    return this.#pending.get(Atomics.load(this.#flags, AT_WORK))
-  }
-
-  /** How long it has waited for one and the same answer, counted from the first
-   *  look. Linux numbers the waits of a thread; on macOS nobody can tell. */
-  msInOneWait(): number {
-    const now = performance.now()
-    const number = numberOfWaits(Atomics.load(this.#flags, OS_THREAD))
-    if (number === undefined) return 0
-    if (number !== this.#wait?.number) this.#wait = { number, since: now }
-    return now - this.#wait.since
-  }
-
-  waitsFor(call: Pending): boolean {
-    return this.#pending.has(call.id)
-  }
-
-  send(call: Pending): void {
-    if (this.#dead !== undefined) {
-      call.reject(this.#dead)
-      return
-    }
-    if (this.#pending.size === 0) this.#worker.ref()
-    this.#pending.set(call.id, call)
-    const { id, method, args } = call
-    try {
-      this.#post({ id, method, args })
-    } catch (e) {
-      this.#settle(id)
-      call.reject(e as Error)
-    }
-  }
-
-  /** Nothing more is heard from it, and it does nothing more. Settles when it has
-   *  ended: a system call cannot be broken off, so on a dead disk that is when
-   *  the disk answers. */
-  async end(): Promise<void> {
-    this.#dead = new Error('cairn: this thread was ended')
-    const ended = this.#worker.terminate()
-    /* After terminate(), which makes the process wait for the thread again. */
-    this.#worker.unref()
-    await ended
-  }
-
-  /** The calls without an answer, which are somebody else's now. */
-  takeCalls(): Pending[] {
-    const left = [...this.#pending.values()]
-    this.#pending.clear()
-    return left
-  }
-
-  #settle(id: number): Pending | undefined {
-    const p = this.#pending.get(id)
-    this.#pending.delete(id)
-    if (this.#pending.size === 0) this.#worker.unref()
-    return p
-  }
-
-  #receive(m: FromCore): void {
-    if (this.#dead !== undefined) return
-    if ('event' in m) {
-      const { root, epoch } = m.payload as Partial<VaultInfo>
-      if (m.event === 'nc://vault-opened') this.root = root
-      this.epoch = epoch ?? this.epoch
-      this.#onEvent(m.event, m.payload)
-    } else if ('trash' in m) void this.#trash(m)
-    else if ('probe' in m) void this.#probe(m)
-    else this.#answered(m)
-  }
-
-  async #probe({ probe, request }: ProbeRequest): Promise<void> {
-    const reply: ProbeReply = { request, found: await probeDir(probe, DIR_PROBE_MS) }
-    this.#post(reply)
-  }
-
-  #post(message: ToCore): void {
-    this.#worker.postMessage(message)
-  }
-
-  #answered(r: Reply): void {
-    const p = this.#settle(r.id)
-    if (p === undefined) return
-    if (r.ok) p.resolve(r.value instanceof Uint8Array ? asBuffer(r.value) : r.value)
-    else if (r.vault !== undefined) p.reject(vaultError(r.vault))
-    else p.reject(Object.assign(new Error(r.message), r.code && { code: r.code }))
-  }
-
-  async #trash({ trash, request }: TrashRequest): Promise<void> {
-    const reply: TrashReply = { request, error: null }
-    try {
-      await this.#trashItem(trash)
-    } catch (e) {
-      reply.error = errorText(e)
-    }
-    this.#trashPort.postMessage(reply)
-    Atomics.add(this.#flags, TRASH_SIGNAL, 1)
-    Atomics.notify(this.#flags, TRASH_SIGNAL)
-  }
-
-  #stopped(why: unknown): void {
-    if (this.#dead !== undefined) return
-    const text = errorText(why)
-    this.#dead = new Error(`cairn: the vault core stopped (${text})`)
-    log(`the vault core stopped: ${text}`)
-    for (const p of this.#pending.values()) p.reject(this.#dead)
-    this.#pending.clear()
-  }
-}
-
-/** `undefined` when it is not waiting, or when this system cannot tell. */
-function numberOfWaits(thread: number): string | undefined {
-  try {
-    const status = readFileSync(`/proc/self/task/${thread}/status`, 'utf8')
-    if (/^State:\tR/m.test(status)) return undefined
-    return /^voluntary_ctxt_switches:\t(\d+)$/m.exec(status)?.[1]
-  } catch {
-    return undefined
-  }
-}
-
 /** A patch for the vault that is lost is dropped by the next thread, which has no
  *  vault open; what it says about the window is kept. */
 function canDoWithout(root: string, { method, args }: Call): boolean {
@@ -279,12 +63,16 @@ function canDoWithout(root: string, { method, args }: Call): boolean {
   return FREE_OF_THE_VAULT.has(method) || method === 'saveUiState'
 }
 
-/** `ipcMain` and `native.mjs` want a Buffer over exactly its own memory. */
-function asBuffer(u8: Uint8Array): Buffer {
-  return Buffer.from(u8.buffer as ArrayBuffer, u8.byteOffset, u8.byteLength)
+export interface StartOptions {
+  /** macOS's trash. Electron's `shell.trashItem` in the app. */
+  trashItem?: TrashItem
+  closeHardCapMs?: number
+  oneWaitMs?: number
 }
 
-/* ── the client ───────────────────────────────────────────────────────────── */
+/** `stuck`: a thread did not end, so an orderly exit, which waits for every
+ *  thread, could hang for as long as a dead disk does. */
+type OnQuit = (code: number, stuck: boolean) => void
 
 class CoreClient {
   readonly #startThread: (epoch: number) => CoreThread
