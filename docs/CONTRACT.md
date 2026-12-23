@@ -2162,8 +2162,8 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   lookups are `src/explain-thread.ts` (03); `src/explain-render.ts` (03, comart's renderer as DOM
   building: no HTML string, and model text only as Text nodes, §6.1); `src/bookpick.ts` (03, pure:
   the word, the sentences, the passage); `src/booktext.ts` (03, the book's text and its offsets,
-  shared with find); `src/reader.ts` (03, picking and the close rules; it
-  imports the panel's types only); `src/main.ts` (01, binds `mountExplain` to the base, the height
+  shared with find); `src/reader-pick.ts` (03, picking and the close rules; it
+  imports the panel's types only); `src/reader.ts` (03, mounts it and orders Esc); `src/main.ts` (01, binds `mountExplain` to the base, the height
   and `open_external`); `src/styles/explain.css` and `src/styles/fonts/Lora{,-Italic}[wght].ttf`
   (03); `core/src/prefs.rs` (02, `explain_h`); `src/state.ts`, `src/ipc.d.ts` and `src/globals.d.ts`
   (`explainH` and the two page globals); `electron-shell/app-main.mjs`, `preload.cjs` and
@@ -2344,7 +2344,7 @@ the stream, the error lines, the badges, the follow-up and the close rules.
   is forwarded to the half under the pointer (in one panel, to the left thread). A drill-down is
   blocked while a pick is staged. A book pick on a band that holds an answer costs nothing until it
   is placed, and a newer pick or Esc drops it for free.
-- **The reader's marks** (`src/reader.ts`). It keeps `shown`, the last pick the band started or
+- **The reader's marks** (`src/reader-pick.ts`). It keeps `shown`, the last pick the band started or
   placed, and `staged`, a pick waiting for a half. The mark paints `staged ?? shown`. A drag paints
   its own words until it ends; a drag that lost its release paints `staged ?? shown` again.
   `onPlaced` makes the staged pick the shown one. `onClosed` and find's painting clear both. The
@@ -2389,7 +2389,7 @@ the stream, the error lines, the badges, the follow-up and the close rules.
   root, the grip and the height, the layout, the staged pick and its overlay, focus, the gestures,
   the audio, the swallow and the two window listeners. NEW `src/explain-thread.ts` is one half: its
   column, its state and its I/O, and no listener. `src/explain-render.ts` is unchanged and holds no
-  listener. `src/explain-types.ts` holds the seam, `src/reader.ts` the staged mark and the Esc
+  listener. `src/explain-types.ts` holds the seam, `src/reader-pick.ts` the staged mark and the Esc
   layer, and `src/styles/explain.css` the width and the split. There is no new IPC command (the
   table stays at 29), no new npm dependency, no new `state.json` field (one `explain_h` for both
   halves) and no vault write (G8).
@@ -4896,8 +4896,9 @@ src/secrets.ts           03  secret notes
 src/memoir.ts            03  the Memoir tab
 src/draft.ts             03  E117: sends the unsaved text to main, spaced by what a send costs
 src/epub.ts              02  the EPUB container, OPF/spine/TOC and image headers
-src/reader.ts            03  the EPUB reader surface: open and close, position, find, and the word pick (E109)
+src/reader.ts            03  the EPUB reader surface: open and close, the bookmark, pictures, find's scrolling, keys
 src/reader-render.ts     03  the EPUB reader's sanitising renderer: the allow-list, ids and pictures
+src/reader-pick.ts       03  E109/E110's picking: hit-test, drag, marks, the staged pick, the close rules
 src/reader-marks.ts      03  find in the book: its searchable text and the marks painted on it
 src/booktext.ts          03  a rendered chapter as one string and the way back to the DOM; read by find and the word pick
 src/find.ts              03  the find bar, shared by the note viewer and the reader

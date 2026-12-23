@@ -4,7 +4,7 @@
  * and §0.57 E110 — the band's two halves (comart's §3h split).
  *
  * The seam between the two halves of the feature, and nothing else:
- *   · `reader.ts` picks the word(s) in the book and assembles the passage;
+ *   · `reader-pick.ts` picks the word(s) in the book and assembles the passage;
  *   · `explain.ts` owns the bottom panel — it asks ai-service, streams the
  *     answer, draws the Merriam-Webster badges and handles follow-ups.
  * `main.ts` binds the shell-side values (ai-service origin, the persisted
