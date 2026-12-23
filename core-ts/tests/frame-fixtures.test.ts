@@ -5,7 +5,7 @@
  * does today would turn a regression into a new fixture. */
 
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -25,6 +25,14 @@ const OUT =
   fileURLToPath(new URL('../../tests/fixtures/frames', import.meta.url))
 
 const BOM = Buffer.from([0xef, 0xbb, 0xbf])
+
+/** Renamed into place: `npm test` runs the suite that reads these files at the
+ *  same time, and it must never see half of one. */
+function put(name: string, content: string | Uint8Array): void {
+  const part = join(OUT, `${name}.${process.pid}`)
+  writeFileSync(part, content)
+  renameSync(part, join(OUT, name))
+}
 
 /** `unit` repeated while a whole one still fits, then filled to exactly `bytes`
  *  with a one-byte character and a final newline, so no character is split. */
@@ -91,9 +99,9 @@ test('emit frame fixtures', () => {
     assert.equal(got.flags, flags, `${name}: flags`)
     assert.equal(got.text, seen.toString(), `${name}: content`)
 
-    writeFileSync(join(OUT, `${name}.frame`), frame)
-    writeFileSync(join(OUT, `${name}.src`), raw)
-    writeFileSync(join(OUT, `${name}.flags`), String(flags))
+    put(`${name}.frame`, frame)
+    put(`${name}.src`, raw)
+    put(`${name}.flags`, String(flags))
   }
 
   const written = readdirSync(OUT).filter((f) => f.endsWith('.frame'))
