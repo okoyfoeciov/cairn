@@ -943,6 +943,18 @@ test('threads are kept for the next request, and ended when none comes', async (
   await hasty.dispose()
 })
 
+test('the thread that opens a result runs before the first click on one', async () => {
+  const notes = fixture({ 'a.md': 'zzqneedle\n' })
+  const real = countedWorker('early')
+  const e = new Search({ workerUrl: real.url })
+  await run(notes, 'zzqneedle', { on: e })
+  await sleep(200)
+  assert.equal(real.count(), SEARCH_THREADS + 1)
+  assert.equal((await e.expand(join(notes.root, 'a.md'), 'zzqneedle')).length, 1)
+  assert.equal(real.count(), SEARCH_THREADS + 1)
+  await e.dispose()
+})
+
 test('a thread is not idle while it works, however long that takes', async () => {
   const { root } = fixture({ 'long.md': `${noise(600, 1000)}zzqneedle\n`, 'short.md': 'zzqneedle\n' })
   const idleMs = 30
@@ -963,7 +975,8 @@ test('a thread that stops when it is told to is kept', async () => {
   const { done } = await run(big, SLOW, { on: e })
   assert.ok(done.elapsedMs > STOP_GRACE_MS, `${done.elapsedMs} ms`)
   assert.equal(done.scanned, 600)
-  assert.equal(real.count(), SEARCH_THREADS)
+  /* And the one that opens results. */
+  assert.equal(real.count(), SEARCH_THREADS + 1)
   await e.dispose()
 })
 

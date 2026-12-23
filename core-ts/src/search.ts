@@ -36,6 +36,9 @@ export const BATCH_MAX_GROUPS = 8
 export const BATCH_MAX_BYTES = 6000
 /** How long the threads wait for the next search. */
 const IDLE_MS = 30_000
+/** The same for the one that opens a result: a list can be read for long, and a
+ *  click on it must not wait for a thread to start. */
+const EXPAND_IDLE_MS = 10 * 60_000
 
 type Emit = (message: SearchMsg) => void
 type Rank = FileGroup['rank']
@@ -213,11 +216,11 @@ export class Search {
 
   constructor({
     workerUrl = siblingUrl('search-worker', import.meta.url),
-    idleMs = IDLE_MS,
+    idleMs,
   }: { workerUrl?: URL; idleMs?: number } = {}) {
-    const newThread = (): SearchThread => new SearchThread(workerUrl, idleMs)
-    this.#threads = Array.from({ length: SEARCH_THREADS }, newThread)
-    this.#expander = newThread()
+    const newThread = (ms: number): SearchThread => new SearchThread(workerUrl, idleMs ?? ms)
+    this.#threads = Array.from({ length: SEARCH_THREADS }, () => newThread(IDLE_MS))
+    this.#expander = newThread(EXPAND_IDLE_MS)
   }
 
   /** The newest number the page has given. */
@@ -308,7 +311,7 @@ export class Search {
     if (needleLength(parsed) < MIN_CONTENT_QUERY_CHARS) return job.sendComplete(smartCase, t0)
 
     /* Their start is hidden in the wait. */
-    for (const thread of this.#threads) thread.warm()
+    for (const thread of [...this.#threads, this.#expander]) thread.warm()
     await sleep(CONTENT_DEBOUNCE_MS, undefined, { signal: job.over }).catch(() => {})
     if (job.cancelled) return job.sendComplete(smartCase, t0)
 
