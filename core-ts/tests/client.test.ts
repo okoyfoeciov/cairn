@@ -27,7 +27,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { MessageChannel } from 'node:worker_threads'
 import type { Worker, WorkerOptions } from 'node:worker_threads'
 
-import type { SearchMsg, VaultInfo, VaultState } from '../../src/ipc.d'
+import type { SearchMsg, VaultInfo, VaultState } from '../../src/ipc-types.ts'
 import { CLOSE_DEADLINE_MS, LAST_FLUSH_MS } from '../src/client.ts'
 import type { StartOptions } from '../src/client.ts'
 import type { VaultErrorWire } from '../src/error.ts'

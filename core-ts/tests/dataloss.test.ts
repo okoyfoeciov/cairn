@@ -31,7 +31,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import ts from 'typescript'
 
-import type { RenameResult, VaultInfo, WriteReceipt } from '../../src/ipc.d'
+import type { RenameResult, VaultInfo, WriteReceipt } from '../../src/ipc-types.ts'
 import { seams as saveSeams } from '../src/atomic-write.ts'
 import * as client from '../src/client.ts'
 import { Core } from '../src/core.ts'

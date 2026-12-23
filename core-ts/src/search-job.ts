@@ -1,6 +1,6 @@
 /* What a search (`search.ts`) and its threads (`search-worker.ts`) share. */
 
-import type { Snippet } from '../../src/ipc.d'
+import type { Snippet } from '../../src/ipc-types.ts'
 
 /** Notes that a thread takes at a time. */
 export const CHUNK = 32

@@ -18,7 +18,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import type { EpubBookmark, UiPatch } from '../../src/ipc.d'
+import type { EpubBookmark, UiPatch } from '../../src/ipc-types.ts'
 import { VaultError } from '../src/error.ts'
 import {
   applyPatch,

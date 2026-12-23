@@ -26,7 +26,7 @@ import {
 import type { BigIntStats } from 'node:fs'
 import { basename, dirname } from 'node:path'
 
-import type { WriteReceipt } from '../../src/ipc.d'
+import type { WriteReceipt } from '../../src/ipc-types.ts'
 import { inFolder, isUnchanged } from './copy-file.ts'
 import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
 import { MAX_NOTE_BYTES, denormalise } from './note-frame.ts'

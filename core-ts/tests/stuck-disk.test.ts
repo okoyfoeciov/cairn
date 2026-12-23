@@ -26,7 +26,7 @@ import { after, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Worker, WorkerOptions } from 'node:worker_threads'
 
-import type { RecentVault, VaultInfo } from '../../src/ipc.d'
+import type { RecentVault, VaultInfo } from '../../src/ipc-types.ts'
 import { DISK_ANSWER_MS } from '../src/client.ts'
 import type { StartOptions } from '../src/client.ts'
 import { diskAnswers, probeDir } from '../src/disk-probe.ts'

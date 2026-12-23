@@ -23,7 +23,7 @@ import { runInNewContext } from 'node:vm'
 
 import { build } from 'esbuild'
 
-import type { FileGroup, SearchMsg, Snippet } from '../../src/ipc.d'
+import type { FileGroup, SearchMsg, Snippet } from '../../src/ipc-types.ts'
 import { baseName, displayName } from '../src/path.ts'
 import { MAX_TOKENS } from '../src/query.ts'
 import {

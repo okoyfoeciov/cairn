@@ -4,7 +4,7 @@
 import { closeSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
-import type { VaultInfo } from '../../src/ipc.d'
+import type { VaultInfo } from '../../src/ipc-types.ts'
 import { openRegular } from './read.ts'
 import { sweepTemps, walkVault } from './scan.ts'
 import { readSecretVerdict } from './secret-head.ts'

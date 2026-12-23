@@ -4,18 +4,10 @@
 import { constants } from 'node:os'
 import { getSystemErrorMap } from 'node:util'
 
-export type VaultErrorWire =
-  | { kind: 'notFound'; path: string }
-  | { kind: 'alreadyExists'; path: string }
-  | { kind: 'notADirectory'; path: string }
-  | { kind: 'notUtf8'; path: string }
-  | { kind: 'tooLarge'; path: string; bytes: number; limit: number }
-  | { kind: 'invalidName'; name: string; reason: string }
-  | { kind: 'invalidPath'; path: string; reason: string }
-  | { kind: 'conflict'; path: string; diskMtimeMs: number }
-  | { kind: 'trashUnavailable'; path: string; message: string }
-  | { kind: 'originalLeft'; path: string; message: string }
-  | { kind: 'io'; path: string; code: number; message: string }
+import type { VaultError as PageError } from '../../src/ipc-types.ts'
+
+/** The page's type without the two kinds that nothing here raises. */
+export type VaultErrorWire = Exclude<PageError, { kind: 'noVault' | 'cancelled' }>
 
 export type VaultErrorKind = VaultErrorWire['kind']
 

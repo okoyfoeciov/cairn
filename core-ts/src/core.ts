@@ -17,7 +17,7 @@ import type {
   VaultInfo,
   VaultState,
   WriteReceipt,
-} from '../../src/ipc.d'
+} from '../../src/ipc-types.ts'
 import { writeNote } from './atomic-write.ts'
 import type { DirProbe } from './disk-probe.ts'
 import {

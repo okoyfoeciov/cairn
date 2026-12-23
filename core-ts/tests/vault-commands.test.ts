@@ -30,7 +30,7 @@ import { after, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import type { SearchMsg, VaultInfo, VaultState } from '../../src/ipc.d'
+import type { SearchMsg, VaultInfo, VaultState } from '../../src/ipc-types.ts'
 import * as client from '../src/client.ts'
 import { Core } from '../src/core.ts'
 import type { CoreHost } from '../src/core.ts'

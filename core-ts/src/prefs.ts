@@ -24,7 +24,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
-import type { EpubBookmark, UiPatch } from '../../src/ipc.d'
+import type { EpubBookmark, UiPatch } from '../../src/ipc-types.ts'
 import { atomicWrite } from './atomic-write.ts'
 import { errnoName, VaultError } from './error.ts'
 import { compareUtf8 } from './path.ts'

@@ -5,7 +5,7 @@ import { readlinkSync } from 'node:fs'
 import { basename } from 'node:path'
 import { parentPort, receiveMessageOnPort, workerData } from 'node:worker_threads'
 
-import type { UiPatch } from '../../src/ipc.d'
+import type { UiPatch } from '../../src/ipc-types.ts'
 import { Core } from './core.ts'
 import type { DirProbe } from './disk-probe.ts'
 import { VaultError } from './error.ts'

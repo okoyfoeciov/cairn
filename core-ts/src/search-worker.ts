@@ -3,7 +3,7 @@
 
 import { parentPort } from 'node:worker_threads'
 
-import type { Snippet } from '../../src/ipc.d'
+import type { Snippet } from '../../src/ipc-types.ts'
 import { buildMatchers, parseQuery } from './query.ts'
 import type { ForQuery } from './query.ts'
 import { Stopped } from './regex-machine.ts'

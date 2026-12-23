@@ -1,16 +1,12 @@
 /**
- * src/ipc.d.ts
- * Owner: 02.  Spec: CONTRACT.md §1.5 — NORMATIVE, and it MUST MATCH RUST
- * EXACTLY.  The block below is TRANSCRIBED from §1.5, not paraphrased.
+ * src/ipc-types.ts
+ * Owner: 02.  Spec: CONTRACT.md §1.5 — NORMATIVE.  The block below is TRANSCRIBED
+ * from §1.5, not paraphrased.  The page and the vault core (`core-ts/`) both take
+ * the wire types from here, so there is no second copy to keep in step.
  *
  * TWO RULES THAT ARE EASY TO GET WRONG AND EXPENSIVE TO FIX LATER:
  *   1. CASING (§1.1, X13).  EVERY type that crosses the IPC is camelCase on the
- *      wire, errors included.  The Rust mirrors all carry
- *      `#[serde(rename_all = "camelCase")]`, and VaultError additionally carries
- *      `rename_all_fields = "camelCase"` — that second attribute is what makes
- *      `disk_mtime_ms` arrive as `diskMtimeMs`.  There is no snake_case field
- *      anywhere in this file.  `NoteRead { mtimeMs }` sitting beside
- *      `WriteReceipt { mtime_ms }` on one save path was the defect this closed.
+ *      wire, errors included.  There is no snake_case field anywhere in this file.
  *   2. TWO INDEX SPACES (§4.2, X14).  `FileGroup.id` indexes
  *      `VaultSnapshot.files`, which is the FILES-ONLY space.  That is NOT the
  *      TreeBlob node index space, which also contains directories.  `id` is
@@ -21,23 +17,20 @@
  * The frontend switches on `VaultError.kind` and MUST NOT parse `message`,
  * which is OS-localised.
  *
- * NOTE ON `SortMode`.  §1.5 declares it `const enum` and it is transcribed as
- * one.  Under this repo's `isolatedModules` an ambient const enum may be
- * DECLARED but its members may not be READ at runtime, so nothing in the app
- * writes `SortMode.NameAsc`; the wire value is the `u8`.  §0.12 E14 deleted the
- * sort MENU (and `SORT_LABELS` with it) — the four orders still exist on the
- * wire and command 7 is still live, but the frontend only ever sends 0.
+ * NOTE ON `SortMode`.  §1.5 declares it `const enum`.  Here it is a `declare`d
+ * one, because node runs `core-ts/` by erasing its types and an enum with a value
+ * cannot be erased.  So its members may not be READ at runtime and nothing in the
+ * app writes `SortMode.NameAsc`; the wire value is the number.  There is no sort
+ * MENU (§0.12 E14) — the four orders exist on the wire and command 7 is live, but
+ * the frontend only ever sends 0.
  */
 
 /** Vault-relative, '/'-separated, no leading slash. "" is the vault root. Notes keep ".md". */
 export type VaultPath = string;
 
-/** Wire value is the u8. The named members exist for readability only; since
+/** The wire value is the number. The named members exist for readability only; since
     §0.12 E14 pinned sorting to file name A-Z, `NameAsc` is the only one sent. */
-export const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc = 3 }
-
-/* CASING: every type in this file is camelCase on the wire (§1.1). The Rust mirrors all carry
-   #[serde(rename_all = "camelCase")]. There is no snake_case field anywhere below. */
+export declare const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc = 3 }
 
 export interface VaultInfo {
   root: string;              // absolute, for the vault-switcher button
@@ -48,14 +41,14 @@ export interface VaultInfo {
   epoch: number;             // matches the blob header
   lastNote: VaultPath | null;
   /** §7.6, errata 3 Z2. The persisted expansion set for THIS vault, folders only, already
-   *  truncated to 2000 and already sanitised by Rust. `[]` when nothing was persisted.
+   *  truncated to 2000 and already sanitised by the core. `[]` when nothing was persisted.
    *  THIS IS THE READ PATH for what `UiPatch.expanded` writes. */
   expanded: VaultPath[];
   /** §7.6, errata 3 Z2. The persisted sidebar scroll offset for THIS vault. Finite and >= 0;
    *  `0` when nothing was persisted. THE READ PATH for what `UiPatch.scrollTop` writes. */
   scrollTop: number;
   /** §0.55 E108. Per-book reading positions, keyed by vault-relative EPUB path.
-   *  Already sanitised by Rust. THE READ PATH for what `UiPatch.bookmarks` writes. */
+   *  Already sanitised by the core. THE READ PATH for what `UiPatch.bookmarks` writes. */
   bookmarks: Record<VaultPath, EpubBookmark>;
   watching: boolean;         // false => the watcher-degraded banner is showing (§0.12 E14)
   truncated: boolean;        // the 50,000-node cap was hit (nodes only; depth is banner-only, §3.3)
@@ -94,13 +87,13 @@ export interface EpubBookmark {
 export interface UiPatch {
   win?: { w: number; h: number; x: number; y: number; max: boolean };
   /** §0.7 E9.  The sidebar width in px, GLOBAL like `win` and not per-vault.
-   *  Written on release of the resize drag; M60's deletion of `sidebar_w` is
-   *  struck. Rust clamps it on read, so a hand-edited state.json cannot ship a
-   *  0px or a 90,000px sidebar. */
+   *  Written on release of the resize drag. The core drops a value outside
+   *  [120, 4000], also on read, so a hand-edited state.json cannot ship a 0px or a
+   *  90,000px sidebar. */
   sidebarW?: number;
   /** §0.56 E109.  The reader's explanation panel height in px, GLOBAL like
    *  `sidebarW`.  Written when the grip or its arrow keys change the chosen
-   *  height.  Rust refuses a value outside [140, 4000] on write and drops one
+   *  height.  The core refuses a value outside [140, 4000] on write and drops one
    *  on read; it never clamps. */
   explainH?: number;
   lastNote?: VaultPath | null;

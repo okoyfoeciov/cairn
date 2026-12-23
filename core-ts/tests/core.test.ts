@@ -27,7 +27,7 @@ import { after, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import type { SearchMsg, VaultInfo } from '../../src/ipc.d'
+import type { SearchMsg, VaultInfo } from '../../src/ipc-types.ts'
 import { seams as writeSeams } from '../src/atomic-write.ts'
 import { Core } from '../src/core.ts'
 import { probeDir } from '../src/disk-probe.ts'

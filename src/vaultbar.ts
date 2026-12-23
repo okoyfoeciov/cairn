@@ -53,7 +53,7 @@
 import { openMenu, closeMenu, type MenuEntry } from './menu'
 
 /** §1.5 `VaultInfo`, narrowed to what this bar renders.  The full type is
- *  ipc.d.ts's (owner 02); this file states only the fields it reads so it does
+ *  ipc-types.ts's (owner 02); this file states only the fields it reads so it does
  *  not have to wait on that file to compile, and structural typing makes the
  *  real `VaultInfo` assignable to it unchanged. */
 export interface VaultBarInfo {

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { MessageChannel, Worker } from 'node:worker_threads'
 
-import type { UiPatch, VaultInfo, VaultState } from '../../src/ipc.d'
+import type { UiPatch, VaultInfo, VaultState } from '../../src/ipc-types.ts'
 import { diskAnswers, probeDir, startAsking, within } from './disk-probe.ts'
 import type { VaultErrorWire } from './error.ts'
 import {

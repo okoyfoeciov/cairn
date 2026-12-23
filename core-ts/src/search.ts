@@ -7,7 +7,7 @@
 
 import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises'
 
-import type { FileGroup, SearchMsg, Snippet } from '../../src/ipc.d'
+import type { FileGroup, SearchMsg, Snippet } from '../../src/ipc-types.ts'
 import { baseName, displayName } from './path.ts'
 import { siblingUrl } from './protocol.ts'
 import { compileQuery, needleLength, parseQuery, smartCaseEngaged, trimQuery } from './query.ts'

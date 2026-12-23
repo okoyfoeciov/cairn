@@ -23,7 +23,7 @@
  * ===========================================================================
  * THE WIRE TYPES AND THE TRANSPORT SEAM
  * ===========================================================================
- * §1.5's types come from `./ipc` (declared in `src/ipc.d.ts`, re-exported by
+ * §1.5's types come from `./ipc` (declared in `src/ipc-types.ts`, re-exported by
  * `src/ipc.ts`), which is the app's only module allowed to talk to the shell.
  * `SearchDeps` is the seam to the four things this panel cannot reach on its
  * own, and `main.ts` passes them in at boot.
