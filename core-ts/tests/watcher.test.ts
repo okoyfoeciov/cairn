@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import {
+import fs, {
   appendFileSync,
   chmodSync,
   cpSync,
@@ -21,21 +21,26 @@ import {
 } from 'node:fs'
 import type { BigIntStats, FSWatcher } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
-import { canonicalRoot, createFolder, createNote, renameEntry } from '../src/entries.ts'
+import {
+  canonicalRoot,
+  createFolder,
+  createNote,
+  deleteEntry,
+  renameEntry,
+} from '../src/entries.ts'
 import { walkVault } from '../src/scan.ts'
 import { lstatOrUndefined, SelfWrites } from '../src/self-writes.ts'
 import {
-  Batch,
   DEBOUNCE_MS,
   degradeHint,
   MAX_ACCUM_MS,
-  MAX_DIRTY,
+  ROOT_CHECK_MS,
   rootId,
   rootIsGone,
   seams,
@@ -43,6 +48,7 @@ import {
   WatchStartError,
 } from '../src/watcher.ts'
 import type { WatchEvent } from '../src/watcher.ts'
+import { patchBuiltin } from './patch-builtin.ts'
 
 const onLinux = process.platform === 'linux'
 const isRoot = process.getuid?.() === 0
@@ -63,18 +69,23 @@ class Watched {
   readonly events: WatchEvent[] = []
   readonly watcher: VaultWatcher
 
-  constructor(t: TestContext, root: string, selfWrites = new SelfWrites()) {
-    this.watcher = VaultWatcher.start(root, selfWrites, (ev) => this.events.push(ev))
+  constructor(
+    t: TestContext,
+    root: string,
+    selfWrites = new SelfWrites(),
+    openNote?: () => string | null
+  ) {
+    this.watcher = VaultWatcher.start(root, selfWrites, (ev) => this.events.push(ev), openNote)
     t.after(() => this.watcher.close())
   }
   get flushes(): Flush[] {
     return this.events.filter((ev) => ev.kind === 'flush')
   }
-  get dirs(): string[] {
-    return this.flushes.flatMap((f) => f.dirs)
-  }
   get hits(): Flush['contentHits'] {
     return this.flushes.flatMap((f) => f.contentHits)
+  }
+  get hitPaths(): string[] {
+    return this.hits.map((h) => h.abs).sort()
   }
   get lost(): string | undefined {
     return this.events.find((ev) => ev.kind === 'vaultLost')?.path
@@ -85,6 +96,9 @@ class Watched {
       if (performance.now() > end) assert.fail(`${what}: ${JSON.stringify(this.events)}`)
       await sleep(10)
     }
+  }
+  untilFlush(what: string): Promise<void> {
+    return this.until(what, () => this.flushes.length > 0)
   }
   /** What is said within `ms`, and nothing from before. */
   async during(ms: number): Promise<void> {
@@ -102,48 +116,6 @@ function saveAsOurs(dest: string, text: string, selfWrites: SelfWrites): void {
   selfWrites.recordExisting(dest, st)
   renameSync(tmp, dest)
 }
-
-/* ── a batch ──────────────────────────────────────────────────────────────── */
-
-test('dirty folders are listed once, and a full list means everything', () => {
-  const batch = new Batch()
-  assert.ok(batch.isEmpty)
-  batch.addDir('/v/A')
-  batch.addDir('/v/A')
-  assert.deepEqual(batch.toEvent().dirs, ['/v/A'])
-  assert.equal(batch.toEvent().fullRescan, false)
-  for (let i = 1; i < MAX_DIRTY; i++) batch.addDir(`/v/d${i}`)
-  assert.equal(batch.toEvent().dirs.length, MAX_DIRTY)
-  assert.equal(batch.toEvent().fullRescan, false)
-  batch.addDir('/v/one-more')
-  assert.deepEqual(batch.toEvent(), {
-    kind: 'flush',
-    contentHits: [],
-    fullRescan: true,
-    dirs: [],
-  })
-  batch.addDir('/v/later')
-  assert.deepEqual(batch.toEvent().dirs, [], 'a full rescan carries no list')
-})
-
-/* The hits are what tells the page that its open note changed. */
-test('content hits survive overflow and the incoming one is dropped', () => {
-  const batch = new Batch()
-  const hit = (n: number) => ({ abs: `/v/n${n}.md`, mtimeMs: 1_000 + n, size: n })
-  batch.addHit(hit(0))
-  batch.addHit({ abs: '/v/n0.md', mtimeMs: 9_999, size: 7 })
-  assert.equal(batch.toEvent().contentHits.length, 1)
-  for (let i = 1; i < MAX_DIRTY; i++) batch.addHit(hit(i))
-  assert.equal(batch.toEvent().fullRescan, false)
-  for (let i = MAX_DIRTY; i < MAX_DIRTY + 5; i++) batch.addHit(hit(i))
-
-  const { contentHits, fullRescan } = batch.toEvent()
-  assert.equal(fullRescan, true)
-  assert.equal(contentHits.length, MAX_DIRTY)
-  assert.deepEqual(contentHits[0], { abs: '/v/n0.md', mtimeMs: 9_999, size: 7 })
-  batch.addHit({ abs: '/v/n3.md', mtimeMs: 5, size: 5 })
-  assert.equal(batch.toEvent().contentHits[3]?.mtimeMs, 5, 'a known path is still renewed')
-})
 
 /* ── the root's identity ──────────────────────────────────────────────────── */
 
@@ -216,11 +188,38 @@ describe('live', { concurrency: true }, () => {
 
     writeFileSync(join(root, 'Made/x.md'), 'x')
     writeFileSync(join(root, 'New/Deep/a.md'), 'changed outside\n')
-    await w.until('both folders are watched', () => w.dirs.includes(join(root, 'Made')))
-    assert.deepEqual(
-      w.hits.map((h) => h.abs).sort(),
-      [join(root, 'Made/x.md'), join(root, 'New/Deep/a.md')]
-    )
+    await w.until('both folders are watched', () => w.hits.length >= 2)
+    assert.deepEqual(w.hitPaths, [join(root, 'Made/x.md'), join(root, 'New/Deep/a.md')])
+  })
+
+  test('what another program does with something we made is reported, every time', async (t) => {
+    const base = tempDir(t)
+    const root = join(base, 'vault')
+    mkdirSync(root)
+    const note = join(root, 'a.md')
+    writeFileSync(note, 'old\n')
+    writeFileSync(join(root, 'b.md'), 'b\n')
+    const selfWrites = new SelfWrites()
+    const w = new Watched(t, root, selfWrites)
+    saveAsOurs(note, 'saved here\n', selfWrites)
+    createFolder(root, 'Made', selfWrites)
+    deleteEntry(join(root, 'b.md'), 'b.md', true, selfWrites, () => assert.fail())
+    await sleep(400)
+    assert.deepEqual(w.events, [])
+
+    const reported = async (what: string, change: () => void): Promise<void> => {
+      w.events.length = 0
+      change()
+      await w.untilFlush(what)
+    }
+    /* A move keeps the time and the size, so what comes back looks like our save. */
+    for (const name of ['a.md', 'Made']) {
+      const [here, away] = [join(root, name), join(base, name)]
+      await reported(`${name} is moved out`, () => renameSync(here, away))
+      await reported(`${name} is moved back`, () => renameSync(away, here))
+    }
+    await reported('b.md is restored', () => writeFileSync(join(root, 'b.md'), 'b\n'))
+    await reported('b.md is deleted again', () => unlinkSync(join(root, 'b.md')))
   })
 
   test('a file somebody adds to a folder we just moved is not taken for ours', async (t) => {
@@ -232,8 +231,8 @@ describe('live', { concurrency: true }, () => {
     sleepSync(30)
     /* Before the watcher has heard of the move. */
     writeFileSync(join(root, 'New/Deep/theirs.md'), 'x')
-    await w.until('the new note is reported', () => w.dirs.includes(join(root, 'New/Deep')))
-    assert.deepEqual(w.hits.map((h) => h.abs), [join(root, 'New/Deep/theirs.md')])
+    await w.untilFlush('the new note is reported')
+    assert.deepEqual(w.hitPaths, [join(root, 'New/Deep/theirs.md')])
   })
 
   test('a write from before the watcher started is not an external change', async (t) => {
@@ -267,7 +266,7 @@ describe('live', { concurrency: true }, () => {
     assert.deepEqual(w.hits, [{ abs: note, mtimeMs: 1_000_000_000_000, size: 43 }])
   })
 
-  test('an external edit arrives, and marks no folder', async (t) => {
+  test('an external edit arrives', async (t) => {
     const root = tempDir(t)
     const note = join(root, 'Misc.md')
     writeFileSync(note, 'before\n')
@@ -277,37 +276,25 @@ describe('live', { concurrency: true }, () => {
     await w.until('the edit arrives', () => w.hits.length > 0)
     const { mtimeNs } = lstatOrThrow(note)
     assert.deepEqual(w.hits, [{ abs: note, mtimeMs: Number(mtimeNs / 1_000_000n), size: 22 }])
-    assert.deepEqual(w.dirs, [])
   })
 
-  test('an external create marks the folder', async (t) => {
+  test('what another program makes or deletes is reported', async (t) => {
     const root = tempDir(t)
     mkdirSync(join(root, 'Sub'))
+    const [note, book] = [join(root, 'Sub/New.md'), join(root, 'Sub/Holes.epub')]
     const w = new Watched(t, root)
-    writeFileSync(join(root, 'Sub/New.md'), 'x')
-    await w.until('the folder is marked', () => w.dirs.includes(join(root, 'Sub')))
+    const hitsOf = async (what: string, change: () => void): Promise<string[]> => {
+      w.events.length = 0
+      change()
+      await w.untilFlush(what)
+      return w.hitPaths
+    }
+    assert.deepEqual(await hitsOf('a new note', () => writeFileSync(note, 'x')), [note])
+    assert.deepEqual(await hitsOf('a new book', () => writeFileSync(book, 'PK\x03\x04')), [])
+    assert.deepEqual(await hitsOf('no note any more', () => unlinkSync(note)), [])
   })
 
-  test('an external epub copy marks the folder', async (t) => {
-    const root = tempDir(t)
-    mkdirSync(join(root, 'Books'))
-    const w = new Watched(t, root)
-    writeFileSync(join(root, 'Books/Holes.epub'), 'PK\x03\x04')
-    await w.until('the folder is marked', () => w.dirs.includes(join(root, 'Books')))
-    assert.deepEqual(w.hits, [])
-  })
-
-  test('an external delete marks the folder', async (t) => {
-    const root = tempDir(t)
-    mkdirSync(join(root, 'Sub'))
-    writeFileSync(join(root, 'Sub/a.md'), 'x')
-    const w = new Watched(t, root)
-    unlinkSync(join(root, 'Sub/a.md'))
-    await w.until('the folder is marked', () => w.dirs.includes(join(root, 'Sub')))
-    assert.deepEqual(w.hits, [])
-  })
-
-  test('a rename marks both folders', async (t) => {
+  test('a move to another folder is reported once', async (t) => {
     const root = tempDir(t)
     mkdirSync(join(root, 'A'))
     mkdirSync(join(root, 'B'))
@@ -315,8 +302,10 @@ describe('live', { concurrency: true }, () => {
     const w = new Watched(t, root)
     await sleep(100)
     renameSync(join(root, 'A/x.md'), join(root, 'B/y.md'))
-    await w.until('a flush', () => w.flushes.length > 0)
-    assert.deepEqual(w.dirs.sort(), [join(root, 'A'), join(root, 'B')])
+    await w.untilFlush('the move')
+    await sleep(300)
+    assert.equal(w.flushes.length, 1)
+    assert.deepEqual(w.hitPaths, [join(root, 'B/y.md')])
   })
 
   test('reading a note is not a change', async (t) => {
@@ -404,7 +393,7 @@ describe('live', { concurrency: true }, () => {
     mkdirSync(root, { recursive: true })
     const w = new Watched(t, root)
     writeFileSync(join(root, 'a.md'), 'x')
-    await w.until('the create arrives', () => w.dirs.includes(root))
+    await w.untilFlush('the create arrives')
   })
 
   test('a symlinked folder is not watched', async (t) => {
@@ -425,7 +414,7 @@ describe('live', { concurrency: true }, () => {
     assert.equal(walkVault(root, 0, 1).tree.resolve('Projects'), undefined)
 
     symlinkSync(target, join(root, 'Later'))
-    await w.until('the link itself is a change', () => w.dirs.includes(root))
+    await w.untilFlush('the link itself is a change')
     writeFileSync(join(target, 'more.md'), 'md')
     await w.during(500)
     assert.deepEqual(w.events, [])
@@ -445,7 +434,7 @@ describe('live', { concurrency: true }, () => {
 
     /* Recorded under the picked path, our own save comes back. */
     saveAsOurs(join(picked, 'Misc.md'), 'ours\n', selfWrites)
-    await w.until('the mismatch shows', () => w.flushes.length > 0)
+    await w.untilFlush('the mismatch shows')
     await sleep(300)
     saveAsOurs(join(vault, 'Misc2.md'), 'ours\n', selfWrites)
     await w.during(600)
@@ -456,11 +445,10 @@ describe('live', { concurrency: true }, () => {
     const root = tempDir(t)
     const w = new Watched(t, root)
     for (let i = 0; i < 40; i++) writeFileSync(join(root, `n${i}.md`), 'x')
-    await w.until('a flush', () => w.flushes.length > 0)
+    await w.untilFlush('the burst')
     await sleep(400)
     assert.equal(w.flushes.length, 1)
     assert.equal(w.hits.length, 40)
-    assert.deepEqual(w.dirs, [root])
   })
 
   test('noise without a pause is still reported in time', async (t) => {
@@ -484,10 +472,11 @@ describe('live', { concurrency: true }, () => {
     await sleep(400)
     const tree = walkVault(root, 0, 1).tree
     const dirs = [tree.root, ...tree.preorder()].filter((n) => n.kind === 'dir')
+    const probes = dirs.map((dir) => join(tree.absPath(dir), 'probe.md')).sort()
     w.events.length = 0
-    for (const dir of dirs) writeFileSync(join(tree.absPath(dir), 'probe.png'), 'x')
-    await w.until('every folder is watched', () => new Set(w.dirs).size >= dirs.length)
-    assert.deepEqual([...new Set(w.dirs)].sort(), dirs.map((d) => tree.absPath(d)).sort())
+    for (const probe of probes) writeFileSync(probe, 'x')
+    await w.until('every folder is watched', () => new Set(w.hitPaths).size >= probes.length)
+    assert.deepEqual([...new Set(w.hitPaths)], probes)
     w.events.length = 0
   }
 
@@ -537,7 +526,7 @@ describe('live', { concurrency: true }, () => {
     renameSync(join(base, 'outside'), join(root, 'In'))
     cpSync(join(root, 'A'), join(root, 'Copy'), { recursive: true })
     renameSync(join(root, 'A'), join(root, 'Copy/Moved'))
-    await w.until('the root is marked', () => w.dirs.includes(root))
+    await w.untilFlush('the folders are reported')
     assert.deepEqual(w.hits, [], 'text that came along unchanged is not new text')
     await assertAllWatched(w, root)
 
@@ -546,7 +535,7 @@ describe('live', { concurrency: true }, () => {
     await assertAllWatched(w, root)
 
     renameSync(join(root, 'In'), join(base, 'out-again'))
-    await w.until('the root is marked', () => w.dirs.includes(root))
+    await w.untilFlush('it is reported')
     writeFileSync(join(base, 'out-again/P/Q/old.md'), 'not in the vault any more')
     await w.during(500)
     assert.deepEqual(w.events, [])
@@ -574,11 +563,11 @@ describe('live', { concurrency: true }, () => {
     const w = new Watched(t, root, selfWrites)
     await assertAllWatched(w, root)
     rmSync(join(root, 'Same/Same'), { recursive: true })
-    await w.until('its removal marks the folder', () => w.dirs.includes(join(root, 'Same')))
+    await w.untilFlush('its removal')
     await w.during(300)
     writeFileSync(join(root, 'Same/Same'), 'a file now')
-    await w.until('a flush', () => w.flushes.length > 0)
-    assert.deepEqual(w.dirs, [join(root, 'Same')])
+    await w.untilFlush('the file')
+    assert.equal(w.flushes[0]?.fullRescan, false, 'the event was not about the folder itself')
 
     selfWrites.recordRemoved(join(root, 'Same/Same'))
     unlinkSync(join(root, 'Same/Same'))
@@ -625,7 +614,7 @@ describe('live', { concurrency: true }, () => {
     const from = performance.now()
     w.watcher.close()
     assert.ok(performance.now() - from < 500)
-    assert.deepEqual(w.dirs, [root])
+    assert.deepEqual(w.hitPaths, [join(root, 'a.md')])
 
     writeFileSync(join(root, 'b.md'), 'x')
     rmSync(root, { recursive: true })
@@ -646,9 +635,9 @@ describe('live', { concurrency: true }, () => {
     for (const name of ['1', '2-locked', '3']) mkdirSync(join(from, 'New', name), { recursive: true })
     chmodSync(join(from, 'New/2-locked'), 0o000)
     renameSync(join(from, 'New'), join(root, 'New'))
-    await w.until('the folder is marked', () => w.dirs.includes(root))
+    await w.untilFlush('the folder is reported')
     writeFileSync(join(root, 'New/3/x.md'), 'x')
-    await w.until('its neighbours are watched', () => w.dirs.includes(join(root, 'New/3')))
+    await w.until('its neighbours are watched', () => w.hits.length > 0)
     assert.ok(w.events.every((ev) => ev.kind === 'flush'))
   })
 })
@@ -747,7 +736,7 @@ test('running out of handles later is reported once, and the rest goes on', asyn
   await sleep(QUIET_MS)
   assert.deepEqual(w.events, [
     { kind: 'degraded', reason: 'watch-limit', hint: degradeHint('watch-limit') },
-    { kind: 'flush', contentHits: [], fullRescan: false, dirs: [root] },
+    { kind: 'flush', contentHits: [], fullRescan: false },
   ])
 })
 
@@ -776,26 +765,37 @@ test('a name arriving at an existing note is a content hit', async (t) => {
   const script = new Scripted(t, { recursive: false })
   const w = new Watched(t, root)
 
-  const next = async (event: 'rename' | 'change', name: string): Promise<Flush> => {
+  const hitsOf = async (event: 'rename' | 'change', name: string): Promise<[string, number][]> => {
     w.events.length = 0
     script.send(root, event, name)
     await sleep(QUIET_MS)
     assert.equal(w.events.length, 1)
-    return w.flushes[0] ?? assert.fail()
+    return w.hits.map((h) => [h.abs, h.size])
   }
   writeFileSync(join(root, '.tmp'), '12345')
   renameSync(join(root, '.tmp'), note)
-  let flush = await next('rename', 'n.md')
-  assert.deepEqual(flush.contentHits.map((h) => [h.abs, h.size]), [[note, 5]])
-  assert.deepEqual(flush.dirs, [root], 'the name may be new to the tree')
-
-  flush = await next('rename', 'gone.md')
-  assert.deepEqual([flush.contentHits, flush.dirs], [[], [root]])
-  flush = await next('change', 'gone.md')
-  assert.deepEqual([flush.contentHits, flush.dirs], [[], [root]])
+  assert.deepEqual(await hitsOf('rename', 'n.md'), [[note, 5]])
+  assert.deepEqual(await hitsOf('rename', 'gone.md'), [])
+  assert.deepEqual(await hitsOf('change', 'gone.md'), [])
   mkdirSync(join(root, 'folder.md'))
-  flush = await next('change', 'folder.md')
-  assert.deepEqual([flush.contentHits, flush.dirs], [[], [root]])
+  assert.deepEqual(await hitsOf('change', 'folder.md'), [])
+})
+
+test('every note that changed is in the list, once and as it is at last', async (t) => {
+  const root = tempDir(t)
+  const names = Array.from({ length: 700 }, (_, i) => `n${i}.md`)
+  const script = new Scripted(t, { recursive: false })
+  const w = new Watched(t, root)
+  for (const text of ['x', 'longer']) {
+    for (const name of names) {
+      writeFileSync(join(root, name), text)
+      script.send(root, 'change', name)
+    }
+  }
+  await w.untilFlush('the notes')
+  assert.equal(w.flushes.length, 1)
+  assert.deepEqual(w.hitPaths, names.map((name) => join(root, name)).sort())
+  assert.ok(w.hits.every((h) => h.size === 6))
 })
 
 /* A chmod moves the change time. Two writes within one step of the clock leave
@@ -809,7 +809,7 @@ test('an event that a chmod does not explain is a content hit', async (t) => {
   const w = new Watched(t, root)
   script.send(root, 'change', 'n.md')
   await sleep(QUIET_MS)
-  assert.deepEqual(w.hits.map((h) => h.abs), [note])
+  assert.deepEqual(w.hitPaths, [note])
   w.events.length = 0
   chmodSync(note, 0o600)
   script.send(root, 'change', 'n.md')
@@ -840,8 +840,7 @@ test('a write between a folder’s watch and its listing is reported', async (t)
   script.send(join(root, 'Sub'), 'change', 'a.md')
   script.send(join(root, 'Sub'), 'rename', 'b.md')
   await sleep(QUIET_MS)
-  assert.deepEqual(w.hits.map((h) => h.abs), [join(root, 'Sub/a.md'), join(root, 'Sub/b.md')])
-  assert.deepEqual(w.dirs, [join(root, 'Sub')])
+  assert.deepEqual(w.hitPaths, [join(root, 'Sub/a.md'), join(root, 'Sub/b.md')])
 })
 
 test('an event without a name means everything', async (t) => {
@@ -850,10 +849,10 @@ test('an event without a name means everything', async (t) => {
   const w = new Watched(t, root)
   script.send(root, 'rename', null)
   await sleep(QUIET_MS)
-  assert.deepEqual(w.events, [{ kind: 'flush', contentHits: [], fullRescan: true, dirs: [] }])
+  assert.deepEqual(w.events, [{ kind: 'flush', contentHits: [], fullRescan: true }])
 })
 
-test('a flood renews the watches before its flush, and a failure is reported once', async (t) => {
+test('a flood is cut off, and its flush renews the watches and finds what was missed', async (t) => {
   const root = tempDir(t)
   const outside = join(tempDir(t), 'Out')
   mkdirSync(join(root, 'Out'))
@@ -877,11 +876,11 @@ test('a flood renews the watches before its flush, and a failure is reported onc
   await sleep(QUIET_MS)
   assert.deepEqual(log.splice(0), ['flush false '], 'an ordinary burst renews nothing')
 
-  /* The events of these three went missing. */
+  events(10)
+  assert.equal(script.live, 0, 'the kernel would go on filling its queue')
   writeFileSync(join(root, 'Sub/n.md'), 'changed')
   mkdirSync(join(root, 'New'))
   renameSync(join(root, 'Out'), outside)
-  events(10)
   await sleep(QUIET_MS)
   assert.deepEqual(log.splice(0), [
     `watch ${root}`,
@@ -889,14 +888,69 @@ test('a flood renews the watches before its flush, and a failure is reported onc
     `watch ${join(root, 'Sub')}`,
     `flush true ${join(root, 'Sub/n.md')}`,
   ])
-  assert.equal(script.live, 3, 'the old watches are closed, and the one on the folder that left')
+  assert.equal(script.live, 3)
 
   script.failWith = () => 'ENOSPC'
-  events(20)
-  await sleep(QUIET_MS)
   events(10)
   await sleep(QUIET_MS)
-  assert.deepEqual(log.splice(0), ['degraded', 'flush true ', 'flush true '])
+  assert.deepEqual(log.splice(0), ['degraded', 'flush true '])
+})
+
+/* Reading events goes on for as long as there are any, and a save waits. */
+test('a program that writes without a pause does not hold this thread', async (t) => {
+  if (!onLinux) return t.skip('one watch joins the events of a file')
+  const root = tempDir(t)
+  writeFileSync(join(root, 'Open.md'), 'old\n')
+  const w = new Watched(t, root)
+  /* Two files in turn, because equal events in a row are joined into one. */
+  const writer = spawn(
+    process.execPath,
+    [
+      '-e',
+      `const fs = require('node:fs')
+       const files = ['a.log', 'b.csv'].map((name) => fs.openSync(name, 'a'))
+       for (const end = Date.now() + 1500; Date.now() < end; )
+         for (let i = 0; i < 200; i++) fs.writeSync(files[i % 2], 'line')`,
+    ],
+    { cwd: root, stdio: 'ignore', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
+  )
+  t.after(() => writer.kill('SIGKILL'))
+  let writing = true
+  writer.once('exit', () => (writing = false))
+  let longest = 0
+  for (let last = performance.now(); writing; ) {
+    await sleep(5)
+    const now = performance.now()
+    longest = Math.max(longest, now - last)
+    last = now
+  }
+  assert.ok(longest < 500, `nothing else ran for ${Math.round(longest)} ms`)
+  assert.ok(w.flushes.some((f) => f.fullRescan), 'premise: it was a flood')
+  await w.during(300)
+  writeFileSync(join(root, 'Open.md'), 'new\n')
+  await w.until('and the vault is still watched', () => w.hits.length > 0)
+})
+
+/* The kernel ends the watch in both cases, and says no more than this. */
+test('a folder that was replaced at once, or uncovered by an unmount, is watched again', async (t) => {
+  const root = tempDir(t)
+  mkdirSync(join(root, 'Usb'))
+  writeFileSync(join(root, 'Usb/n.md'), 'x')
+  await sleep(50)
+  const log: string[] = []
+  const script = new Scripted(t, { recursive: false }, log)
+  const w = new Watched(t, root)
+  for (const folder of [root, join(root, 'Usb')]) {
+    writeFileSync(join(root, 'Usb/n.md'), folder)
+    log.length = 0
+    w.events.length = 0
+    script.send(folder, 'rename', basename(folder))
+    await sleep(QUIET_MS)
+    assert.deepEqual(log, [`watch ${root}`, `watch ${join(root, 'Usb')}`])
+    assert.equal(script.live, 2)
+    assert.equal(w.flushes.length, 1)
+    assert.deepEqual(w.hitPaths, [join(root, 'Usb/n.md')])
+  }
 })
 
 test('renewing restores a watch that was lost', async (t) => {
@@ -920,12 +974,12 @@ test('renewing restores a watch that was lost', async (t) => {
 
   seams.floodSize = 1
   writeFileSync(join(root, 'kept/x.png'), 'x')
-  await w.until('a flush', () => w.flushes.length > 0)
+  await w.untilFlush('the flood')
   seams.floodSize = real.floodSize
   for (const dir of ['sub', 'kept']) {
-    w.events.length = 0
-    writeFileSync(join(root, dir, 'y.png'), 'y')
-    await w.until(`${dir} is watched`, () => w.dirs.includes(join(root, dir)))
+    const note = join(root, dir, 'y.md')
+    writeFileSync(note, 'y')
+    await w.until(`${dir} is watched`, () => w.hitPaths.includes(note))
   }
 })
 
@@ -949,9 +1003,7 @@ test('the kernel’s own overflow loses nothing', async (t) => {
 
   await w.during(300)
   writeFileSync(join(root, 'Late/Deep/x.md'), 'x')
-  await w.until('a folder nobody heard of is watched', () =>
-    w.dirs.includes(join(root, 'Late/Deep'))
-  )
+  await w.until('a folder nobody heard of is watched', () => w.hits.length > 0)
 })
 
 /* ── one watch for the whole tree, as on macOS ────────────────────────────── */
@@ -974,7 +1026,6 @@ test('with one watch for the tree, a path leads to its folder', async (t) => {
   writeFileSync(join(root, 'A/B/n.md'), '12')
   let flush = await next(['change', 'A/B/n.md'])
   assert.deepEqual(flush?.contentHits.map((h) => [h.abs, h.size]), [[join(root, 'A/B/n.md'), 2]])
-  assert.deepEqual(flush?.dirs, [])
 
   assert.equal(await next(['rename', 'A/.x.md.tmp-1-0'], ['change', '.git/index']), undefined)
   chmodSync(join(root, 'A/B/n.md'), 0o600)
@@ -985,12 +1036,10 @@ test('with one watch for the tree, a path leads to its folder', async (t) => {
   writeFileSync(join(root, 'New/Deep/x.md'), 'x')
   flush = await next(['rename', 'New/Deep/x.md'], ['rename', 'New'])
   assert.deepEqual(flush?.contentHits.map((h) => h.abs), [join(root, 'New/Deep/x.md')])
-  assert.ok(flush?.dirs.includes(root))
 
   rmSync(join(root, 'New'), { recursive: true })
   flush = await next(['rename', 'New/Deep/x.md'], ['rename', 'New/Deep'], ['rename', 'New'])
   assert.deepEqual(flush?.contentHits, [])
-  assert.ok(flush?.dirs.includes(root))
   assert.deepEqual([...script.open.keys()], [root])
 })
 
@@ -1010,11 +1059,87 @@ test('where the system replays the past, a change from before the start is skipp
   writeFileSync(join(root, 'Restored.md'), 'restored')
   utimesSync(join(root, 'Restored.md'), 1_000_000_000, 1_000_000_000)
   script.send(root, 'change', 'Restored.md')
+  await sleep(QUIET_MS)
+  assert.deepEqual(w.hitPaths, [join(root, 'Restored.md')])
+
+  w.events.length = 0
   unlinkSync(join(root, 'Prior.md'))
   script.send(root, 'rename', 'Prior.md')
   await sleep(QUIET_MS)
-  assert.deepEqual(w.hits.map((h) => h.abs), [join(root, 'Restored.md')])
-  assert.deepEqual(w.dirs, [root], 'a deletion always counts')
+  assert.equal(w.flushes.length, 1, 'a deletion always counts')
+})
+
+/* The system may drop events and then name only the folder, whose own times say
+ * nothing about a file further down. */
+test('an event on a known folder means everything below it', async (t) => {
+  const root = tempDir(t)
+  mkdirSync(join(root, 'A/B'), { recursive: true })
+  for (const name of ['open', 'same', 'gone']) writeFileSync(join(root, `A/B/${name}.md`), 'old')
+  await sleep(50)
+  /* A folder of our own still looks as we left it. */
+  const selfWrites = new SelfWrites()
+  renameEntry(join(root, 'A'), join(root, 'Ours'), selfWrites)
+  const script = new Scripted(t, { recursive: true })
+  seams.replays = true
+  const w = new Watched(t, root, selfWrites)
+  await sleep(50)
+  writeFileSync(join(root, 'Ours/B/open.md'), 'new text')
+  script.send(root, 'change', 'Ours')
+  await sleep(QUIET_MS)
+  assert.deepEqual(w.hitPaths, [join(root, 'Ours/B/open.md')])
+
+  w.events.length = 0
+  unlinkSync(join(root, 'Ours/B/gone.md'))
+  script.send(root, 'change', 'Ours')
+  await sleep(QUIET_MS)
+  assert.deepEqual(w.events, [{ kind: 'flush', contentHits: [], fullRescan: true }])
+  assert.deepEqual([...script.open.keys()], [root])
+})
+
+test('where events can be lost, the open note is looked at from time to time', async (t) => {
+  const root = tempDir(t)
+  mkdirSync(join(root, 'A'))
+  for (const name of ['Open.md', 'Other.md']) writeFileSync(join(root, 'A', name), 'old')
+  await sleep(50)
+  new Scripted(t, { recursive: true })
+  const selfWrites = new SelfWrites()
+  const w = new Watched(t, root, selfWrites, () => 'A/Open.md')
+  /* No event for any of these. */
+  writeFileSync(join(root, 'A/Other.md'), 'changed')
+  saveAsOurs(join(root, 'A/Open.md'), 'saved here', selfWrites)
+  await sleep(ROOT_CHECK_MS + QUIET_MS)
+  assert.deepEqual(w.events, [], 'our own save is not news')
+  writeFileSync(join(root, 'A/Open.md'), 'changed')
+  await w.until('the change is found', () => w.hits.length > 0)
+  assert.deepEqual(w.hits.map((h) => [h.abs, h.size]), [[join(root, 'A/Open.md'), 7]])
+  await w.during(ROOT_CHECK_MS + QUIET_MS)
+  assert.deepEqual(w.events, [], 'once')
+})
+
+/* A network disk that dies answers for a while from what this side remembers,
+ * and that can end for the note before it ends for the root. */
+test('a note on a dead disk is asked about once, and holds nobody', async (t) => {
+  const root = tempDir(t)
+  const note = join(root, 'Open.md')
+  writeFileSync(note, 'x')
+  new Scripted(t, { recursive: true })
+  const w = new Watched(t, root, new SelfWrites(), () => 'Open.md')
+  const real = { ...fs }
+  let asked = 0
+  let held = 0
+  patchBuiltin(t, fs, {
+    lstatSync: ((path: string, options: object) => {
+      if (path === note) held += 1
+      return real.lstatSync(path, options)
+    }) as typeof fs.lstatSync,
+    lstat: ((path: string, options: object, done: () => void) => {
+      if (path === note) asked += 1
+      else real.lstat(path, options, done)
+    }) as typeof fs.lstat,
+  })
+  await w.until('the note is asked about', () => asked + held > 0)
+  await sleep(3 * ROOT_CHECK_MS)
+  assert.deepEqual({ asked, held }, { asked: 1, held: 0 })
 })
 
 function lstatOrThrow(path: string): BigIntStats {

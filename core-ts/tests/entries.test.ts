@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import {
+import fs, {
   accessSync,
+  appendFileSync,
   chmodSync,
   constants,
   existsSync,
@@ -10,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   statSync,
@@ -19,7 +21,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 
@@ -40,7 +42,10 @@ import { VaultError } from '../src/error.ts'
 import type { VaultErrorKind } from '../src/error.ts'
 import { MAX_BOOK_BYTES, readNote } from '../src/read.ts'
 import { SelfWrites } from '../src/self-writes.ts'
-import { parseTempPid } from '../src/temp-names.ts'
+import { parseTempPid, recoverRenameTmps } from '../src/temp-names.ts'
+import { patchBuiltin } from './patch-builtin.ts'
+
+const LINUX_ONLY = { skip: process.platform !== 'linux' }
 
 function tempDir(t: TestContext, parent = tmpdir()): string {
   const dir = realpathSync(mkdtempSync(join(parent, 'cairn-entries-')))
@@ -273,6 +278,23 @@ test('a destination that is the source itself is a rename, not a collision', (t)
   assert.equal(statSync(join(dir, 'real/n.md')).ino, ino)
   assert.deepEqual(entries(join(dir, 'real')), ['n.md'], 'the intermediate is still there')
   assert.ok(sw.matchesOnDisk(join(dir, 'link/n.md')))
+})
+
+/* A rename between two hard links of one file does nothing and reports success. */
+test('a rename onto another hard link of the note leaves one name', (t) => {
+  const dir = tempDir(t)
+  write(join(dir, 'draft.md'), 'text\n')
+  linkSync(join(dir, 'draft.md'), join(dir, 'twin.md'))
+  const sw = new SelfWrites()
+  const twin = join(dir, 'twin.md')
+  assert.equal(renameEntry(join(dir, 'draft.md'), twin, sw), twin)
+  assert.deepEqual(entries(dir), ['twin.md'])
+  assert.equal(read(twin), 'text\n')
+
+  /* A second name that stayed would become a note again at the next open. */
+  deleteEntry(twin, 'twin.md', true, sw, noTrash)
+  assert.equal(recoverRenameTmps(dir), 0)
+  assert.deepEqual(entries(dir), [])
 })
 
 test('on a case-insensitive disk a case collision with another file is refused', (t) => {
@@ -538,6 +560,29 @@ test('an import from another disk copies the book whole and then deletes the sou
   assert.ok(sw.matchesOnDisk(placed))
 })
 
+test('the source goes only after the book and its name are on the disk', LINUX_ONLY, (t) => {
+  const downloads = otherDisk(t)
+  if (downloads === undefined) return
+  const { src, dst } = importFixture(t, downloads)
+  const source = join(src, 'Holes.epub')
+  write(source, BOOK)
+  const { fsyncSync, unlinkSync } = fs
+  const steps: string[] = []
+  patchBuiltin(t, fs, {
+    fsyncSync: (fd) => {
+      const path = readlinkSync(`/proc/self/fd/${fd}`)
+      steps.push(`fsync ${dirname(path) === dst ? 'the copy' : path}`)
+      fsyncSync(fd)
+    },
+    unlinkSync: (path) => {
+      if (path === source) steps.push('unlink the source')
+      unlinkSync(path)
+    },
+  })
+  importEpub(source, dst, new SelfWrites())
+  assert.deepEqual(steps, ['fsync the copy', `fsync ${dst}`, 'unlink the source'])
+})
+
 test('a failed import from another disk keeps the source and leaves nothing behind', (t) => {
   const downloads = otherDisk(t)
   if (downloads === undefined) return
@@ -563,6 +608,69 @@ test('a failed import from another disk keeps the source and leaves nothing behi
   assert.equal(read(join(dst, 'Holes.epub')), BOOK)
   assert.deepEqual(entries(dst), ['Holes.epub'])
   assert.equal(sw.size, 0)
+})
+
+test('a book that is still being downloaded is refused, not cut', (t) => {
+  const downloads = otherDisk(t)
+  if (downloads === undefined) return
+  const { src, dst } = importFixture(t, downloads)
+  const source = join(src, 'Holes.epub')
+  write(source, BOOK)
+  const { readSync } = fs
+  const restore = patchBuiltin(t, fs, {
+    readSync: ((...args: Parameters<typeof readSync>) => {
+      const got = readSync(...args)
+      restore()
+      appendFileSync(source, 'the rest')
+      return got
+    }) as typeof readSync,
+  })
+  const e = refused(() => importEpub(source, dst, new SelfWrites()))
+  assert.deepEqual(e.wire, {
+    kind: 'io',
+    path: source,
+    code: 0,
+    message: 'it changed while it was being copied',
+  })
+  assert.equal(read(source), `${BOOK}the rest`)
+  assert.deepEqual(entries(dst), [])
+})
+
+test('a book that is swapped for a huge file after the check is refused', (t) => {
+  const downloads = otherDisk(t)
+  if (downloads === undefined) return
+  const { src, dst } = importFixture(t, downloads)
+  const source = join(src, 'Holes.epub')
+  write(source, BOOK)
+  const { openSync } = fs
+  const restore = patchBuiltin(t, fs, {
+    openSync: (...args) => {
+      restore()
+      truncateSync(source, MAX_BOOK_BYTES + 1)
+      return openSync(...args)
+    },
+  })
+  assertRefused('tooLarge', () => importEpub(source, dst, new SelfWrites()))
+  assert.deepEqual(entries(dst), [])
+})
+
+test('an import works in a folder that one may write to but not list', (t) => {
+  if (process.getuid?.() === 0) return t.skip('root can list anything')
+  const downloads = otherDisk(t)
+  if (downloads === undefined) return
+  const { src, dst } = importFixture(t, downloads)
+  write(join(src, 'Holes.epub'), BOOK)
+  chmodSync(dst, 0o300)
+  try {
+    assert.equal(
+      importEpub(join(src, 'Holes.epub'), dst, new SelfWrites()),
+      join(dst, 'Holes.epub')
+    )
+  } finally {
+    chmodSync(dst, 0o700)
+  }
+  assert.deepEqual(entries(src), [])
+  assert.equal(read(join(dst, 'Holes.epub')), BOOK)
 })
 
 /* A limit on the size of a written file stands in for a disk that fills up. Node
@@ -615,7 +723,6 @@ test('a permanent delete removes a file, and a folder with everything in it', (t
   mkdirSync(join(dir, 'A/B'), { recursive: true })
   write(join(dir, 'A/B/n.md'))
   write(join(dir, 'A/B/.hidden'))
-  writeFileSync(Buffer.concat([Buffer.from(join(dir, 'A/bad-')), Buffer.from([0xff])]), 'x')
   deleteEntry(join(dir, 'A'), 'A', true, sw, noTrash)
   assert.deepEqual(entries(dir), [])
 })

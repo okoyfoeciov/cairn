@@ -195,3 +195,34 @@ function humanBytes(n: number): string {
   }
   return n >= KIB ? `${Math.floor(n / KIB)} KB` : `${n} bytes`
 }
+
+/* ── around one file system call ──────────────────────────────────────────── */
+
+/** `path` is what the caller asked about: when it is missing or in the way, the
+ *  error says so. */
+export function about<R>(path: string, run: () => R): R {
+  try {
+    return run()
+  } catch (e) {
+    throw VaultError.fromIo(path, e)
+  }
+}
+
+/** For a step on the way, where a missing file is not "your note is gone". */
+export function orIo<R>(path: string | Buffer, run: () => R): R {
+  try {
+    return run()
+  } catch (e) {
+    throw VaultError.io(path.toString(), e)
+  }
+}
+
+/** For a step after which there is nothing to tell: it was only worth trying, or
+ *  an earlier error matters more. */
+export function quietly(run: () => void): void {
+  try {
+    run()
+  } catch {
+    /* Ignored on purpose; see the caller. */
+  }
+}

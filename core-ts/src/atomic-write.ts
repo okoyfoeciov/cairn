@@ -12,13 +12,11 @@
  * pass its conflict check before the first one lands. */
 
 import { spawnSync } from 'node:child_process'
-import type { SpawnSyncOptions } from 'node:child_process'
 import {
   closeSync,
   fchmodSync,
   fdatasyncSync,
   fstatSync,
-  fsyncSync,
   ftruncateSync,
   lstatSync,
   openSync,
@@ -30,7 +28,8 @@ import type { BigIntStats } from 'node:fs'
 import { basename, dirname } from 'node:path'
 
 import type { WriteReceipt } from '../../src/ipc.d'
-import { VaultError, errnoName } from './error.ts'
+import { isUnchanged, syncFolder } from './copy-file.ts'
+import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
 import { MAX_NOTE_BYTES, denormalise } from './note-frame.ts'
 import type { WriteArgs } from './note-frame.ts'
 import { openRegular } from './read.ts'
@@ -148,10 +147,11 @@ function replaceFile(
     orIo(abs, () => renameSync(tmp, abs))
     renamed = true
     runSeam('afterRename', abs)
-    syncDir(dir)
+    /* The save has landed, so nothing after it may call it a failure. */
+    quietly(() => syncFolder(dir))
     return st
   } finally {
-    if (!renamed) bestEffort(() => unlinkSync(tmp))
+    if (!renamed) quietly(() => unlinkSync(tmp))
   }
 }
 
@@ -177,17 +177,18 @@ function fillTemp(
   attributesFrom: string | undefined
 ): BigIntStats {
   return orIo(tmp, () => {
+    let mode = priorMode ?? NEW_FILE_MODE
     try {
       if (attributesFrom !== undefined) {
         /* First, because on macOS this also copies the old text and time. */
-        copyAttributes(attributesFrom, tmp, fd)
+        if (!copyAttributes(attributesFrom, tmp, fd)) mode = withoutAclMask(mode)
         ftruncateSync(fd, 0)
       }
       writeFileSync(fd, bytes)
       fdatasyncSync(fd)
       /* The rename replaces the file, so its permissions have to be put back.
        * An ACL copied above survives this: its mask is the same group bits. */
-      fchmodSync(fd, priorMode ?? NEW_FILE_MODE)
+      fchmodSync(fd, mode)
     } finally {
       closeSync(fd)
     }
@@ -207,53 +208,48 @@ function recheck(abs: string, { rel, expected }: NoteSave): void {
     return
   }
   if (now === undefined) throw VaultError.notFound(rel)
-  if (expected !== 'present' && !sameFile(expected, now)) {
+  if (expected !== 'present' && !isUnchanged(expected, now)) {
     throw VaultError.conflict(rel, mtimeMs(now))
   }
 }
 
-/** A replaced file has another inode, an edited one another time or size. Not
- *  ctime: macOS changes it when only an attribute does. */
-function sameFile(a: BigIntStats, b: BigIntStats): boolean {
-  return a.dev === b.dev && a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.size === b.size
-}
-
-/** On Linux the rename is only durable once the folder is flushed too. */
-function syncDir(dir: string): void {
-  if (process.platform !== 'linux') return
-  bestEffort(() => {
-    const fd = openSync(dir, 'r')
-    try {
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
-  })
-}
-
 /* The rename also drops what is attached to the old file: Finder tags on macOS,
  * `user.*` attributes and the ACL on Linux. Node cannot read those, so `cp`
- * copies them. A failure is ignored: metadata must never stop a save. */
+ * copies them. When that fails the save goes on: metadata must never stop it. */
 
-/** The empty environment matters on macOS: a COMMAND_MODE of `legacy` makes `cp`
- *  delete the destination and create another file in its place. */
-const CP_OPTIONS: SpawnSyncOptions = { env: {}, timeout: 5_000, killSignal: 'SIGKILL' }
-
-function copyAttributes(src: string, tmp: string, fd: number): void {
-  if (process.platform === 'linux') bestEffort(() => copyAttributesLinux(src, fd))
-  else if (process.platform === 'darwin') copyAttributesMac(src, tmp, fd)
+/** `false` when the new file may be without the ACL that the old one had. */
+function copyAttributes(src: string, tmp: string, fd: number): boolean {
+  if (process.platform === 'darwin') {
+    copyAttributesMac(src, tmp, fd)
+    /* An ACL is not part of the mode there. */
+    return true
+  }
+  return copyAttributesLinux(src, fd)
 }
 
 /** Both files go to `cp` as open handles, so nothing swapped in at either path
  *  can be read or written. */
-function copyAttributesLinux(src: string, fd: number): void {
-  const source = openRegular(src).fd
+function copyAttributesLinux(src: string, fd: number): boolean {
+  let source: number
   try {
-    spawnSync(
+    source = openRegular(src).fd
+  } catch (e) {
+    tellLost(osError(e).message)
+    return false
+  }
+  const copy = (what: string): number | null =>
+    runCp(
       '/usr/bin/cp',
-      ['--attributes-only', '--preserve=mode,xattr', '/proc/self/fd/3', '/proc/self/fd/4'],
-      { ...CP_OPTIONS, stdio: ['ignore', 'ignore', 'ignore', source, fd] }
+      ['--attributes-only', `--preserve=${what}`, '/proc/self/fd/3', '/proc/self/fd/4'],
+      [source, fd]
     )
+  try {
+    const status = copy('mode,xattr')
+    if (status === 0) return true
+    /* One attribute that cannot be stored fails the whole command. The ACL,
+     * which `mode` includes, is worth a second try without them. After a `cp`
+     * that hung, a second one would only hold up the save again. */
+    return status !== null && copy('mode') === 0
   } finally {
     closeSync(source)
   }
@@ -262,7 +258,7 @@ function copyAttributesLinux(src: string, fd: number): void {
 /** Without `-p`: that would also copy a locked file's lock, and the new file
  *  could then be neither written nor deleted. */
 function copyAttributesMac(src: string, tmp: string, fd: number): void {
-  bestEffort(() => spawnSync('/bin/cp', [src, tmp], { ...CP_OPTIONS, stdio: 'ignore' }))
+  runCp('/bin/cp', [src, tmp], [])
   /* If `tmp` were no longer the file we write to, the rename would put the old
    * text back and report a successful save. */
   if (lstatSync(tmp, { bigint: true }).ino !== fstatSync(fd, { bigint: true }).ino) {
@@ -270,18 +266,42 @@ function copyAttributesMac(src: string, tmp: string, fd: number): void {
   }
 }
 
-function orIo<R>(path: string, op: () => R): R {
-  try {
-    return op()
-  } catch (e) {
-    throw VaultError.io(path, e)
+/** Returns the exit status, or `null` when `cp` was stopped or never started.
+ *
+ *  `handles` are 3, 4 and so on in the child. The empty environment matters on
+ *  macOS: a COMMAND_MODE of `legacy` makes `cp` delete the destination and create
+ *  another file in its place. */
+function runCp(cp: string, args: string[], handles: number[]): number | null {
+  const { status, signal, error, stderr } = spawnSync(cp, args, {
+    env: {},
+    timeout: 5_000,
+    killSignal: 'SIGKILL',
+    encoding: 'utf8',
+    stdio: ['ignore', 'ignore', 'pipe', ...handles],
+  })
+  if (error !== undefined) tellLost(error.message)
+  else if (status !== 0) {
+    /* A `cp` that got paths would name the note in its own words. */
+    const words = handles.length > 0 ? stderr.trim() : ''
+    tellLost(words || `cp ended with ${signal ?? status}`)
   }
+  return status
 }
 
-function bestEffort(op: () => void): void {
-  try {
-    op()
-  } catch {
-    /* Ignored on purpose; see the caller. */
-  }
+let told = false
+
+/** Once per run: on such a machine it happens on every save. */
+function tellLost(reason: string): void {
+  if (told) return
+  told = true
+  const line = reason.replaceAll('\n', ' ')
+  process.stderr.write(`cairn: a save may lose attributes or the ACL of a note: ${line}\n`)
+}
+
+/** The group bits of a file with an ACL are its mask, which looks the same as
+ *  real group rights. Without the ACL the group keeps only what everybody has:
+ *  a right that is lost can be given back, a note that was read cannot. */
+function withoutAclMask(mode: number): number {
+  const everybody = (mode & 0o007) << 3
+  return mode & (~0o070 | everybody)
 }

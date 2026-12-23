@@ -29,15 +29,25 @@ export function lstatOrUndefined(abs: string): BigIntStats | undefined {
   }
 }
 
-interface SelfWrite {
-  abs: string
+interface Fingerprint {
   mtimeNs: bigint
   size: bigint
-  deadline: number
 }
 
-/** A path that no longer exists is recorded as (0, 0). */
-const GONE = { mtimeNs: 0n, size: 0n }
+/** `undefined` when nothing is there. */
+function fingerprint(st: BigIntStats | undefined): Fingerprint | undefined {
+  return st === undefined ? undefined : { mtimeNs: mtimeNs(st), size: st.size }
+}
+
+const equal = (a: Fingerprint | undefined, b: Fingerprint | undefined): boolean =>
+  a?.mtimeNs === b?.mtimeNs && a?.size === b?.size
+
+/** What one path was just after we changed it. */
+interface SelfWrite {
+  abs: string
+  left: Fingerprint | undefined
+  deadline: number
+}
 
 export class SelfWrites {
   #entries: SelfWrite[] = []
@@ -53,34 +63,37 @@ export class SelfWrites {
 
   /** From the metadata AFTER the operation. */
   recordExisting(abs: string, st: BigIntStats): void {
-    this.#record(abs, mtimeNs(st), st.size)
+    this.#record(abs, st)
   }
 
   recordRemoved(abs: string): void {
-    this.#record(abs, GONE.mtimeNs, GONE.size)
+    this.#record(abs, undefined)
   }
 
   /** An expired entry goes only once the disk has moved on from it: a sync
    *  client's attribute change can arrive long after the save. */
-  #record(abs: string, ns: bigint, size: bigint): void {
+  #record(abs: string, st: BigIntStats | undefined): void {
     const now = this.#now()
+    const left = fingerprint(st)
     this.#entries = this.#entries.filter(
-      (e) =>
-        !(e.abs === abs && e.mtimeNs === ns && e.size === size) &&
-        (e.deadline > now || stillOnDisk(e))
+      (e) => !(e.abs === abs && equal(e.left, left)) && (e.deadline > now || stillOnDisk(e))
     )
     while (this.#entries.length >= SELF_WRITE_CAP) this.#entries.shift()
-    this.#entries.push({ abs, mtimeNs: ns, size, deadline: now + SELF_WRITE_TTL_MS })
+    this.#entries.push({ abs, left, deadline: now + SELF_WRITE_TTL_MS })
   }
 
-  /** The entry stays after a match: one save raises several events, all with the
-   *  same fingerprint. A later genuine write has another mtime, so it does not
-   *  match. */
+  /** Is this what we made of `abs` ourselves? `st` is how it is NOW.
+   *
+   *  The entry stays after a match: one save raises several events, all with the
+   *  same fingerprint. But a path that went away or came back since is out of our
+   *  hands, and what was recorded before that is dropped: a move out of the vault
+   *  and back keeps the time and the size, and would pass for our old save. */
   matches(abs: string, st: BigIntStats | undefined): boolean {
-    const want = fingerprint(st)
-    return this.#entries.some(
-      (e) => e.abs === abs && e.mtimeNs === want.mtimeNs && e.size === want.size
+    const now = fingerprint(st)
+    this.#entries = this.#entries.filter(
+      (e) => e.abs !== abs || (e.left === undefined) === (now === undefined)
     )
+    return this.#entries.some((e) => e.abs === abs && equal(e.left, now))
   }
 
   /** `matches`, with a fresh look at the disk. */
@@ -89,11 +102,6 @@ export class SelfWrites {
   }
 }
 
-function fingerprint(st: BigIntStats | undefined): { mtimeNs: bigint; size: bigint } {
-  return st === undefined ? GONE : { mtimeNs: mtimeNs(st), size: st.size }
-}
-
 function stillOnDisk(e: SelfWrite): boolean {
-  const now = fingerprint(lstatOrUndefined(e.abs))
-  return now.mtimeNs === e.mtimeNs && now.size === e.size
+  return equal(e.left, fingerprint(lstatOrUndefined(e.abs)))
 }

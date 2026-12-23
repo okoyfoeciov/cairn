@@ -7,7 +7,7 @@ import type { UiPatch } from '../../src/ipc.d'
 import { Core } from './core.ts'
 import { VaultError } from './error.ts'
 import { parseUiPatch } from './prefs.ts'
-import { LOADING, TRASH_SIGNAL } from './protocol.ts'
+import { AT_WORK, LOADING, TRASH_SIGNAL } from './protocol.ts'
 import type { Call, CoreInit, FromCore, TrashReply } from './protocol.ts'
 import { trashOnLinux } from './trash.ts'
 
@@ -169,6 +169,7 @@ function refuse(id: number, method: string, e: unknown): void {
 
 port.on('message', ({ id, method, args }: Call) => {
   const run = Object.hasOwn(COMMANDS, method) ? COMMANDS[method] : undefined
+  Atomics.store(shared, AT_WORK, id)
   try {
     if (run === undefined) throw new BadArgument('there is no such command')
     const result = run(args)
@@ -184,6 +185,8 @@ port.on('message', ({ id, method, args }: Call) => {
     }
   } catch (e) {
     refuse(id, method, e)
+  } finally {
+    Atomics.store(shared, AT_WORK, 0)
   }
 })
 

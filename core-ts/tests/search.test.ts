@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
+  closeSync,
+  constants,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   rmSync,
   statSync,
@@ -43,6 +47,7 @@ import {
   flushBatches,
   nameSpans,
 } from '../src/search.ts'
+import { STOP_GRACE_MS } from '../src/search-thread.ts'
 import type { NoteEntry, VaultSnapshot } from '../src/tree.ts'
 
 /* ── vaults ───────────────────────────────────────────────────────────────── */
@@ -108,16 +113,25 @@ const small = (): Fixture =>
     'zulu.md': 'tail file\n',
   })
 
-/** With `SLOW` a scan of this takes some hundred milliseconds, so the first
- *  batch always comes in the middle of it. */
+/** Lines of random letters, with one `#` after the first hundred. */
+function noise(lines: number, length: number): string {
+  const letters = randomBytes(lines * length).toString('latin1').replace(/[^a-z]/g, 'q')
+  return Array.from({ length: lines }, (_, i) => {
+    const line = letters.slice(i * length, (i + 1) * length)
+    return `${line.slice(0, 100)}#${line.slice(100)}\n`
+  }).join('')
+}
+
+/** As slow as a pattern can be: every line of `noise` could match but for the
+ *  count, and nearly every letter brings the machine to somewhere new. A scan of
+ *  `big` takes seconds, so the first batch always comes in the middle of it. */
+const SLOW = '/zzqneedle|[a-m].{300}#/'
 let big: Fixture
-const SLOW = '/zzqneedle|[a-z ]+zzq/'
 before(() => {
-  const filler = 'lorem ipsum dolor sit amet consectetur adipiscing elit sed do\n'.repeat(130)
   big = many(
     600,
     (i) => `d${i % 60}/note_${i}.md`,
-    (i) => (i % 16 === 0 ? 'zzqneedle here\n' : '') + filler
+    (i) => (i % 16 === 0 ? 'zzqneedle here\n' : '') + noise(8, 1000)
   )
 })
 
@@ -180,6 +194,19 @@ const atFirstBatch = (f: () => void): ((m: SearchMsg) => void) => {
     fired = true
     f()
   }
+}
+
+/** The longest time, in ms, that this thread was not free while `f` ran. */
+async function longestBlock(f: () => Promise<void>): Promise<number> {
+  let max = 0
+  let last = performance.now()
+  const timer = setInterval(() => {
+    max = Math.max(max, performance.now() - last)
+    last = performance.now()
+  }, 1)
+  await f()
+  clearInterval(timer)
+  return max
 }
 
 /** Processor time of all the threads together, which shows one left running. */
@@ -372,7 +399,8 @@ test('at most two snippets are sent, and `more` marks the cap', async () => {
   const { groups } = await run(fx, 'needle')
   assert.equal(groups[0]?.snippets.length, MAX_SNIPPETS_IPC)
   assert.equal(groups[0]?.more, true)
-  assert.equal(engine.expand(join(fx.root, 'many.md'), 'needle').length, MAX_SNIPPETS_PER_FILE)
+  const all = await engine.expand(join(fx.root, 'many.md'), 'needle')
+  assert.equal(all.length, MAX_SNIPPETS_PER_FILE)
 })
 
 /* ── names ────────────────────────────────────────────────────────────────── */
@@ -548,58 +576,45 @@ test('the snapshot is let go when the search ends', async () => {
   assert.equal(ref.deref(), undefined)
 })
 
-/* ── patterns that do not come back ───────────────────────────────────────── */
+/* ── long lines and hard patterns ─────────────────────────────────────────── */
 
-const TRAP = `${'x'.repeat(60)}\n`
-const HANGS = '/(x+x+)+y/'
+const base64 = (length: number): string => randomBytes(length).toString('base64').slice(0, length)
 
-test('a note that the pattern hangs on is skipped, and all the others are found', async () => {
-  const fx = many(100, (i) => `n${i}.md`, (i) => (i === 40 ? TRAP : 'xxy\n'))
-  const t0 = performance.now()
-  const { done, groups } = await run(fx, HANGS)
-  assert.ok(performance.now() - t0 < 4000)
-  assert.equal(groups.length, 99)
-  assert.equal(new Set(groups.map((g) => g.id)).size, 99)
-  assert.deepEqual(
-    [done.scanned, done.skipped, done.totalFiles, done.totalMatches],
-    [100, 1, 99, 99]
+test('a picture in a note does not hide the note, whatever the pattern', async () => {
+  const picture = `![](data:image/png;base64,${base64(40_000)})`
+  const fx = many(60, (i) => `n${i}.md`, (i) =>
+    i === 0 ? 'write to bob@example.com\n' : `bob@example.com\n${picture}\nsee notes.md\n`
   )
-  assert.deepEqual([done.truncated, done.cancelled], [false, false])
-  assert.ok((await busyMs(200)) < 100, 'the thread is gone')
-  assert.equal((await run(fx, 'xxy')).done.totalFiles, 99, 'and replaced')
+  const cases: [string, number][] = [
+    ['/\\S+@\\S+/', 60], ['/\\S+\\.md/', 59], ['/\\w+ to \\w+/', 1], ['/(x+x+)+#/', 0], ['/(a*|b*){40}c#/', 0],
+  ]
+  for (const [query, files] of cases) {
+    const { done } = await run(fx, query)
+    assert.deepEqual(
+      [done.totalFiles, done.scanned, done.skipped, done.truncated],
+      [files, 60, 0, false],
+      query
+    )
+    assert.ok(done.elapsedMs < 2000, `${query}: ${done.elapsedMs} ms`)
+  }
 })
 
-test('the next search does not wait for a pattern that hangs', async () => {
-  /* One trap for each thread. */
-  const fx = many(4 * CHUNK, (i) => `n${i}.md`, (i) => (i % CHUNK === 5 ? TRAP : 'xxy\n'))
-  const old = run(fx, HANGS)
-  await sleep(CONTENT_DEBOUNCE_MS + 200)
-  const t0 = performance.now()
-  const next = run(fx, 'xxy')
-  const { done } = await old
-  assert.ok(performance.now() - t0 < 100, 'it is told at once')
-  assert.equal(done.cancelled, true)
-  assert.equal((await next).done.totalFiles, 4 * CHUNK - 4)
-  assert.ok(performance.now() - t0 < 1000, `${performance.now() - t0} ms`)
-  assert.ok((await busyMs(200)) < 100, 'the threads are gone')
-})
-
-test('a pattern that hangs on every note ends the search, which says so', async () => {
-  const fx = many(200, (i) => `n${i}.md`, () => TRAP)
-  const t0 = performance.now()
-  const { kinds, done } = await run(fx, HANGS)
-  assert.ok(performance.now() - t0 < 6000, `${performance.now() - t0} ms`)
-  assert.deepEqual(kinds, ['files', 'complete'])
-  assert.deepEqual([done.truncated, done.cancelled, done.totalFiles], [true, false, 0])
-  assert.ok(done.skipped >= 8 && done.skipped < 20, `${done.skipped}`)
-})
-
-test('expand gives up on a pattern that hangs', () => {
-  const { root } = fixture({ 'a.md': TRAP, 'b.md': 'xxy\n' })
-  const t0 = performance.now()
-  assert.deepEqual(engine.expand(join(root, 'a.md'), HANGS), [])
-  assert.ok(performance.now() - t0 < 1500)
-  assert.equal(engine.expand(join(root, 'b.md'), HANGS).length, 1)
+test('a search is stopped in the middle of a long note', async () => {
+  const long = `zzqneedle\n${noise(64, 60_000)}`
+  const fx = many(5 * CHUNK, (i) => `n${i}.md`, (i) => (i % CHUNK === 1 ? long : 'zzqneedle\n'))
+  let next: Promise<Run> | undefined
+  let startedAt = 0
+  const old = await run(fx, SLOW, {
+    hook: atFirstBatch(() => {
+      startedAt = performance.now()
+      next = run(fx, 'zzqneedle')
+    }),
+  })
+  assert.equal(old.done.cancelled, true)
+  assert.equal((await next)?.done.totalFiles, 5 * CHUNK)
+  /* The notes that were being searched need several seconds each. */
+  assert.ok(performance.now() - startedAt < 1000, `${performance.now() - startedAt} ms`)
+  assert.ok((await busyMs(200)) < 100, 'no thread is left running')
 })
 
 /* ── a vault that changes under the search ────────────────────────────────── */
@@ -666,7 +681,7 @@ test('a credentials note is found by its name and never by its text', async () =
   assert.deepEqual(r.rels, ['plain.md'])
   assert.deepEqual([r.done.scanned, r.done.skipped], [1, 1])
   assert.ok(!JSON.stringify(r.msgs).includes('hunter2'))
-  assert.deepEqual(engine.expand(join(fx.root, 'zzqneedle keys.md'), 'zzqneedle'), [])
+  assert.deepEqual(await engine.expand(join(fx.root, 'zzqneedle keys.md'), 'zzqneedle'), [])
 })
 
 test('the file cap cuts the search short and says so', async () => {
@@ -765,17 +780,68 @@ test('a single oversized group is still sent', () => {
 
 /* ── expand ───────────────────────────────────────────────────────────────── */
 
-test('expand reads the file as it is now, and a deleted one is empty', () => {
+test('expand reads the file as it is now, and a deleted one is empty', async () => {
   const { root } = fixture({ 'e.md': 'zzqneedle one\nnope\nzzqneedle two\n' })
   const path = join(root, 'e.md')
-  assert.deepEqual(engine.expand(path, 'zzqneedle').map((s) => s.line), [1, 3])
+  assert.deepEqual((await engine.expand(path, 'zzqneedle')).map((s) => s.line), [1, 3])
   write(root, 'e.md', 'zzqneedle only once now\n')
-  assert.equal(engine.expand(path, 'zzqneedle').length, 1)
-  assert.equal(engine.expand(path, '/zzq\\w+/').length, 1)
-  assert.deepEqual(engine.expand(path, '/[/'), [])
-  assert.deepEqual(engine.expand(path, ''), [])
+  assert.equal((await engine.expand(path, 'zzqneedle')).length, 1)
+  assert.equal((await engine.expand(path, '/zzq\\w+/')).length, 1)
+  assert.deepEqual(await engine.expand(path, '/[/'), [])
+  assert.deepEqual(await engine.expand(path, ''), [])
   unlinkSync(path)
-  assert.deepEqual(engine.expand(path, 'zzqneedle'), [])
+  assert.deepEqual(await engine.expand(path, 'zzqneedle'), [])
+})
+
+test('expand of the largest note does not hold up the thread that asks', async () => {
+  const { root } = fixture({ 'a.md': `${noise(8000, 1000)}bob@example.com\n` })
+  const ms = await longestBlock(async () => {
+    const [found] = await engine.expand(join(root, 'a.md'), '/\\S+@\\S+/')
+    assert.deepEqual([found?.line, found?.text], [8001, 'bob@example.com'])
+  })
+  assert.ok(ms < 100, `${ms} ms`)
+})
+
+test('expand does not wait for a search', async () => {
+  const { root } = fixture({ 'a.md': 'zzqneedle\n' })
+  let expanded: Promise<Snippet[]> | undefined
+  let running = true
+  const search = run(big, SLOW, {
+    hook: atFirstBatch(() => { expanded = engine.expand(join(root, 'a.md'), 'zzqneedle') }),
+  }).finally(() => { running = false })
+  while (expanded === undefined) await sleep(1)
+  assert.equal((await expanded).length, 1)
+  assert.equal(running, true)
+  engine.cancelAll()
+  assert.equal((await search).done.cancelled, true)
+})
+
+test('another search ends an expand that nobody waits for any more', async () => {
+  const { root } = fixture({ 'long.md': noise(4000, 1000), 'short.md': 'zzqneedle\n' })
+  const { url, count: begun } = customWorker('begun', `
+    parentPort.on('message', log)
+    await import(${JSON.stringify(realWorker)})
+  `)
+  const e = new Search({ workerUrl: url })
+  const expand = (name: string, query: string): Promise<Snippet[]> =>
+    e.expand(join(root, name), query)
+  for (const stop of [() => e.cancel(1), () => e.cancel(2), () => e.cancelAll()]) {
+    const before = begun()
+    const slow = [1, 2, 3].map(() => expand('long.md', SLOW))
+    while (begun() === before) await sleep(1)
+    const t0 = performance.now()
+    stop()
+    const next = expand('short.md', 'zzqneedle')
+    assert.deepEqual(await Promise.all(slow), [[], [], []])
+    assert.equal((await next).length, 1)
+    assert.ok(performance.now() - t0 < 300, `${performance.now() - t0} ms`)
+    assert.equal(begun(), before + 2, 'the ones that were still waiting are left out')
+  }
+  /* The end of the search that found the note is not the end of its result. */
+  const wanted = expand('short.md', 'zzqneedle')
+  e.cancel(e.generation)
+  assert.equal((await wanted).length, 1)
+  await e.dispose()
 })
 
 /* ── the threads ──────────────────────────────────────────────────────────── */
@@ -788,21 +854,140 @@ test('a thread that cannot start is an error, not an empty result', async () => 
   await e.dispose()
 })
 
-test('a thread that dies is an error, and the next search has a new one', async () => {
-  const url = join(scratch, 'dies-once.mjs')
-  const flag = join(scratch, 'died')
-  const real = new URL('../src/search-worker.ts', import.meta.url).href
-  writeFileSync(url, `
-    import { existsSync, writeFileSync } from 'node:fs'
+const realWorker = new URL('../src/search-worker.ts', import.meta.url).href
+
+/** A worker made of `code`; `count` tells how often that has called `log`. */
+function customWorker(name: string, code: string): { url: URL; count: () => number } {
+  const path = join(scratch, `${name}.mjs`)
+  const log = join(scratch, `${name}.log`)
+  writeFileSync(log, '')
+  writeFileSync(path, `
+    import { appendFileSync } from 'node:fs'
     import { parentPort } from 'node:worker_threads'
-    if (existsSync(${JSON.stringify(flag)})) await import(${JSON.stringify(real)})
-    else parentPort.once('message', () => { writeFileSync(${JSON.stringify(flag)}, ''); throw new Error('boom') })
+    const log = () => appendFileSync(${JSON.stringify(log)}, '.')
+    ${code}
   `)
-  const e = new Search({ workerUrl: pathToFileURL(url) })
-  const { msgs } = await run(small(), 'needle', { on: e })
+  return { url: pathToFileURL(path), count: () => statSync(log).size }
+}
+
+/** The real one; `count` tells how often it has been started. */
+const countedWorker = (name: string): ReturnType<typeof customWorker> =>
+  customWorker(name, `log(); await import(${JSON.stringify(realWorker)})`)
+
+test('threads that die are one error, and the next search has new ones', async () => {
+  const flag = join(scratch, 'died')
+  const { url } = customWorker('dies-once', `
+    import { existsSync, writeFileSync } from 'node:fs'
+    if (existsSync(${JSON.stringify(flag)})) await import(${JSON.stringify(realWorker)})
+    else parentPort.once('message', () => {
+      writeFileSync(${JSON.stringify(flag)}, '')
+      throw new Error('boom')
+    })
+  `)
+  const e = new Search({ workerUrl: url })
+  const { kinds, msgs } = await run(small(), 'needle', { on: e })
+  assert.deepEqual(kinds, ['files', 'error'])
   assert.deepEqual(msgs.at(-1), { kind: 'error', gen: generation, message: 'boom' })
-  await sleep(100)
+  assert.equal(e.liveJobs, 0)
   assert.equal((await run(small(), 'needle', { on: e })).groups.length, 3)
+  await e.dispose()
+})
+
+test('a thread that ends without an error is one too', async () => {
+  const { url } = customWorker('leaves', `parentPort.once('message', () => process.exit(3))`)
+  const e = new Search({ workerUrl: url })
+  const { msgs } = await run(small(), 'needle', { on: e })
+  assert.deepEqual(msgs.at(-1), {
+    kind: 'error',
+    gen: generation,
+    message: 'the search thread ended with code 3',
+  })
+  await e.dispose()
+})
+
+test('threads are kept for the next request, and ended when none comes', async () => {
+  const { root } = fixture({ 'a.md': 'zzqneedle\n' })
+  const real = countedWorker('counted')
+  const ask = async (e: Search): Promise<void> => {
+    assert.equal((await e.expand(join(root, 'a.md'), 'zzqneedle')).length, 1)
+  }
+  const patient = new Search({ workerUrl: real.url, idleMs: 60_000 })
+  for (let i = 0; i < 5; i++) await ask(patient)
+  assert.equal(real.count(), 1)
+  await patient.dispose()
+
+  const hasty = new Search({ workerUrl: real.url, idleMs: 5 })
+  for (let i = 0; i < 100 && real.count() < 3; i++) {
+    await ask(hasty)
+    await sleep(10)
+  }
+  assert.equal(real.count(), 3)
+  await hasty.dispose()
+})
+
+test('a thread is not idle while it works, however long that takes', async () => {
+  const { root } = fixture({ 'long.md': `${noise(600, 1000)}zzqneedle\n`, 'short.md': 'zzqneedle\n' })
+  const idleMs = 30
+  const e = new Search({ idleMs })
+  await e.expand(join(root, 'short.md'), SLOW)
+  const t0 = performance.now()
+  assert.equal((await e.expand(join(root, 'long.md'), SLOW)).length, 1)
+  assert.ok(performance.now() - t0 > 3 * idleMs, `${performance.now() - t0} ms`)
+  await e.dispose()
+})
+
+test('a thread that stops when it is told to is kept', async () => {
+  const real = countedWorker('stopped')
+  const e = new Search({ workerUrl: real.url })
+  const stopped = await run(big, SLOW, { on: e, hook: atFirstBatch(() => e.cancelAll()) })
+  assert.equal(stopped.done.cancelled, true)
+  /* Long enough for whoever still wants to end the thread for the search before. */
+  const { done } = await run(big, SLOW, { on: e })
+  assert.ok(done.elapsedMs > STOP_GRACE_MS, `${done.elapsedMs} ms`)
+  assert.equal(done.scanned, 600)
+  assert.equal(real.count(), SEARCH_THREADS)
+  await e.dispose()
+})
+
+test('threads that a dead disk holds do not hold the next search', { timeout: 20_000 }, async (t) => {
+  /* A pipe that nobody writes to is the disk: who opens it waits in the kernel,
+   * where nothing but the "disk" can end the call. */
+  const dead = many(SEARCH_THREADS * CHUNK, (i) => `n${i}.md`, () => 'zzqneedle\n')
+  const healthy = fixture({ 'a.md': 'zzqneedle\n' })
+  const pipe = join(scratch, 'pipe')
+  execFileSync('mkfifo', [pipe])
+  const { url, count: held } = customWorker('held', `
+    import fs from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    const { openSync } = fs
+    fs.openSync = (path, ...rest) => {
+      if (String(path).startsWith(${JSON.stringify(dead.root)})) {
+        log()
+        openSync(${JSON.stringify(pipe)}, 'r')
+      }
+      return openSync(path, ...rest)
+    }
+    syncBuiltinESMExports()
+    await import(${JSON.stringify(realWorker)})
+  `)
+  const holds = async (n: number): Promise<void> => {
+    while (held() < n) await sleep(5)
+  }
+  /* A thread cannot be ended before that, and it would keep this process. */
+  t.after(() => closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK)))
+
+  const e = new Search({ workerUrl: url })
+  const search = run(dead, 'zzqneedle', { on: e })
+  await holds(SEARCH_THREADS)
+  e.cancelAll()
+  assert.equal((await search).done.cancelled, true)
+  assert.deepEqual((await run(healthy, 'zzqneedle', { on: e })).rels, ['a.md'])
+
+  const lines = e.expand(join(dead.root, 'n0.md'), 'zzqneedle')
+  await holds(SEARCH_THREADS + 1)
+  e.cancelAll()
+  assert.deepEqual(await lines, [])
+  assert.equal((await e.expand(join(healthy.root, 'a.md'), 'zzqneedle')).length, 1)
   await e.dispose()
 })
 
@@ -853,10 +1038,19 @@ test('dispose ends the running search and refuses the next', async () => {
   assert.equal(r.done.cancelled, true)
   await disposed
   assert.equal(e.liveJobs, 0)
+  assert.deepEqual(await e.expand(join(big.root, 'd0/note_0.md'), 'zzqneedle'), [])
   const late = await run(big, 'zzqneedle', { on: e })
   assert.deepEqual(late.kinds, ['complete'])
   assert.equal(late.done.cancelled, true)
   await e.dispose()
+})
+
+test('dispose answers those who are still waiting', async () => {
+  const { root } = fixture({ 'a.md': noise(4000, 1000) })
+  const e = new Search()
+  const waiting = [1, 2, 3].map(() => e.expand(join(root, 'a.md'), SLOW))
+  await e.dispose()
+  assert.deepEqual(await Promise.all(waiting), [[], [], []])
 })
 
 /* ── speed, on a vault from `tools/gen-vault.sh` ──────────────────────────── */

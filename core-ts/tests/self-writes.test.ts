@@ -37,8 +37,8 @@ test('a fingerprint matches exactly', () => {
   assert.ok(!s.matches('/v/a.md', stat(42n, 8n)), 'a different length must NOT match')
   assert.ok(!s.matches('/v/a.md', stat(43n, 7n)), 'a different mtime must NOT match')
   assert.ok(!s.matches('/v/b.md', stat(42n, 7n)), 'a different path must NOT match')
-  assert.ok(!s.matches('/v/a.md', undefined), 'a vanished file is not the one we wrote')
   assert.ok(s.matches('/v/a.md', stat(42n, 7n)))
+  assert.ok(!s.matches('/v/a.md', undefined), 'a vanished file is not the one we wrote')
 })
 
 /* One save raises several events with the same fingerprint, so the first match
@@ -61,12 +61,34 @@ test('a genuine later write is not swallowed', () => {
   )
 })
 
-test('the delete fingerprint is zero, zero', () => {
+test('a delete matches only a path that is still gone', () => {
   const s = new SelfWrites()
   s.recordRemoved('/v/gone.md')
   assert.ok(s.matches('/v/gone.md', undefined))
-  assert.ok(s.matches('/v/gone.md', stat(0n, 0n)))
-  assert.ok(!s.matches('/v/gone.md', stat(5n, 0n)), 'the path came back')
+  assert.ok(!s.matches('/v/gone.md', stat(0n, 0n)), 'the path came back, as an empty file')
+})
+
+/* Another program undoes our work and then does it itself. */
+test('what the disk has moved on from is forgotten', () => {
+  const s = new SelfWrites()
+  s.recordExisting('/v/a.md', stat(42n, 7n))
+  s.recordExisting('/v/b.md', stat(42n, 7n))
+  assert.ok(!s.matches('/v/a.md', undefined), 'moved away')
+  assert.ok(!s.matches('/v/a.md', stat(42n, 7n)), 'and back, which keeps the time and the size')
+  assert.ok(s.matches('/v/b.md', stat(42n, 7n)), 'the others stay')
+
+  s.recordRemoved('/v/c.md')
+  assert.ok(!s.matches('/v/c.md', stat(5n, 1n)), 'restored')
+  assert.ok(!s.matches('/v/c.md', undefined), 'and deleted again')
+})
+
+test('one path made and deleted at once is ours in both states', () => {
+  const s = new SelfWrites()
+  s.recordRemoved('/v/a.md')
+  s.recordExisting('/v/a.md', stat(42n, 7n))
+  assert.ok(s.matches('/v/a.md', stat(42n, 7n)), 'deleted and made again')
+  s.recordRemoved('/v/a.md')
+  assert.ok(s.matches('/v/a.md', undefined), 'made and deleted again')
 })
 
 test('the ring is capped and drops the oldest', () => {

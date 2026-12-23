@@ -1,12 +1,15 @@
 /* The main process's half of the vault core: sends each call to the core's
- * thread and owns the close handshake (CONTRACT §1.6), which must keep working
- * when that thread is stuck on a dead disk. */
+ * thread, starts another one when a dead disk holds that, and owns the close
+ * handshake (CONTRACT §1.6), which must work even then. */
 
+import { setTimeout as sleep } from 'node:timers/promises'
 import { MessageChannel, Worker } from 'node:worker_threads'
 
-import type { UiPatch, VaultState } from '../../src/ipc.d'
-import { LOADING, SHARED_BYTES, siblingUrl, TRASH_SIGNAL } from './protocol.ts'
-import type { CoreInit, FromCore, Reply, TrashReply, TrashRequest } from './protocol.ts'
+import type { UiPatch, VaultInfo, VaultState } from '../../src/ipc.d'
+import { diskAnswers, within } from './disk-probe.ts'
+import type { VaultErrorWire } from './error.ts'
+import { AT_WORK, LOADING, SHARED_BYTES, siblingUrl, TRASH_SIGNAL } from './protocol.ts'
+import type { Call, CoreInit, FromCore, Reply, TrashReply, TrashRequest } from './protocol.ts'
 
 /** How long the page has to answer "flush and close" while nothing is being
  *  written. */
@@ -14,8 +17,17 @@ export const CLOSE_DEADLINE_MS = 2_000
 /** The end even if writes keep going. */
 export const CLOSE_HARD_CAP_MS = 15_000
 const CLOSE_POLL_MS = 50
-/** How long the last `state.json` write may take. */
-const LAST_FLUSH_MS = 500
+/** How long the last `state.json` write may take, which first waits for what the
+ *  core is doing. */
+export const LAST_FLUSH_MS = 2_000
+/** How long the threads may take to end. */
+const THREADS_END_MS = 500
+
+/** How long a call may wait before the disk is asked whether it is alive. */
+const PATIENCE_MS = 2_000
+/** A disk that says nothing for this long is dead. A network disk that is busy
+ *  with a big import still answers in time. */
+const DISK_ANSWER_MS = 2_000
 
 /** `electron-shell/native.mjs` looks for this in front of a §1.5 error. */
 const VAULT_ERROR = 'cairn.VaultError:'
@@ -31,48 +43,56 @@ const MUTATIONS = new Set([
   'moveEntry',
 ])
 
+/** Calls that need no answer from the open vault's disk. They are how the user
+ *  gets to another vault, so a dead disk must not hold them. */
+const FREE_OF_THE_VAULT = new Set([
+  'startupVault',
+  'openVault',
+  'currentVault',
+  'recentVaults',
+  'forgetVault',
+])
+
 export interface StartOptions {
   /** macOS's trash. Electron's `shell.trashItem` in the app. */
-  trashItem?: (abs: string) => Promise<void>
+  trashItem?: TrashItem
   closeHardCapMs?: number
 }
 
 type OnEvent = (event: string, payload: unknown) => void
-/** `stuck`: the core's thread did not answer, so an orderly exit, which waits
- *  for every thread, could hang for as long as the disk does. */
+type TrashItem = (abs: string) => Promise<void>
+/** `stuck`: a thread did not end, so an orderly exit, which waits for every
+ *  thread, could hang for as long as a dead disk does. */
 type OnQuit = (code: number, stuck: boolean) => void
 
-interface Pending {
-  method: string
+/** A call without an answer. */
+interface Pending extends Call {
   resolve: (value: unknown) => void
   reject: (e: Error) => void
 }
 
 const logLine = (text: string): void => console.error(`cairn: ${text}`)
 
-class CoreClient {
+const vaultError = (wire: VaultErrorWire): Error => new Error(VAULT_ERROR + JSON.stringify(wire))
+
+/* ── one thread ───────────────────────────────────────────────────────────── */
+
+/** The thread of the core, and the calls that it has not answered. */
+class CoreThread {
+  /** The vault it has open, or had last. */
+  root: string | undefined
   readonly #worker: Worker
   readonly #shared = new SharedArrayBuffer(SHARED_BYTES)
   readonly #flags = new Int32Array(this.#shared)
   readonly #pending = new Map<number, Pending>()
   readonly #onEvent: OnEvent
-  readonly #onQuit: OnQuit
-  readonly #trashItem: (abs: string) => Promise<void>
-  readonly #hardCapMs: number
+  readonly #trashItem: TrashItem
   readonly #trashPort: MessageChannel['port1']
-  #nextId = 1
   #dead: Error | undefined
-  #writesInFlight = 0
-  #writeActivity = 0
-  #closeToken = 0
-  #closeOk = false
 
-  constructor(onEvent: OnEvent, onQuit: OnQuit, prefsPath: string | null, opts: StartOptions) {
+  constructor(prefsPath: string | null, onEvent: OnEvent, trashItem: TrashItem) {
     this.#onEvent = onEvent
-    this.#onQuit = onQuit
-    this.#hardCapMs = opts.closeHardCapMs ?? CLOSE_HARD_CAP_MS
-    this.#trashItem =
-      opts.trashItem ?? (() => Promise.reject(new Error('there is no Trash in this process')))
+    this.#trashItem = trashItem
     const { port1, port2 } = new MessageChannel()
     this.#trashPort = port1
     port1.unref()
@@ -89,43 +109,54 @@ class CoreClient {
     this.#worker.unref()
   }
 
-  call(method: string, ...args: unknown[]): Promise<unknown> {
-    if (this.#dead !== undefined) return Promise.reject(this.#dead)
-    const id = this.#nextId++
-    const writes = MUTATIONS.has(method)
-    if (writes) this.#writeMoved(+1)
-    return new Promise<unknown>((resolve, reject) => {
-      if (this.#pending.size === 0) this.#worker.ref()
-      this.#pending.set(id, { method, resolve, reject })
-      try {
-        this.#worker.postMessage({ id, method, args })
-      } catch (e) {
-        this.#settle(id)
-        reject(e as Error)
-      }
-    }).finally(() => {
-      if (writes) this.#writeMoved(-1)
-    })
-  }
-
   get loading(): boolean {
     return Atomics.load(this.#flags, LOADING) === 1
   }
-
-  /** Starts opening `path` and returns at once. "Loading" from this moment, not
-   *  from when the core's thread gets to it. */
-  openInBackground(path: string): void {
-    Atomics.store(this.#flags, LOADING, 1)
-    this.call('openVault', path).catch((e: unknown) => {
-      Atomics.store(this.#flags, LOADING, 0)
-      const why = e instanceof Error ? e.message : String(e)
-      logLine(`could not reopen ${path}: ${why}`)
-    })
+  set loading(on: boolean) {
+    Atomics.store(this.#flags, LOADING, on ? 1 : 0)
   }
 
-  #writeMoved(by: 1 | -1): void {
-    this.#writesInFlight += by
-    this.#writeActivity += 1
+  get atWork(): Pending | undefined {
+    return this.#pending.get(Atomics.load(this.#flags, AT_WORK))
+  }
+
+  waitsFor(call: Pending): boolean {
+    return this.#pending.has(call.id)
+  }
+
+  send(call: Pending): void {
+    if (this.#dead !== undefined) {
+      call.reject(this.#dead)
+      return
+    }
+    if (this.#pending.size === 0) this.#worker.ref()
+    this.#pending.set(call.id, call)
+    const { id, method, args } = call
+    try {
+      this.#worker.postMessage({ id, method, args })
+    } catch (e) {
+      this.#settle(id)
+      call.reject(e as Error)
+    }
+  }
+
+  /** Nothing more is heard from it, and it does nothing more. Settles when it has
+   *  ended: a system call cannot be broken off, so on a dead disk that is when
+   *  the disk answers. */
+  async end(): Promise<void> {
+    this.#dead = new Error('cairn: this thread was ended')
+    const ended = this.#worker.terminate()
+    /* After terminate(), which makes the process wait for the thread again. */
+    this.#worker.unref()
+    await ended
+  }
+
+  /** Ends it, and returns the calls that are left without an answer. */
+  giveUp(): Pending[] {
+    const left = [...this.#pending.values()]
+    this.#pending.clear()
+    void this.end()
+    return left
   }
 
   #settle(id: number): Pending | undefined {
@@ -136,8 +167,11 @@ class CoreClient {
   }
 
   #receive(m: FromCore): void {
-    if ('event' in m) this.#onEvent(m.event, m.payload)
-    else if ('trash' in m) void this.#trash(m)
+    if (this.#dead !== undefined) return
+    if ('event' in m) {
+      if (m.event === 'nc://vault-opened') this.root = (m.payload as VaultInfo).root
+      this.#onEvent(m.event, m.payload)
+    } else if ('trash' in m) void this.#trash(m)
     else this.#answered(m)
   }
 
@@ -145,7 +179,7 @@ class CoreClient {
     const p = this.#settle(r.id)
     if (p === undefined) return
     if (r.ok) p.resolve(r.value instanceof Uint8Array ? asBuffer(r.value) : r.value)
-    else if (r.vault !== undefined) p.reject(new Error(VAULT_ERROR + JSON.stringify(r.vault)))
+    else if (r.vault !== undefined) p.reject(vaultError(r.vault))
     else p.reject(Object.assign(new Error(r.message), r.code && { code: r.code }))
   }
 
@@ -168,6 +202,117 @@ class CoreClient {
     logLine(`the vault core stopped: ${text}`)
     for (const p of this.#pending.values()) p.reject(this.#dead)
     this.#pending.clear()
+  }
+}
+
+/** A patch for the vault that is lost is dropped by the next thread, which has no
+ *  vault open; what it says about the window is kept. */
+function canDoWithout(root: string, { method, args }: Call): boolean {
+  if (method === 'openVault') return args[0] !== root
+  return FREE_OF_THE_VAULT.has(method) || method === 'saveUiState'
+}
+
+/** `ipcMain` and `native.mjs` want a Buffer over exactly its own memory. */
+function asBuffer(u8: Uint8Array): Buffer {
+  return Buffer.from(u8.buffer as ArrayBuffer, u8.byteOffset, u8.byteLength)
+}
+
+/* ── the client ───────────────────────────────────────────────────────────── */
+
+class CoreClient {
+  readonly #startThread: () => CoreThread
+  readonly #onEvent: OnEvent
+  readonly #onQuit: OnQuit
+  readonly #hardCapMs: number
+  #thread: CoreThread
+  /** They may still wait for their disk. */
+  readonly #givenUp: CoreThread[] = []
+  #nextId = 1
+  #writesInFlight = 0
+  #writeActivity = 0
+  #closeToken = 0
+  #closeOk = false
+
+  constructor(onEvent: OnEvent, onQuit: OnQuit, prefsPath: string | null, opts: StartOptions) {
+    this.#onEvent = onEvent
+    this.#onQuit = onQuit
+    this.#hardCapMs = opts.closeHardCapMs ?? CLOSE_HARD_CAP_MS
+    const trashItem =
+      opts.trashItem ?? (() => Promise.reject(new Error('there is no Trash in this process')))
+    this.#startThread = () => new CoreThread(prefsPath, onEvent, trashItem)
+    this.#thread = this.#startThread()
+  }
+
+  get loading(): boolean {
+    return this.#thread.loading
+  }
+
+  call(method: string, ...args: unknown[]): Promise<unknown> {
+    const { promise, resolve, reject } = Promise.withResolvers<unknown>()
+    const call: Pending = { id: this.#nextId++, method, args, resolve, reject }
+    this.#thread.send(call)
+    if (FREE_OF_THE_VAULT.has(method)) void this.#getPastDeadDisk(call)
+    if (!MUTATIONS.has(method)) return promise
+    this.#writeMoved(+1)
+    return promise.finally(() => this.#writeMoved(-1))
+  }
+
+  /** Resolves once the vault to reopen is known and its open has begun, NOT when
+   *  it is open: the page loads meanwhile, and `currentVault` answers "loading". */
+  async reopenLastVault(): Promise<void> {
+    const thread = this.#thread
+    thread.loading = true
+    let path: string | undefined
+    try {
+      path = (await this.call('startupVault')) as string | undefined
+    } finally {
+      if (path === undefined) thread.loading = false
+    }
+    if (path === undefined) return
+    this.call('openVault', path).catch((e: unknown) => {
+      thread.loading = false
+      const why = e instanceof Error ? e.message : String(e)
+      logLine(`could not reopen ${path}: ${why}`)
+    })
+  }
+
+  /* ── a dead disk ────────────────────────────────────────────────────────── */
+
+  /** A thread that is in a system call to a dead disk does not come back, and
+   *  `call` would wait behind it for ever. The disk is asked first: a big import
+   *  takes long, too, and must be left alone. */
+  async #getPastDeadDisk(call: Pending): Promise<void> {
+    for (;;) {
+      await sleep(PATIENCE_MS, undefined, { ref: false })
+      const thread = this.#thread
+      if (!thread.waitsFor(call)) return
+      const { atWork } = thread
+      /* A disk may take its time to open a vault while nobody waits for more. */
+      if (atWork === call) continue
+      const root = atWork?.method === 'openVault' ? String(atWork.args[0]) : thread.root
+      if (root === undefined || (await diskAnswers(root, DISK_ANSWER_MS))) continue
+      const stillHeld = thread.waitsFor(call) && thread.atWork === atWork
+      if (stillHeld) this.#giveUpThread(root)
+    }
+  }
+
+  #giveUpThread(root: string): void {
+    logLine(`the disk of ${root} does not answer; going on without that vault`)
+    const left = this.#thread.giveUp()
+    this.#givenUp.push(this.#thread)
+    this.#thread = this.#startThread()
+    /* Before the refusals: the page then keeps its unsaved text and stops saving. */
+    this.#onEvent('nc://vault-lost', { path: root })
+    const message = 'the disk does not answer'
+    for (const call of left) {
+      if (canDoWithout(root, call)) this.#thread.send(call)
+      else call.reject(vaultError({ kind: 'io', path: root, code: 0, message }))
+    }
+  }
+
+  #writeMoved(by: 1 | -1): void {
+    this.#writesInFlight += by
+    this.#writeActivity += 1
   }
 
   /* ── the close handshake ────────────────────────────────────────────────── */
@@ -212,36 +357,34 @@ class CoreClient {
       logLine(`close cancelled by the frontend (${reason ?? 'no reason given'})`)
       return
     }
+    await this.#writesEnded()
     await this.#quit()
   }
 
-  async #quit(): Promise<void> {
-    const flushed = await this.#flushPrefsInTime()
-    this.#closeOk = true
-    if (!flushed) logLine('the vault core did not answer; state.json may be out of date')
-    this.#onQuit(0, !flushed)
+  /** The page waits for its saves before it says yes. One that it did not wait
+   *  for must land all the same. */
+  async #writesEnded(): Promise<void> {
+    const end = performance.now() + this.#hardCapMs
+    while (this.#writesInFlight > 0 && performance.now() < end) await sleep(CLOSE_POLL_MS)
   }
 
-  async #flushPrefsInTime(): Promise<boolean> {
-    let timer: NodeJS.Timeout | undefined
-    const late = new Promise<boolean>((done) => {
-      timer = setTimeout(() => done(false), LAST_FLUSH_MS)
-    })
-    const flush = this.call('flushPrefs').then(
-      () => true,
-      () => true
-    )
-    try {
-      return await Promise.race([flush, late])
-    } finally {
-      clearTimeout(timer)
-    }
+  async #quit(): Promise<void> {
+    const flushed = await inTime(LAST_FLUSH_MS, this.call('flushPrefs'))
+    if (!flushed) logLine('the vault core did not answer; state.json may be out of date')
+    /* Only the end of a thread shows that nothing in it waits for a disk: the
+     * watcher and the searches ask one without holding any call. */
+    const threads = [this.#thread, ...this.#givenUp]
+    const allEnded = Promise.all(threads.map((thread) => thread.end()))
+    const ended = flushed && (await inTime(THREADS_END_MS, allEnded))
+    this.#closeOk = true
+    this.#onQuit(0, !ended)
   }
 }
 
-/** `ipcMain` and `native.mjs` want a Buffer over exactly its own memory. */
-function asBuffer(u8: Uint8Array): Buffer {
-  return Buffer.from(u8.buffer as ArrayBuffer, u8.byteOffset, u8.byteLength)
+/** Whether `work` comes to an end within `ms`, good or bad. */
+async function inTime(ms: number, work: Promise<unknown>): Promise<boolean> {
+  const over = (): boolean => true
+  return (await within(ms, work.then(over, over))) ?? false
 }
 
 let client: CoreClient | undefined
@@ -267,12 +410,7 @@ export const beginClose = (): boolean => core().beginClose()
 export const confirmClose = (ok: boolean, reason: string | null): Promise<void> =>
   core().confirmClose(ok, reason)
 
-/** Resolves once the vault to reopen is known and its open has begun, NOT when it
- *  is open: the page loads meanwhile, and `currentVault` answers "loading". */
-export async function startupOpen(): Promise<void> {
-  const path = (await core().call('startupVault')) as string | undefined
-  if (path !== undefined) core().openInBackground(path)
-}
+export const startupOpen = (): Promise<void> => core().reopenLastVault()
 
 export async function currentVault(): Promise<VaultState> {
   if (core().loading) return { state: 'loading' }

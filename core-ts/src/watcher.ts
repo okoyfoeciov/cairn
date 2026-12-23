@@ -4,15 +4,16 @@
  *
  * An event is only a hint. Each system words the same change differently and
  * may join several into one, so what happened is always decided by looking at
- * the disk and at what was there before. The unit is a folder: "read this one
- * again" is right for every kind of event, so renames are never paired up.
+ * the disk and at what was there before. What is said in the end is "read the
+ * tree again", which is right for every kind of event, so renames are never
+ * paired up.
  *
  * On Linux there is one watch per folder, because the kernel offers no other
  * kind. macOS watches the whole tree with one. */
 
-import { lstat, lstatSync, readFileSync, watch } from 'node:fs'
+import { lstat, lstatSync, watch } from 'node:fs'
 import type { BigIntStats, FSWatcher } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { canonicalRoot } from './entries.ts'
 import { errnoName } from './error.ts'
@@ -25,8 +26,9 @@ import type { SelfWrites } from './self-writes.ts'
 export const DEBOUNCE_MS = 150
 /** Or after this much noise, so that a long `git checkout` shows progress. */
 export const MAX_ACCUM_MS = 750
-/** Past this many, reading everything again is cheaper than following a list. */
-export const MAX_DIRTY = 512
+/** This many events at once are a flood. Far below the 16,384 that Linux holds:
+ *  when that queue overflows, the system says so, but Node does not pass it on. */
+const FLOOD_SIZE = 1024
 /** How often the root is checked. A renamed parent folder or an unmount raises
  *  no event at all. */
 export const ROOT_CHECK_MS = 500
@@ -44,8 +46,9 @@ export interface ContentHit {
 }
 
 export type WatchEvent =
-  /** Read the tree again. `contentHits` are the notes whose text may differ. */
-  | { kind: 'flush'; contentHits: ContentHit[]; fullRescan: boolean; dirs: string[] }
+  /** Read the tree again. `contentHits` are the notes whose text may differ;
+   *  after a `fullRescan` some of them may be missing. */
+  | { kind: 'flush'; contentHits: ContentHit[]; fullRescan: boolean }
   /** The root is gone, and nothing more will come. Do NOT read the tree again. */
   | { kind: 'vaultLost'; path: string }
   /** Some changes will be missed from now on. At most once per watcher. */
@@ -81,60 +84,18 @@ export const seams = {
   recursive: process.platform === 'darwin',
   /** The system may report changes from before the watch. */
   replays: process.platform === 'darwin',
-  floodSize: floodSize(),
+  floodSize: FLOOD_SIZE,
 }
 
-/** When the system drops events it says so, but Node does not pass that on. A
- *  queue that overflowed was full, so this many events at once is taken to mean
- *  that some are missing. Half the limit, because events of a folder that is no
- *  longer watched are thrown away uncounted. */
-function floodSize(): number {
-  if (process.platform === 'darwin') return 1024
-  try {
-    const max = Number(readFileSync('/proc/sys/fs/inotify/max_queued_events', 'utf8'))
-    return max > 0 ? Math.ceil(max / 2) : 8192
-  } catch {
-    return 8192
-  }
-}
-
-/** What one flush will say. */
-export class Batch {
-  readonly #dirs = new Set<string>()
-  readonly #hits = new Map<string, ContentHit>()
-  #fullRescan = false
-
-  get isEmpty(): boolean {
-    return !this.#fullRescan && this.#dirs.size === 0 && this.#hits.size === 0
-  }
-
-  rescanEverything(): void {
-    this.#fullRescan = true
-    this.#dirs.clear()
-  }
-
-  addDir(dir: string): void {
-    if (this.#fullRescan || this.#dirs.has(dir)) return
-    if (this.#dirs.size >= MAX_DIRTY) this.rescanEverything()
-    else this.#dirs.add(dir)
-  }
-
-  /** The latest one wins for a path. When the list is full the NEW one is
-   *  dropped: a hit is the only thing that tells the page its open note
-   *  changed, so those already collected must stay. */
-  addHit(hit: ContentHit): void {
-    if (this.#hits.size >= MAX_DIRTY && !this.#hits.has(hit.abs)) this.rescanEverything()
-    else this.#hits.set(hit.abs, hit)
-  }
-
-  toEvent(): Extract<WatchEvent, { kind: 'flush' }> {
-    return {
-      kind: 'flush',
-      contentHits: [...this.#hits.values()],
-      fullRescan: this.#fullRescan,
-      dirs: [...this.#dirs],
-    }
-  }
+/** What the next flush will say. */
+interface Batch {
+  /** When its first change was seen. */
+  readonly since: number
+  /** By path, so the latest look at a note counts. */
+  readonly hits: Map<string, ContentHit>
+  /** Events may be missing, so the flush first watches everything anew and
+   *  compares it with what is known. */
+  fullRescan: boolean
 }
 
 /** Which folder the root is, whatever its path: an unmount leaves an empty
@@ -201,17 +162,17 @@ export class VaultWatcher {
   readonly #id: RootId
   readonly #selfWrites: SelfWrites
   readonly #sink: (ev: WatchEvent) => void
+  readonly #openNote: () => string | null
   readonly #top: Folder
   readonly #startedNs = nowNs()
-  #batch = new Batch()
-  /** When the batch got its first entry. */
-  #firstAt: number | undefined
+  /** `undefined` while there is nothing to say. */
+  #batch: Batch | undefined
   #flushTimer: NodeJS.Timeout | undefined
   #rootTimer: NodeJS.Timeout | undefined
-  #checkingRoot = false
+  /** The disk has not answered the last regular look yet. */
+  #checking = false
   /** Events in this turn of the event loop. */
   #burst = 0
-  #rewatch = false
   #degraded = false
   #closed = false
 
@@ -219,19 +180,23 @@ export class VaultWatcher {
     root: string,
     id: RootId,
     selfWrites: SelfWrites,
-    sink: (ev: WatchEvent) => void
+    sink: (ev: WatchEvent) => void,
+    openNote: () => string | null
   ) {
     this.root = root
     this.#id = id
     this.#selfWrites = selfWrites
     this.#sink = sink
+    this.#openNote = openNote
     this.#top = newFolder(root)
   }
 
+  /** `openNote` is the path in the vault of the note on the screen. */
   static start(
     root: string,
     selfWrites: SelfWrites,
-    sink: (ev: WatchEvent) => void
+    sink: (ev: WatchEvent) => void,
+    openNote: () => string | null = () => null
   ): VaultWatcher {
     let real: string
     try {
@@ -241,7 +206,7 @@ export class VaultWatcher {
     }
     const id = rootId(real)
     if (id === undefined) throw new WatchStartError('watch-error')
-    const watcher = new VaultWatcher(real, id, selfWrites, sink)
+    const watcher = new VaultWatcher(real, id, selfWrites, sink, openNote)
     try {
       watcher.#follow(watcher.#top, undefined)
     } catch (e) {
@@ -312,10 +277,7 @@ export class VaultWatcher {
             was === undefined
               ? st.ctimeNs >= news
               : was.mtimeNs !== st.mtimeNs || was.size !== st.size
-          if (differs && !this.#selfWrites.matches(abs, st)) {
-            if (isMd(name)) this.#batch.addHit(hit(abs, st))
-            this.#batch.addDir(folder.path)
-          }
+          if (differs && !this.#selfWrites.matches(abs, st)) this.#newContent(abs, st)
         }
       }
       for (const name of gone) this.#forget(folder, name)
@@ -358,10 +320,11 @@ export class VaultWatcher {
     if (this.#closed) return
     const flooded = this.#countBurst()
     if (flooded || name === null) {
-      this.#batch.rescanEverything()
-      this.#rewatch = true
-    }
-    if (name !== null && !this.#isAboutItself(folder, name)) this.#onEntry(folder, renamed, name)
+      this.#changed().fullRescan = true
+      /* Reading events goes on for as long as there are any, and nothing else
+       * runs on this thread meanwhile, not even a save. Without watches it ends. */
+      if (flooded) unwatch(this.#top)
+    } else if (!this.#isAboutItself(folder, name)) this.#onEntry(folder, renamed, name)
     if (!this.#closed) this.#schedule()
   }
 
@@ -381,9 +344,11 @@ export class VaultWatcher {
     if (name !== folder.name || folder.files.has(name) || folder.folders.has(name)) return false
     if (lstatOrUndefined(join(folder.path, name)) !== undefined) return false
     if (folder === this.#top) this.#checkRootNow()
-    /* Its parent hears about a folder that went away. */
+    /* Its parent hears about a folder that went away. One that is still there may
+     * be another folder by now, made at once in place of the old one or uncovered
+     * by an unmount, and the old watch hears nothing from it. */
     if (!this.#closed && lstatOrUndefined(folder.path) !== undefined) {
-      this.#batch.addDir(folder.path)
+      this.#changed().fullRescan = true
     }
     return true
   }
@@ -414,13 +379,19 @@ export class VaultWatcher {
       st = lstatSync(abs, { bigint: true, throwIfNoEntry: false })
     } catch {
       /* Not known to be gone, so its watches stay. */
-      this.#batch.addDir(folder.path)
+      this.#changed()
       return
     }
     if (st === undefined) {
       /* The folder went, too. Its parent hears about that, and knows whether it
        * was our own doing. */
       if (folder !== this.#top && lstatOrUndefined(folder.path) === undefined) return
+    } else if (seams.recursive && st.isDirectory() && folder.folders.has(name)) {
+      /* Events further down may have been dropped. All that is said then is the
+       * name of a folder above, whose own times tell nothing about that, also
+       * when they are still as we left them. */
+      this.#changed().fullRescan = true
+      return
     } else if (seams.replays && st.ctimeNs < this.#startedNs) return
 
     const ours = this.#selfWrites.matches(abs, st)
@@ -435,19 +406,21 @@ export class VaultWatcher {
       }
       folder.files.delete(name)
     }
-    if (!ours) this.#batch.addDir(folder.path)
+    if (!ours) this.#changed()
   }
 
-  #lookAtFile(folder: Folder, name: string, st: BigIntStats, renamed: boolean, ours: boolean): void {
+  #lookAtFile(
+    folder: Folder,
+    name: string,
+    st: BigIntStats,
+    renamed: boolean,
+    ours: boolean
+  ): void {
     const was = folder.files.get(name)
     folder.files.set(name, seen(st, false))
     if (ours) return
-    const newContent = was === undefined || !onlyAttributes(was, st)
-    if (newContent && isMd(name)) this.#batch.addHit(hit(join(folder.path, name), st))
-    /* New text in a note the tree already has changes nothing in the tree. */
-    if (renamed || was === undefined || (newContent && !isMd(name))) {
-      this.#batch.addDir(folder.path)
-    }
+    if (was === undefined || !onlyAttributes(was, st)) this.#newContent(join(folder.path, name), st)
+    else if (renamed) this.#changed()
   }
 
   /** A folder is new, or another one took its name. */
@@ -465,11 +438,19 @@ export class VaultWatcher {
 
   /* ── flushing ───────────────────────────────────────────────────────────── */
 
+  /** There will be a flush. Returns what it says so far. */
+  #changed(): Batch {
+    return (this.#batch ??= { since: performance.now(), hits: new Map(), fullRescan: false })
+  }
+
+  #newContent(abs: string, st: BigIntStats): void {
+    const { hits } = this.#changed()
+    if (isMd(abs)) hits.set(abs, { abs, mtimeMs: mtimeMs(st), size: Number(st.size) })
+  }
+
   #schedule(): void {
-    if (this.#batch.isEmpty) return
-    const now = performance.now()
-    this.#firstAt ??= now
-    if (now - this.#firstAt >= MAX_ACCUM_MS) this.#flush()
+    if (this.#batch === undefined) return
+    if (performance.now() - this.#batch.since >= MAX_ACCUM_MS) this.#flush()
     else if (this.#flushTimer === undefined) {
       this.#flushTimer = setTimeout(() => this.#flush(), DEBOUNCE_MS)
     } else this.#flushTimer.refresh()
@@ -478,11 +459,9 @@ export class VaultWatcher {
   #flush(): void {
     clearTimeout(this.#flushTimer)
     this.#flushTimer = undefined
-    this.#firstAt = undefined
-    if (this.#rewatch) {
+    if (this.#batch?.fullRescan) {
       /* Before the batch is sent: the reading it causes then covers whatever
        * changed while a folder had no watch. */
-      this.#rewatch = false
       try {
         this.#follow(this.#top, 0n)
       } catch (e) {
@@ -493,10 +472,10 @@ export class VaultWatcher {
   }
 
   #send(): void {
-    if (this.#batch.isEmpty) return
-    const batch = this.#batch
-    this.#batch = new Batch()
-    this.#sink(batch.toEvent())
+    if (this.#batch === undefined) return
+    const { hits, fullRescan } = this.#batch
+    this.#batch = undefined
+    this.#sink({ kind: 'flush', contentHits: [...hits.values()], fullRescan })
   }
 
   /** Once: a watcher that failed usually fails again, and a banner that keeps
@@ -510,14 +489,39 @@ export class VaultWatcher {
   /* ── the root ───────────────────────────────────────────────────────────── */
 
   /** Not a synchronous call: on a dead network mount it would never return, and
-   *  this thread also has to open another vault. */
+   *  this thread also has to open another vault. Never two at a time, because
+   *  each one holds one of the few threads that Node has for this. */
   #checkRoot(): void {
-    if (this.#checkingRoot) return
-    this.#checkingRoot = true
+    if (this.#checking) return
+    this.#checking = true
     lstat(this.root, { bigint: true }, (e, st) => {
-      this.#checkingRoot = false
+      this.#checking = false
       if (rootIsGone(this.#id, e, e === null ? st : undefined)) this.#lost()
+      else if (seams.recursive && !this.#closed) this.#checkOpenNote()
     })
+  }
+
+  /** macOS can drop events without a word. The tree is then old until the next
+   *  one, but old text on the screen would be edited and refused at the save.
+   *  Asked like the root: a dead disk may still answer for that one. */
+  #checkOpenNote(): void {
+    const rel = this.#openNote()
+    if (rel === null) return
+    this.#checking = true
+    lstat(join(this.root, rel), { bigint: true }, (e, st) => {
+      this.#checking = false
+      const was = this.#knownFile(rel)
+      if (e !== null || was === undefined) return
+      if (was.mtimeNs !== st.mtimeNs || was.size !== st.size) this.#onEvent(this.#top, false, rel)
+    })
+  }
+
+  #knownFile(rel: string): Seen | undefined {
+    let folder: Folder | undefined = this.#top
+    for (const name of dirname(rel).split('/')) {
+      if (name !== '.') folder = folder?.folders.get(name)
+    }
+    return folder?.files.get(basename(rel))
   }
 
   #checkRootNow(): void {
@@ -537,10 +541,6 @@ export class VaultWatcher {
 
 function seen(st: BigIntStats, unreported: boolean): Seen {
   return { mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs, size: st.size, unreported }
-}
-
-function hit(abs: string, st: BigIntStats): ContentHit {
-  return { abs, mtimeMs: mtimeMs(st), size: Number(st.size) }
 }
 
 /** A folder that cannot be read, or that just went away, holds nothing to

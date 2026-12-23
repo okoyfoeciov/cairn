@@ -11,28 +11,23 @@
 import { spawn } from 'node:child_process'
 import {
   closeSync,
-  fchmodSync,
-  constants as fsc,
-  fstatSync,
-  fsyncSync,
   linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
-  readSync,
   realpathSync,
   renameSync,
   statSync,
   unlinkSync,
-  writeSync,
 } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
-import { errnoName, VaultError } from './error.ts'
+import { copyWhole, syncFolder } from './copy-file.ts'
+import { about, errnoName, orIo, quietly, VaultError } from './error.ts'
 import { fileExt, fileStem, isEpub, isMd, validateName } from './path.ts'
-import { MAX_BOOK_BYTES } from './read.ts'
+import { MAX_BOOK_BYTES, withRegular } from './read.ts'
 import { removeTree } from './remove-tree.ts'
 import { lstatOrUndefined } from './self-writes.ts'
 import type { SelfWrites } from './self-writes.ts'
@@ -229,15 +224,25 @@ function sameFile(a: BigIntStats, b: BigIntStats): boolean {
 function renameCaseOnly(srcAbs: string, dstAbs: string): void {
   const dstName = basename(dstAbs)
   const tmp = renameTmpPath(dirname(dstAbs), dstName)
-  aboutScratch(basename(srcAbs), () => renameSync(srcAbs, tmp))
-  aboutScratch(dstName, () => {
+  orIo(basename(srcAbs), () => renameSync(srcAbs, tmp))
+  orIo(dstName, () => {
     try {
       renameSync(tmp, dstAbs)
     } catch (e) {
       quietly(() => renameSync(tmp, srcAbs))
       throw e
     }
+    dropSecondName(tmp, dstAbs)
   })
+}
+
+/** Between two hard links of one file a rename does nothing and reports success.
+ *  The intermediate that is then still there would become a note again at the
+ *  first open after the real one was deleted. */
+function dropSecondName(tmp: string, dstAbs: string): void {
+  const left = lstatOrUndefined(tmp)
+  const dst = lstatOrUndefined(dstAbs)
+  if (left !== undefined && dst !== undefined && sameFile(left, dst)) unlinkSync(tmp)
 }
 
 /* ── move ─────────────────────────────────────────────────────────────────── */
@@ -311,65 +316,33 @@ function importFromOtherDisk(
   }
   placed = trueAbs(placed)
 
-  if (process.platform === 'linux') syncFolder(dstDirAbs)
+  orIo(dstDirAbs, () => syncFolder(dstDirAbs))
   /* It must really be there before the only other copy goes. */
   const post = about(placed, () => lstatSync(placed, BIGINT))
-  aboutScratch(sourceAbs, () => unlinkSync(sourceAbs))
+  orIo(sourceAbs, () => unlinkSync(sourceAbs))
   sw.recordRemoved(sourceAbs)
   sw.recordExisting(placed, post)
   return placed
 }
 
-const COPY_CHUNK = 1024 * 1024
-
 function copyBook(sourceAbs: string, tmp: string): void {
-  /* Checked again on the open file: it may have been swapped since. */
-  const flags = fsc.O_RDONLY | fsc.O_NOFOLLOW | fsc.O_NONBLOCK
-  const input = aboutScratch(sourceAbs, () => openSync(sourceAbs, flags))
-  try {
-    const before = aboutScratch(sourceAbs, () => fstatSync(input, BIGINT))
-    requireBook(sourceAbs, before)
-    const output = aboutScratch(tmp, () => openSync(tmp, 'wx', 0o644))
+  withRegular(sourceAbs, sourceAbs, (input, st) => {
+    /* Checked again on the open file: it may have been swapped since. */
+    requireBook(sourceAbs, st)
+    const output = orIo(tmp, () => openSync(tmp, 'wx', 0o644))
     try {
-      const copied = aboutScratch(tmp, () => copyBytes(input, output, MAX_BOOK_BYTES + 1))
-      if (copied > MAX_BOOK_BYTES) {
-        throw VaultError.tooLarge(sourceAbs, copied, MAX_BOOK_BYTES)
-      }
-      /* A file that is still being downloaded is refused, not cut and deleted. */
-      const after = aboutScratch(sourceAbs, () => fstatSync(input, BIGINT))
-      if (BigInt(copied) !== before.size || after.size !== before.size) {
-        throw VaultError.io(sourceAbs, new Error('the source changed during import'))
-      }
-      aboutScratch(tmp, () => {
-        fchmodSync(output, Number(before.mode) & 0o7777)
-        fsyncSync(output)
-      })
+      orIo(sourceAbs, () => copyWhole(input, st, output))
     } finally {
       closeSync(output)
     }
-  } finally {
-    closeSync(input)
-  }
-}
-
-/** Until the end of `input`, or `max` bytes. */
-function copyBytes(input: number, output: number, max: number): number {
-  const chunk = Buffer.allocUnsafe(COPY_CHUNK)
-  let total = 0
-  while (total < max) {
-    const got = readSync(input, chunk, 0, Math.min(chunk.length, max - total), null)
-    if (got === 0) break
-    for (let sent = 0; sent < got; ) sent += writeSync(output, chunk, sent, got - sent)
-    total += got
-  }
-  return total
+  })
 }
 
 /** Gives `tmp` the name `dst`, or says `false` when something already has it. A
  *  plain rename would replace a file that appeared a moment ago; a hard link
  *  never does. Not every disk has links, so there the name is claimed first. */
 export function publishNoReplace(tmp: string, dst: string): boolean {
-  return aboutScratch(dst, () => {
+  return orIo(dst, () => {
     try {
       linkSync(tmp, dst)
     } catch (e) {
@@ -392,21 +365,6 @@ function publishByClaim(tmp: string, dst: string): boolean {
   return true
 }
 
-/** So that the new name itself survives a power cut. */
-function syncFolder(dir: string): void {
-  let fd: number
-  try {
-    fd = openSync(dir, 'r')
-  } catch {
-    return
-  }
-  try {
-    aboutScratch(dir, () => fsyncSync(fd))
-  } finally {
-    closeSync(fd)
-  }
-}
-
 function requireBook(abs: string, st: BigIntStats): void {
   if (!st.isFile()) throw VaultError.notFound(abs)
   if (st.size > BigInt(MAX_BOOK_BYTES)) {
@@ -426,10 +384,11 @@ export function deleteEntry(
   sw: SelfWrites,
   trash: (abs: string) => void
 ): void {
-  const st = about(rel, () => lstatSync(abs))
   if (permanent) {
-    about(rel, () => (st.isDirectory() ? removeTree(abs) : unlinkSync(abs)))
+    about(rel, () => removeTree(abs))
   } else {
+    /* A missing entry is that, and not a trash that refused. */
+    about(rel, () => lstatSync(abs))
     try {
       trash(abs)
     } catch (e) {
@@ -467,31 +426,4 @@ function requireFolder(abs: string, label = abs): void {
     /* Whatever is wrong with it, it is no folder to work in. */
   }
   if (!isFolder) throw VaultError.notADirectory(label)
-}
-
-/** `path` is what the caller asked about: when it is missing or in the way, the
- *  error says so. */
-function about<T>(path: string, run: () => T): T {
-  try {
-    return run()
-  } catch (e) {
-    throw VaultError.fromIo(path, e)
-  }
-}
-
-/** For a step on the way, where a missing file is not "your note is gone". */
-function aboutScratch<T>(path: string, run: () => T): T {
-  try {
-    return run()
-  } catch (e) {
-    throw VaultError.io(path, e)
-  }
-}
-
-function quietly(run: () => void): void {
-  try {
-    run()
-  } catch {
-    /* Nothing more can be done, and the first error is the one worth telling. */
-  }
 }

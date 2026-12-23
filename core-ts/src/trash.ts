@@ -7,7 +7,6 @@
 
 import {
   closeSync,
-  copyFileSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -21,16 +20,24 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import type { Dirent } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import type { BigIntStats } from 'node:fs'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
-import { errnoName, osError } from './error.ts'
+import { copyWhole, isUnchanged, syncFolder } from './copy-file.ts'
+import { errnoName, orIo, quietly, VaultError } from './error.ts'
+import { withRegular } from './read.ts'
 import { joinBytes, removeTree } from './remove-tree.ts'
+import { lstatOrUndefined } from './self-writes.ts'
 
+const BIGINT = { bigint: true } as const
 const S_ISVTX = 0o1000
+/** For a folder of the trash: the notes in it are nobody else's business. */
+const PRIVATE = 0o700
 
-/** Throws an Error whose message a person can read. The item is then still
- *  where it was. */
+/** Throws an Error whose message a person can read. The item is then still where
+ *  it was and nothing is in the trash, with one exception, which the message
+ *  names: a full copy is in the trash, and the original could only be deleted in
+ *  part or not at all. */
 export function trashOnLinux(abs: string): void {
   trashWithMounts(abs, mountPoints())
 }
@@ -39,7 +46,7 @@ export function trashOnLinux(abs: string): void {
 export function trashWithMounts(abs: string, mounts: readonly string[]): void {
   /* The folder is resolved and the item is not: a symlink is trashed itself. */
   const parent = dirname(abs)
-  const item = join(naming(parent, () => realpathSync.native(parent)), basename(abs))
+  const item = join(orIo(parent, () => realpathSync.native(parent)), basename(abs))
   const home = resolveExistingPart(homeTrash())
 
   const disk = diskOf(item, mounts)
@@ -48,11 +55,13 @@ export function trashWithMounts(abs: string, mounts: readonly string[]): void {
 
 /* ── which trash ──────────────────────────────────────────────────────────── */
 
+/** A relative path depends on where the app was started. The XDG specification
+ *  says to ignore one. */
 function homeTrash(): string {
-  const { XDG_DATA_HOME, HOME } = process.env
-  if (XDG_DATA_HOME) return join(XDG_DATA_HOME, 'Trash')
-  if (HOME) return join(HOME, '.local/share/Trash')
-  throw new Error('neither XDG_DATA_HOME nor HOME is set, so there is no trash folder')
+  const { XDG_DATA_HOME = '', HOME = '' } = process.env
+  if (isAbsolute(XDG_DATA_HOME)) return join(XDG_DATA_HOME, 'Trash')
+  if (isAbsolute(HOME)) return join(HOME, '.local/share/Trash')
+  throw new Error('neither XDG_DATA_HOME nor HOME is a full path, so there is no trash folder')
 }
 
 /** The real path of something that may not exist yet. */
@@ -62,7 +71,7 @@ function resolveExistingPart(path: string): string {
     try {
       return join(realpathSync.native(at), ...missing)
     } catch (e) {
-      if (errnoName(e) !== 'ENOENT' || dirname(at) === at) throw explain(at, e)
+      if (errnoName(e) !== 'ENOENT' || dirname(at) === at) throw VaultError.io(at, e)
       missing.unshift(basename(at))
     }
   }
@@ -76,12 +85,12 @@ function trashOnDisk(top: string): string {
   if (isFolder(shared)) {
     /* Without the sticky bit, or through a symlink, another user could take
      * what is put there. */
-    const st = naming(shared, () => lstatSync(shared))
+    const st = orIo(shared, () => lstatSync(shared))
     const mine = join(shared, uid)
     if (!st.isSymbolicLink() && (st.mode & S_ISVTX) !== 0 && isFolder(mine)) return mine
   }
   const own = join(top, `.Trash-${uid}`)
-  if (!isFolder(own)) naming(own, () => mkdirSync(own))
+  if (!isFolder(own)) orIo(own, () => mkdirSync(own, PRIVATE))
   return own
 }
 
@@ -107,7 +116,7 @@ function mountPoints(): string[] {
   try {
     table = readFileSync('/proc/mounts', 'utf8')
   } catch {
-    table = naming('/etc/mtab', () => readFileSync('/etc/mtab', 'utf8'))
+    table = orIo('/etc/mtab', () => readFileSync('/etc/mtab', 'utf8'))
   }
   const mounts = parseMounts(table)
   if (mounts.length === 0) throw new Error('the list of mounted disks is empty')
@@ -129,38 +138,49 @@ export function parseMounts(table: string): string[] {
 function moveInto(trash: string, item: string): void {
   const files = join(trash, 'files')
   const infos = join(trash, 'info')
-  naming(files, () => mkdirSync(files, { recursive: true }))
-  naming(infos, () => mkdirSync(infos, { recursive: true }))
+  for (const dir of [files, infos]) {
+    orIo(dir, () => mkdirSync(dir, { recursive: true, mode: PRIVATE }))
+  }
+  const { inTrash, record } = claimName(files, infos, basename(item))
+  try {
+    /* Before the move, so there is never an item in the trash that nobody can
+     * put back. */
+    orIo(record, () => writeFileSync(record, recordOf(item), { flush: true }))
+    if (renamed(item, inTrash)) return
+    copyToTrash(item, inTrash)
+  } catch (e) {
+    quietly(() => unlinkSync(record))
+    throw e
+  }
+  /* The trash holds all of it now, so from here on the record stays. */
+  try {
+    removeTree(item)
+  } catch (e) {
+    const { message } = VaultError.io(item, e)
+    throw new Error(`a full copy is in the Trash, but the original could not be deleted: ${message}`)
+  }
+}
 
-  const name = basename(item)
+/** The first name that is free, held by an empty record. Every program makes the
+ *  record first and refuses one that exists, so nobody else takes the name now.
+ *  An item can also be there without a record; it is not replaced either. */
+function claimName(files: string, infos: string, name: string): { inTrash: string; record: string } {
   for (let n = 1; ; n++) {
-    const inTrash = n === 1 ? name : `${name}.${n}`
-    const info = join(infos, `${inTrash}.trashinfo`)
+    const free = n === 1 ? name : `${name}.${n}`
+    const inTrash = join(files, free)
+    const record = join(infos, `${free}.trashinfo`)
+    if (lstatOrUndefined(inTrash) !== undefined) continue
     try {
-      writeInfo(info, item)
+      closeSync(openSync(record, 'wx'))
+      return { inTrash, record }
     } catch (e) {
-      if (isTaken(e)) continue
-      throw e
-    }
-    try {
-      moveWithoutReplacing(item, join(files, inTrash))
-      return
-    } catch (e) {
-      try {
-        unlinkSync(info)
-      } catch {
-        /* The first error is the one worth telling. */
-      }
-      if (!isTaken(e)) throw e
+      if (errnoName(e) !== 'EEXIST') throw VaultError.io(record, e)
     }
   }
 }
 
-/** Before the move, so there is never an item in the trash that nobody can put
- *  back. */
-function writeInfo(info: string, item: string): void {
-  const text = `[Trash Info]\nPath=${encodePath(item)}\nDeletionDate=${localTime(new Date())}\n`
-  naming(info, () => writeFileSync(info, text, { flag: 'wx' }))
+function recordOf(item: string): string {
+  return `[Trash Info]\nPath=${encodePath(item)}\nDeletionDate=${localTime(new Date())}\n`
 }
 
 /** Every byte but the unreserved ones, which is stricter than
@@ -181,68 +201,79 @@ function localTime(d: Date): string {
   return `${date}T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
 }
 
-/** A rename replaces what is at the destination, so the name is first claimed
- *  with an empty file or folder that fails if anything is there. */
-function moveWithoutReplacing(src: string, dst: string): void {
-  const st = naming(src, () => lstatSync(src))
-  naming(dst, () => {
-    if (st.isDirectory()) mkdirSync(dst)
-    else closeSync(openSync(dst, 'wx'))
-  })
+/** `false` when the two are on different disks after all: the mount table does not
+ *  list every border, a btrfs subvolume for one. */
+function renamed(src: string, dst: string): boolean {
   try {
     renameSync(src, dst)
-    return
+    return true
   } catch (e) {
-    if (errnoName(e) !== 'EXDEV') throw explain(src, e)
-  }
-  /* The mount table did not say so, but it is another disk. The original goes
-   * only when the whole copy is there. */
-  if (st.isDirectory()) {
-    copyTree(Buffer.from(src), Buffer.from(dst))
-    naming(src, () => removeTree(src))
-  } else {
-    copyRegular(st.isFile(), src, dst)
-    naming(src, () => unlinkSync(src))
+    if (errnoName(e) === 'EXDEV') return false
+    throw VaultError.io(src, e)
   }
 }
 
-function copyTree(src: Buffer, dst: Buffer): void {
-  naming(dst, () => mkdirSync(dst, { recursive: true }))
-  const entries: Dirent<Buffer>[] = naming(src, () =>
-    readdirSync(src, { withFileTypes: true, encoding: 'buffer' })
-  )
-  for (const entry of entries) {
-    const from = joinBytes(src, entry.name)
-    const to = joinBytes(dst, entry.name)
-    if (entry.isDirectory()) copyTree(from, to)
-    else if (entry.isSymbolicLink()) {
-      naming(from, () => symlinkSync(readlinkSync(from, 'buffer'), to))
-    } else copyRegular(entry.isFile(), from, to)
+/** Every entry that has a copy in the trash, as it was just before. It is added as
+ *  soon as the copy exists, so that one that fails halfway is known to be ours. */
+type Copied = { path: Buffer; before: BigIntStats }[]
+
+/** All of it, or nothing. Every file is flushed by itself, which takes about 3 s
+ *  for 1,000 notes; `renamed` says how rarely that is needed. */
+function copyToTrash(item: string, inTrash: string): void {
+  const copied: Copied = []
+  try {
+    copyEntry(Buffer.from(item), Buffer.from(inTrash), copied)
+    orIo(inTrash, () => syncFolder(dirname(inTrash)))
+    /* A big folder takes a while. A note that was saved or added there after its
+     * turn would now be deleted without a copy. */
+    for (const { path, before } of copied) orIo(path, () => requireUnchanged(path, before))
+  } catch (e) {
+    /* With nothing copied, whatever is there was put there by somebody else. */
+    if (copied.length > 0) quietly(() => removeTree(inTrash))
+    throw e
   }
 }
 
-/** Opening a pipe to copy it would wait for a writer that may never come. */
-function copyRegular(isFile: boolean, src: string | Buffer, dst: string | Buffer): void {
-  naming(src, () => {
-    if (!isFile) throw new Error('it is not a regular file')
-    copyFileSync(src, dst)
+function requireUnchanged(path: Buffer, before: BigIntStats): void {
+  if (!isUnchanged(before, lstatSync(path, BIGINT))) {
+    throw new Error('it changed while it was being copied')
+  }
+}
+
+/** Not for a pipe or a device: opening one can wait for ever. */
+function copyEntry(src: Buffer, dst: Buffer, copied: Copied): void {
+  const before = orIo(src, () => lstatSync(src, BIGINT))
+  if (before.isDirectory()) copyFolder(src, dst, before, copied)
+  else if (before.isFile()) copyFile(src, dst, copied)
+  else if (before.isSymbolicLink()) copyLink(src, dst, before, copied)
+  else throw VaultError.io(src.toString(), new Error('it is not a file, a folder or a link'))
+}
+
+function copyFolder(src: Buffer, dst: Buffer, before: BigIntStats, copied: Copied): void {
+  /* As private as the original, but the copy has to be filled and, if that
+   * fails, emptied again. */
+  orIo(dst, () => mkdirSync(dst, (Number(before.mode) & 0o777) | PRIVATE))
+  copied.push({ path: src, before })
+  for (const name of orIo(src, () => readdirSync(src, 'buffer'))) {
+    copyEntry(joinBytes(src, name), joinBytes(dst, name), copied)
+  }
+  orIo(dst, () => syncFolder(dst))
+}
+
+function copyFile(src: Buffer, dst: Buffer, copied: Copied): void {
+  withRegular(src, src.toString(), (input, before) => {
+    const output = orIo(dst, () => openSync(dst, 'wx', 0o600))
+    copied.push({ path: src, before })
+    try {
+      orIo(src, () => copyWhole(input, before, output))
+    } finally {
+      closeSync(output)
+    }
   })
 }
 
-/* ── errors ───────────────────────────────────────────────────────────────── */
-
-function explain(path: string | Buffer, e: unknown): Error {
-  return new Error(`“${path.toString()}”: ${osError(e).message}`, { cause: e })
-}
-
-function naming<T>(path: string | Buffer, run: () => T): T {
-  try {
-    return run()
-  } catch (e) {
-    throw explain(path, e)
-  }
-}
-
-function isTaken(e: unknown): boolean {
-  return e instanceof Error && errnoName(e.cause) === 'EEXIST'
+function copyLink(src: Buffer, dst: Buffer, before: BigIntStats, copied: Copied): void {
+  const target = orIo(src, () => readlinkSync(src, 'buffer'))
+  orIo(dst, () => symlinkSync(target, dst))
+  copied.push({ path: src, before })
 }

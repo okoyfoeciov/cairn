@@ -1,29 +1,27 @@
-/* A search thread. It lives as long as the app does and may be terminated at any
- * moment, so it only ever reads files, and it says in shared memory how far it
- * got. */
+/* A search thread. It answers one request after the other, and only ever reads
+ * files, so it may be ended at any moment. */
 
 import { parentPort } from 'node:worker_threads'
 
+import type { Snippet } from '../../src/ipc.d'
 import { buildMatchers, parseQuery } from './query.ts'
-import type { Matchers } from './query.ts'
+import type { ForQuery } from './query.ts'
+import { Stopped } from './regex-machine.ts'
+import type { Matcher } from './regex-match.ts'
+import { PatternError } from './regex.ts'
 import { MAX_SNIPPETS_PER_FILE, loadNote, searchNote } from './search-file.ts'
-import type { NoteMatches, NoteText } from './search-file.ts'
 import {
   CHUNK,
   CURSOR,
   FILES_HIT,
   MATCHES,
-  MATCH_MS,
   MAX_FILES,
   MAX_SNIPPETS_IPC,
   MAX_TOTAL_MATCHES,
   SCANNED,
   SKIPPED,
-  STOP,
-  chunkEndCell,
-  progressCell,
 } from './search-job.ts'
-import type { ScanReply, ScanRequest } from './search-job.ts'
+import type { ExpandRequest, ScanRequest, SearchReply, Task } from './search-job.ts'
 
 /* Electron makes a `.asar` file look like a folder to `fs`. */
 ;(process as { noAsar?: boolean }).noAsar = true
@@ -31,74 +29,62 @@ import type { ScanReply, ScanRequest } from './search-job.ts'
 const port = parentPort
 if (port === null) throw new Error('cairn: this file only runs as a worker thread')
 
-const post = (reply: ScanReply): void => port.postMessage(reply)
+const post = (reply: SearchReply): void => port.postMessage(reply)
 
-port.on('message', (request: ScanRequest) => {
-  scan(request)
-  post({ scan: request.scan })
-})
+port.on('message', (task: Task) => post({ kind: 'done', snippets: answer(task) }))
 
-function scan({ scan, control, place, query, root, rels, resume }: ScanRequest): void {
-  const cells = new Int32Array(control)
-  const progress = progressCell(place)
-  const matchers = buildMatchers(parseQuery(query))
-  const paths = rels === '' ? [] : rels.split('\0')
-  const stopped = (): boolean => Atomics.load(cells, STOP) !== 0
-
-  let next = resume
-  for (;;) {
-    if (Atomics.load(cells, FILES_HIT) >= MAX_FILES) return
-    if (Atomics.load(cells, MATCHES) >= MAX_TOTAL_MATCHES) return
-    if (next === undefined) {
-      const from = Atomics.add(cells, CURSOR, CHUNK)
-      if (from >= paths.length) return
-      next = { from, to: Math.min(from + CHUNK, paths.length) }
-    }
-    Atomics.store(cells, chunkEndCell(place), next.to)
-    for (let id = next.from; id < next.to; id++) {
-      Atomics.store(cells, progress, 2 * id)
-      if (stopped()) return
-      const note = loadNote(`${root}/${paths[id]}`)
-      if (note === 'skipped') {
-        Atomics.add(cells, SKIPPED, 1)
-        continue
-      }
-      Atomics.add(cells, SCANNED, 1)
-      if (note === 'unreadable') {
-        Atomics.add(cells, SKIPPED, 1)
-        continue
-      }
-
-      const t0 = performance.now()
-      Atomics.store(cells, progress, 2 * id + 1)
-      const found = matchNote(note, matchers, stopped)
-      Atomics.store(cells, progress, 2 * id + 2)
-      Atomics.add(cells, MATCH_MS, Math.round(performance.now() - t0))
-
-      if (found === undefined) {
-        Atomics.add(cells, SKIPPED, 1)
-        continue
-      }
-      const { snippets, matchCount, complete } = found
-      if (matchCount === 0 || !complete) continue
-      Atomics.add(cells, MATCHES, matchCount)
-      if (Atomics.add(cells, FILES_HIT, 1) >= MAX_FILES) return
-      const more = snippets.length >= MAX_SNIPPETS_PER_FILE
-      post({ scan, hit: { id, snippets: snippets.slice(0, MAX_SNIPPETS_IPC), matchCount, more } })
-    }
-    next = undefined
+function answer({ request, stop }: Task): Snippet[] {
+  const cell = new Int32Array(stop)
+  const stopped = (): boolean => Atomics.load(cell, 0) !== 0
+  try {
+    const matchers = buildMatchers(parseQuery(request.query), stopped)
+    if (request.kind === 'expand') return expand(request, matchers)
+    scan(request, matchers, stopped)
+    return []
+  } catch (e) {
+    /* What is wrong with an expression has been said before any thread is asked. */
+    if (e instanceof Stopped || e instanceof PatternError) return []
+    throw e
   }
 }
 
-/** V8 throws when a pattern needs too much memory for one text. */
-function matchNote(
-  note: NoteText,
-  matchers: Matchers,
+function expand({ abs }: ExpandRequest, matchers: ForQuery<Matcher>): Snippet[] {
+  const note = loadNote(abs)
+  if (typeof note === 'string') return []
+  return searchNote(note, matchers, MAX_SNIPPETS_PER_FILE)?.snippets ?? []
+}
+
+/** The hits are posted on the way. */
+function scan(
+  { counts, root, rels }: ScanRequest,
+  matchers: ForQuery<Matcher>,
   stopped: () => boolean
-): NoteMatches | undefined {
-  try {
-    return searchNote(note, matchers, stopped)
-  } catch {
-    return undefined
+): void {
+  const cells = new Int32Array(counts)
+  const count = (cell: number): number => Atomics.load(cells, cell)
+  const add = (cell: number, n: number): number => Atomics.add(cells, cell, n)
+  const paths = rels === '' ? [] : rels.split('\0')
+
+  function scanNote(id: number): void {
+    if (stopped()) throw new Stopped()
+    const note = loadNote(`${root}/${paths[id]}`)
+    if (note !== 'skipped') add(SCANNED, 1)
+    const found = typeof note === 'string' ? undefined : searchNote(note, matchers, MAX_SNIPPETS_IPC)
+    if (found === undefined) {
+      add(SKIPPED, 1)
+      return
+    }
+    const { snippets, matchCount, more, complete } = found
+    if (matchCount === 0 || !complete) return
+    add(MATCHES, matchCount)
+    if (add(FILES_HIT, 1) >= MAX_FILES) return
+    post({ kind: 'hit', hit: { id, snippets, matchCount, more } })
+  }
+
+  while (count(FILES_HIT) < MAX_FILES && count(MATCHES) < MAX_TOTAL_MATCHES) {
+    const from = add(CURSOR, CHUNK)
+    const to = Math.min(from + CHUNK, paths.length)
+    if (from >= to) return
+    for (let id = from; id < to && count(FILES_HIT) < MAX_FILES; id++) scanNote(id)
   }
 }

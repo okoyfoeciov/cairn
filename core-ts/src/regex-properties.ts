@@ -25,8 +25,8 @@ const BINARY = `
   Join_C Logical_Order_Exception LOE Lowercase Lower Math Noncharacter_Code_Point NChar
   Pattern_Syntax Pat_Syn Pattern_White_Space Pat_WS Quotation_Mark QMark Radical
   Regional_Indicator RI Sentence_Terminal STerm Soft_Dotted SD Terminal_Punctuation Term
-  Unified_Ideograph UIdeo Uppercase Upper Variation_Selector VS White_Space space
-  XID_Continue XIDC XID_Start XIDS`
+  Unified_Ideograph UIdeo Uppercase Upper Variation_Selector VS White_Space WSpace
+  space  XID_Continue XIDC XID_Start XIDS`
 
 /** Long names only: a short one is four letters and needs just its capital. */
 const SCRIPTS = `
@@ -67,11 +67,15 @@ const categories = table(CATEGORIES)
 const binary = table(BINARY)
 const scripts = table(SCRIPTS)
 
+/** V8 looks at the case for `\p{ASCII}`, even when it is told to ignore it. */
+const classOf = (name: string): string => (name === 'ASCII' ? '\\0-\\x7f' : `\\p{${name}}`)
+
 function script(property: string, value: string): string | undefined {
   const name =
     scripts.get(value) ??
     (/^[a-z]{4}$/.test(value) ? value.charAt(0).toUpperCase() + value.slice(1) : undefined)
-  if (name === undefined) return undefined
+  /* What has no script is not a script, though JavaScript has a name for it. */
+  if (name === undefined || name === 'Zzzz') return undefined
   const src = `\\p{${property}=${name}}`
   try {
     new RegExp(src, 'v')
@@ -87,13 +91,13 @@ export function propertyClass(name: string, value?: string): string | undefined 
   const key = loose(name)
   if (value === undefined) {
     const found = binary.get(key) ?? categories.get(key)
-    return found === undefined ? script('Script', key) : `\\p{${found}}`
+    return found === undefined ? script('Script', key) : classOf(found)
   }
   switch (key) {
     case 'gc':
     case 'generalcategory': {
       const found = categories.get(loose(value))
-      return found === undefined ? undefined : `\\p{${found}}`
+      return found === undefined ? undefined : classOf(found)
     }
     case 'sc':
     case 'script':

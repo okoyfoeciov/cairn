@@ -48,7 +48,9 @@ export interface CoreInit {
 export const LOADING = 0
 /** Goes up with every answer on the trash port. */
 export const TRASH_SIGNAL = 1
-export const SHARED_BYTES = 8
+/** The id of the call that the core's thread is busy with, or 0. */
+export const AT_WORK = 2
+export const SHARED_BYTES = 12
 
 /** The file of a sibling thread: TypeScript source under `node`, a bundle in the
  *  app. */
