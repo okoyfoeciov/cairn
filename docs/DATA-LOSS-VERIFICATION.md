@@ -67,6 +67,7 @@ Comments in the code cite some of these tests by a short id:
 | `dl_06` | `the page asks for a new file in exactly one place: Save As` |
 | `dl_23` | `shipped-binary.test.mjs` |
 | `dl_25` | `what goes to the trash is what the button said` |
+| `dl_26` | `nothing goes to the trash while the trash is not ours` |
 | `dl_27` | `a refused trash keeps the note, and an accepted one holds it` |
 | `dl_28` | `every way to close the window goes through the flush, and the page answers both ways` |
 
