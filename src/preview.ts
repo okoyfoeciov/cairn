@@ -6,7 +6,7 @@
  * A PREVIEW, NOT A VIEWER.  The user's purpose is to confirm the file is in
  * the vault; seeing a picture, a page, a clip or a listing is the bonus.  So
  * there is no toolbar, no zoom, no open-with, and nothing is written: the
- * only state this surface leaves behind is `lastNote`, which `main.ts` owns.
+ * only state this surface leaves behind is `lastNote`, which `note-tab.ts` owns.
  *
  * THE TAKEOVER SHAPE IS THE READER'S.  One `#preview` host beside `#ed` in
  * the editor pane, hidden until a file is shown, and `.is-preview` on the

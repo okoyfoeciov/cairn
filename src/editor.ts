@@ -73,7 +73,7 @@ import { clipMenu, imageMenu, openMenu } from './menu'
  * The import is a VALUE import, not a type import, because the guard below
  * calls it — which is also why the modal has to be a module and not a
  * dependency injected through `configureEditor`: the guard is called from
- * `main.ts`, which already has the modal, and threading it through a fourth
+ * `entry-flows.ts`, which already has the modal, and threading it through a fourth
  * transport field would make it optional at exactly the call site where it is
  * the whole point. */
 import { openModal } from './modal'
@@ -1159,7 +1159,7 @@ export function restoreDraft(d: DraftBody): boolean {
 }
 
 /**
- * Secret-file creation's second half (`main.ts` does the `createNote`): fill
+ * Secret-file creation's second half (`entry-flows.ts` does the `createNote`): fill
  * a fresh EMPTY note with the template.  Refuses anything else — overwriting
  * a non-empty document from a creation gesture would be data loss wearing a
  * template's clothes.  The dispatch flips secret mode on through `onUpdate`.
@@ -1206,7 +1206,7 @@ export function selectRange(line: number, col: number, len: number): void {
  * In-note find's narrow seam into the single EditorView (src/find.ts).
  *
  * NOTE VIEWER ONLY: the Memoir journal page is a plain textarea outside this
- * module and never reaches these functions — `main.ts` refuses the Mod-F
+ * module and never reaches these functions — `note-tab.ts` refuses the Mod-F
  * toggle while the page is visible and hides the bar on every route to it.
  * Secret files are refused here too: the viewer replaces the editor, so
  * `findDocText` is null and the panel cannot open over it.
@@ -1433,7 +1433,7 @@ function enqueue<T>(run: () => Promise<T>): Promise<T> {
  * the open note (or its ancestor) must not overlap a write: a write that
  * passed step 1 renames its temp over the OLD path after the move (a
  * duplicate the self-write suppression can hide from the tree), and the
- * rename's own receipt handling races the write's. `main.ts` runs the tree's
+ * rename's own receipt handling races the write's. `entry-flows.ts` runs the tree's
  * rename/move through this; `delete` already goes through
  * `guardDeleteOfOpenNote` for the same reason.
  */
@@ -1490,7 +1490,7 @@ export function flushNow(reason: FlushReason): Promise<void> {
  * 6a.  §7.3 case 3 — the dirty-delete guard (errata 3, Z5).
  *
  * `docs/DATA-LOSS-VERIFICATION.md` finding F1: steps 1-4 of Z5's table are
- * here, steps 5-6 in `main.ts`.
+ * here, steps 5-6 in `entry-flows.ts`.
  *
  * WHY THE DECISION LIVES HERE AND NOT IN THE CALLER.  A delete that misses
  * unsaved edits trashes the PRE-EDIT file and drops the buffer.  A caller that
@@ -1622,7 +1622,7 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
   // clean branch too, which is strictly safer and never loses anything —
   // `dirty` is false on every path that reaches this line.
   //
-  // THE CALLER'S OBLIGATION, and `main.ts` honours it: once this returns
+  // THE CALLER'S OBLIGATION, and `entry-flows.ts` honours it: once this returns
   // `'proceed'` the editor has no open note, so `showEmpty()` MUST run on every
   // exit path afterwards — including the one where `delete_entry` itself fails
   // — or the pane is left showing text it can no longer save.

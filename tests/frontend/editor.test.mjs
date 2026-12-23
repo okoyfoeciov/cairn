@@ -1549,7 +1549,7 @@ test('§5.3: the content inset solves to 444, and code text to 460', () => {
     + computedPx(cb, AT.line, 'padding-left'), 460)
 })
 
-test('§5.4.2: the title box and the first body line land on 72 / 31.0656 / 113.0656', () => {
+test('§5.4.2: the title box and the first body line land on 72 / 31.0656 / 116.0096', () => {
   // READ FROM THE TOKEN, NOT A LITERAL.  This was `const EDITOR_PANE_TOP = 39`
   // and it is why §0.6 E8's strip change (39 -> 40) passed this file untouched:
   // a hardcoded pane top cannot notice that the pane moved.  base.css:66-71
