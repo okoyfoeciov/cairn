@@ -332,7 +332,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
       // A note, another book, a vault switch or a close won the race while the
       // book was being read.  The surface that won owns the reader slot now;
       // this request must not close whatever it put there.  Its read may have
-      // landed and claimed `open_note` all the same.
+      // landed and claimed the core's open note all the same.
       if (here()) reassertOpenDocument()
       return false
     }
@@ -386,7 +386,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     }
     if (seq !== surfaceSeq || !here()) {
       // Another surface or a vault switch won the race; it owns the pane now.
-      // The read may have landed and claimed `open_note` all the same.
+      // The read may have landed and claimed the core's open note all the same.
       if (here()) reassertOpenDocument()
       return false
     }

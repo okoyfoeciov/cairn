@@ -398,7 +398,7 @@ test('every mutation announces nc://tree-changed from INSIDE the command', async
   const created = await cmd.create_note({ parent: 'Notes', name: 'made.md' })
   assert.equal(created.path, 'Notes/made.md')
   const changed = await waitFor('nc://tree-changed')
-  assert.equal(changed.length, 1, 'app::repair_and_emit raised it; native.mjs did not')
+  assert.equal(changed.length, 1, 'the core raised it; native.mjs did not')
   assert.equal(changed[0].payload.epoch, created.epoch, 'the payload is THE EPOCH (§3.5)')
   await cmd.delete_entry({ path: 'Notes/made.md', permanent: true })
 })

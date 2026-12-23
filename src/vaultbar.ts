@@ -238,7 +238,7 @@ export function createVaultBar(deps: VaultBarDeps, root: ParentNode = document):
         // A vault whose folder vanished MID-SESSION is SHOWN and DISABLED, not
         // hidden: the user's mental model is "my vaults", and silently dropping
         // one reads as data loss even when it is only a missing volume. On the
-        // NEXT LAUNCH the core prunes it (`prune_missing_vaults`, user ruling
+        // NEXT LAUNCH the core prunes it (`pruneMissingVaults`, user ruling
         // 2026-09-14), so this row only ever describes a deletion that happened
         // while the app was running.
         label: v.exists ? v.name : v.name + ' (missing)',

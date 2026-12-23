@@ -17,12 +17,11 @@
  * The frontend switches on `VaultError.kind` and MUST NOT parse `message`,
  * which is OS-localised.
  *
- * NOTE ON `SortMode`.  §1.5 declares it `const enum`.  Here it is a `declare`d
- * one, because node runs `core-ts/` by erasing its types and an enum with a value
- * cannot be erased.  So its members may not be READ at runtime and nothing in the
- * app writes `SortMode.NameAsc`; the wire value is the number.  There is no sort
- * MENU (§0.12 E14) — the four orders exist on the wire and command 7 is live, but
- * the frontend only ever sends 0.
+ * NOTE ON `SortMode`.  It is a `declare`d enum, because node runs `core-ts/` by
+ * erasing its types and an enum with a value cannot be erased.  So its members may
+ * not be READ at runtime and nothing in the app writes `SortMode.NameAsc`; the wire
+ * value is the number.  There is no sort MENU (§0.12 E14) — the four orders exist
+ * on the wire and command 7 is live, but the frontend only ever sends 0.
  */
 
 /** Vault-relative, '/'-separated, no leading slash. "" is the vault root. Notes keep ".md". */

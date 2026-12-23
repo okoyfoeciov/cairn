@@ -71,7 +71,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | M49 | TreeBlob v1, one crossing | §3.1 |
 | M50 | The same rule as B7 | §6.2 |
 | M51 | The core owns normalise/denormalise, never the caller | §2.1, §2.4 |
-| M52 | `validate_name` (create/rename) and `validate_rel_for_lookup` (resolution) are different functions | §7.3 case 11 |
+| M52 | `validateName` (create/rename) and `validateRelForLookup` (resolution) are different functions | §7.3 case 11 |
 | M53 | Four sort orders; no `ctime` | §1.5 |
 | M54 | The core's open note is updated on rename and cleared on delete | §7.3 cases 4–6 |
 | M55 | The flush handshake | §1.6 |
@@ -970,7 +970,7 @@ hover-revealed so the RESTING popover keeps §0.27 E67's box (`widthAtRest === w
 asserted in a real engine). It is **omitted** on the open vault's row rather than drawn disabled
 (§9 E4), and **kept** on a missing vault's row: that row is disabled, forgetting it is the one thing
 left to do with it, and the core prunes missing vaults on the NEXT launch
-(`prune_missing_vaults`), so the row only ever describes a deletion that happened while the app was
+(`pruneMissingVaults`), so the row only ever describes a deletion that happened while the app was
 running.
 
 #### §0.30.2 — The tab strip's `+` is deleted (E71)
@@ -3450,7 +3450,7 @@ export type VaultPath = string;
 
 /** Wire value is the u8. The named members exist for readability only; sorting is pinned to
     file name A-Z in the UI (§0.12 E14) and the frontend only ever sends 0. */
-export const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc = 3 }
+export declare const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc = 3 }
 
 /* CASING: every type in this file is camelCase on the wire (§1.1). There is no snake_case field
    anywhere below. */
@@ -3820,7 +3820,7 @@ re-verified since with BOM-only, empty, no-trailing-newline, lone-CR and multi-b
 | T2.2 | Feed `decodeNote` a bare-bytes buffer | throws `magic 0x… != 0x4e4f5445` |
 | T2.3 | Feed `decodeNote` a JS `Array` of numbers | throws `did not return an ArrayBuffer` |
 | T2.4 | Feed `decodeNote` a frame whose `size` disagrees with the body | throws |
-| T2.5 | 200,000 realistic mtimes through `encode_note` → `decodeNote` | 0 silent acceptances of a wrong offset |
+| T2.5 | 200,000 realistic mtimes through `encodeNote` → `decodeNote` | 0 silent acceptances of a wrong offset |
 | T2.6 | Non-UTF-8 note | `notUtf8`, and the file is byte-identical afterwards |
 | T2.7 | The mixed-EOL note of §2.4.1, read then saved | exactly the bytes §2.4.1 prints; idempotent on a second round trip; no `\r` deleted; and an unedited open performs **zero** writes |
 

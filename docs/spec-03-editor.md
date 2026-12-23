@@ -700,8 +700,8 @@ call is the whole `detached` trigger.
 
 **`Save as…` — the `detached` bar's left button, specified.** The bar reads
 `This note was renamed or removed outside the app. [ Save as… ] [ Discard ]`, and **`Save as…` is the
-app's Save-As**: the only producer of `x-create: '1'` anywhere. It opens the same inline name editor
-as a rename (`validate_name`, the `beforeinput` filter, the `.bad` flash in `--text-error`),
+app's Save-As**: the only caller that sends `create: true` anywhere. It opens the same inline name editor
+as a rename (`validateName`, the `beforeinput` filter, the `.bad` flash in `--text-error`),
 defaulted to the note's old basename and rooted at the old parent folder. On commit:
 
 ```ts
@@ -742,7 +742,7 @@ Keyed by `VaultPath`, which means two upkeep rules:
 ## 10. Large notes
 
 **The cap is normative: see CONTRACT.md §7.3 case 15 — `MAX_NOTE_BYTES = 8 MiB`, refused with
-`VaultError::TooLarge { path, bytes, limit }`.**
+`tooLarge { path, bytes, limit }`.**
 
 **Every note the app will open therefore fits in 8 MiB, and one opens normally. No virtualisation
 beyond CM6's built-in viewport rendering is needed or wanted.**

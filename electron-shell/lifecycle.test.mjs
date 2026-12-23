@@ -151,9 +151,9 @@ test('step 7: ⌘Q / Ctrl-Q flushes through the SAME function as the ✕', { ski
   assert.ok(existsSync(join(dir, 'state.json')), 'state.json was not flushed by the quit')
 })
 
-/* §7.5: the vault open at quit is the vault a normal launch reopens. The Electron
- * shell never called `spawn_startup_open`, so every launch from the app grid came
- * up with no vault. The relaunch passes NO `CAIRN_VAULT`, exactly like a user. */
+/* §7.5: the vault open at quit is the vault a normal launch reopens. Without
+ * the shell's `startupOpen()` every launch from the app grid comes up with no
+ * vault. The relaunch passes NO `CAIRN_VAULT`, exactly like a user. */
 test('§7.5: a relaunch with no CAIRN_VAULT reopens the vault that was open at quit', { skip: SKIP }, async () => {
   const { dir, vault } = fixture()
   const first = await watch(launch({ CAIRN_QUIT_PROBE: '1', CAIRN_VAULT: vault, CAIRN_STATE_DIR: dir }))

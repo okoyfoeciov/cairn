@@ -1,7 +1,7 @@
 // Owner: 01 / 04 / 03 (the chrome, tree-chrome and tab-strip modules).
 // `node --test tests/frontend/`.
 //
-// Spec: CONTRACT.md §7.3 case 11 (validate_name, M52), §5.4.2 (the inline
+// Spec: CONTRACT.md §7.3 case 11 (validateName, M52), §5.4.2 (the inline
 // title shares the same filter), §3.3 (the cap banners, verbatim copy),
 // §5.1 (the token table, X3), §5.9 (the nav toolbar's origin), §5.12.4.3 (no
 // third scroller), §5.1 rule 5 / M59 (no transitions), §7.4 (the tab is not

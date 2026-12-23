@@ -45,7 +45,7 @@ export const DEBOUNCE_MS = 1_000
  * clamps against the real window. */
 export const SIDEBAR_W_MIN = 120
 export const SIDEBAR_W_MAX = 4_000
-/** `app-main.mjs` repeats this band: it reads the file before it is tidied. */
+/** `window-args.mjs` repeats this band: it reads the file before it is tidied. */
 export const EXPLAIN_H_MIN = 140
 export const EXPLAIN_H_MAX = 4_000
 

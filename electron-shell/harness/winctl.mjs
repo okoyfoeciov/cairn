@@ -62,7 +62,7 @@ export async function afterLoad({ win, reportClose }) {
   }))
 
   /* The ✕ last, because it ends the run.  The click drives the whole path: ✕ ->
-     `win.close()` -> `begin_close` -> `nc://flush-and-close` -> the page's
+     `win.close()` -> `beginClose` -> `nc://flush-and-close` -> the page's
      `flushAndClose()` -> `confirm_close(true)` -> the core's quit -> `app.exit`.
      The quit itself reports (`onQuit` in index.mjs), so the line says that the
      close completed THROUGH the handshake, and not merely that a window object

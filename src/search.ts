@@ -137,7 +137,7 @@ export function isRegexQuery(raw: string): boolean {
 }
 
 /** True when smart case ENGAGES, i.e. matching becomes case-sensitive.  Mirrors
- *  `Query::smart_case_engaged` — the needle is the pattern for a regex and the
+ *  `smartCaseEngaged` in core-ts/src/query.ts — the needle is the pattern for a regex and the
  *  whole trimmed query for a literal. */
 export function smartCaseEngaged(raw: string): boolean {
   const q = raw.trim()

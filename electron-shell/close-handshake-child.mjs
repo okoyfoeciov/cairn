@@ -125,7 +125,7 @@ if (SCENARIO === 'watchdog') {
      THE SECOND SENTINEL IS THE DISCRIMINATOR. `open_vault`'s own debounced save
      lands around t+1,000 ms and does NOT contain it. This one is written at
      t+1,500, so ITS debounce would land at t+2,500 -- 500 ms AFTER the watchdog
-     fires. If the file read inside the quit callback contains it, `flush_prefs`
+     fires. If the file read inside the quit callback contains it, `flushPrefs`
      is what wrote it and nothing else could have. */
   const armedAt = Date.now()
   const armed = core.beginClose()

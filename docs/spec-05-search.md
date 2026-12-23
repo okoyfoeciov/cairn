@@ -630,7 +630,7 @@ deliberately one bucket — the user's question is "did anything get missed", no
 | query empty | `Search this vault` | `Wrap the query in /slashes/ for a regular expression.` |
 | query is 1 char, no filename hit | `Type 2 characters to search note contents` | — |
 | ≥ 2 chars, complete, 0 results | `No results` | `Searched 5,000 notes in 48 ms` |
-| invalid regex | rendered in `.sr-error`, verbatim first line from `RegexMatcher::build` | — |
+| invalid regex | rendered in `.sr-error`, the first line of the core's own message (`PatternError`), verbatim | — |
 | vault has no notes | `This vault has no notes` | — |
 
 The regex hint in the empty state is the *only* place the escape hatch is documented: it is

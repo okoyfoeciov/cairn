@@ -208,21 +208,18 @@ export function displayName(rel: string): string {
  * already owns every vault-path string helper and main.ts owns nothing.
  *
  * `root` is `VaultInfo.root`, and it is the CANONICALISED root, not the user's
- * spelling: `open_vault_blocking` runs the path through `fsops::canonical_root`
- * (i.e. `fs::canonicalize`, full symlink resolution) before the walk, and the
- * arena's `root_path` — which is what `VaultInfo.root` serialises — is that
- * result.  It is canonicalised for a data-loss reason and not for tidiness: the
- * watcher reports canonical paths, so a user-spelled arena root would make every
- * fingerprint miss and turn each of our own saves into a spurious §7.3 case 7
- * conflict bar.  It is also the `state.json` key, and a test asserts the two
- * agree.
+ * spelling: the core resolves every symlink in it (`canonicalRoot` in
+ * core-ts/src/entries.ts) before the walk.  That is for a data-loss reason and
+ * not for tidiness: the watcher reports canonical paths, so a root in the user's
+ * spelling would make every fingerprint miss and turn each of our own saves into
+ * a spurious §7.3 case 7 conflict bar.  It is also the `state.json` key, and a
+ * test asserts the two agree.
  *
  * THE CONSEQUENCE, STATED SO NOBODY IS SURPRISED BY IT: a user who opened
  * `~/Notes` through a symlink to `/Volumes/SSD/Notes` copies the second form.
  * The path is correct and resolves; it is simply not the string they typed.
- * (`fs::canonicalize` is deliberately NOT used as a traversal check anywhere —
- * that guarantee is the arena, §7.3 cases 12/13 — and this is a different use
- * of the same function, not an exception to that rule.)
+ * (Resolving a path is deliberately NOT the traversal check anywhere: that
+ * guarantee is the walked tree, §7.3 cases 12/13.)
  *
  * TWO CASES THAT ARE NOT COSMETIC:
  *   - `rel === ''` is the vault root itself (the empty-space menu targets it),

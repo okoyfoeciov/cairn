@@ -885,9 +885,9 @@ test('E112 — a vault switch resets the preview', async () => {
 /* ═══ E112 — an abandoned read gives the open document its claim back ═════ */
 
 /** The note `a.md` is open in the editor, and `onPathChanged` patches its
- *  `lastNote` as the real editor does.  Commands 28 and 30 claim
- *  `AppState.open_note` when their read lands, so every open that is then
- *  abandoned must re-send the page's own `lastNote` and flush it. */
+ *  `lastNote` as the real editor does.  Commands 28 and 30 claim the core's open
+ *  note when their read lands, so every open that is then abandoned must re-send
+ *  the page's own `lastNote` and flush it. */
 async function bootWithNote(extra = {}, preview, reader) {
   let cur = null
   let g = null
@@ -991,7 +991,7 @@ test('E108 — a book read that is abandoned or fails re-sends the open note as 
         'a cancelled book read kept the claim it took when it landed')
     }
     {
-      // read_book succeeded (and claimed), the EPUB did not parse.
+      // read_epub succeeded (and claimed), the EPUB did not parse.
       const r = fakeReader({ path: null, visible: false }, () => Promise.resolve(false))
       const { got, calls } = await bootWithNote({}, undefined, r)
       got.treeHost.openNote('B.epub')

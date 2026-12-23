@@ -12,7 +12,7 @@
 // So this file never writes an offset down.  It gets its behaviour from
 // `src/note_frame.js` and its *valid* fixtures from a FRAME SOURCE, which is
 // CONTRACT §2.4 T2.5's own arrangement: "200,000 realistic mtimes through
-// `encode_note` -> `decodeNote`", i.e. the CORE encodes and the page decodes.
+// `encodeNote` -> `decodeNote`", i.e. the CORE encodes and the page decodes.
 //
 // Set `CAIRN_FRAME_FIXTURES=<dir>` to a directory of files written by the core's
 // own `encodeNote` (core-ts/tests/frame-fixtures.test.ts), named `<case>.frame`

@@ -611,9 +611,9 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * it came from.
    *
    * THE READ DOES NOT CLAIM THE NOTE.  `readNote(path, false)` is command 8's
-   * unclaimed form: reading a row to copy it must not make it the core's
-   * `open_note`, or the watcher would stop reporting external changes to the note
-   * the editor actually holds.
+   * unclaimed form: reading a row to copy it must not make it the core's open
+   * note, or the watcher would stop reporting external changes to the note the
+   * editor actually holds.
    *
    * This handler has already awaited the file read, so unlike `copyAbsolutePath`
    * it can lose the click or the focus, and then `writeClipboard`'s fallback to

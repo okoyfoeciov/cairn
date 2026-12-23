@@ -799,7 +799,7 @@ recorded so nobody mistakes them for regressions:
   the same; measured with the `main-flows` harness. *Closed by:* putting the page back when an
   open it stepped aside for fails.
 - **`O_NOFOLLOW` covers only the final path component.** Commands 8 (`read_note`), 14 (the search
-  workers), 15 (`search_expand`), 25 (`secret_notes`' head read), 28 (`read_book`) and 30 open a
+  workers), 15 (`search_expand`), 25 (`secret_notes`' head read), 28 (`read_epub`) and 30 open a
   walked entry one way, `openRegular` (`core-ts/src/read.ts`): one `O_NONBLOCK | O_NOFOLLOW` open,
   `ELOOP` → `notFound`, and `fstat` on the handle must say regular file. So an entry swapped for a
   symlink or a FIFO after the walk is `notFound` for 8, 28 and 30, a skipped file for 14, `[]` for 15

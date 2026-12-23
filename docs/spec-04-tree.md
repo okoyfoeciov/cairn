@@ -613,7 +613,7 @@ Renaming to the identical name is a no-op (commit closes the editor, no IPC).
 
 ### 8.4 Name validation
 
-Normative: see CONTRACT.md §7.3 case 11 (`validate_name` vs `validate_rel_for_lookup`) and §1.5
+Normative: see CONTRACT.md §7.3 case 11 (`validateName` vs `validateRelForLookup`) and §1.5
 (`invalidName` / `invalidPath`). Case-only renames on a case-insensitive filesystem: see CONTRACT.md
 §7.3 case 10.
 

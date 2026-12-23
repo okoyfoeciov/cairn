@@ -657,7 +657,7 @@ test('§7.3 case 3 branch 3 — DELETE WITHOUT SAVING proceeds, writes NOTHING, 
 
   // And the point of step 4: the blur/visibilitychange flush §7.2 fires
   // unconditionally must now be a no-op, or it would recreate the note through
-  // the very window `x-create: '0'` exists to close.
+  // the very window `create: false` exists to close.
   await M.ED.flushNow('blur').catch(() => {})
   await M.ED.flushNow('hidden').catch(() => {})
   assert.deepEqual(writes(ipc), [], 'a later flush wrote to a note the user deleted')
@@ -676,7 +676,7 @@ test('§7.3 case 3 — a CLEAN buffer is never prompted, and proceeds', async ()
 })
 
 test('F3 — the guard does not return while a write is IN FLIGHT (settleWrites)', async () => {
-  // Finding F3, exactly: `x-create: '0'` cannot close a write that had already
+  // Finding F3, exactly: `create: false` cannot close a write that had already
   // passed step 1b when the delete landed, because step 8's rename creates the
   // destination whether or not it existed.  Cancelling the timers cannot close
   // it either — cancelling stops a write from being ISSUED, not one already
