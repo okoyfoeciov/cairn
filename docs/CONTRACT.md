@@ -517,7 +517,7 @@ Each cost time and none produced an error message.
    four-line file. `app-main.mjs` is shaped `whenReady().then(...)`.
 2. **A running worker thread keeps its process alive**, so a process that starts the core never exits
    on its own: `node --test` runs every assertion, passes, and hangs. The core's threads and its
-   shell child are `unref`ed (`client.ts`, `search-thread.ts`, `disk-probe.ts`).
+   shell child are `unref`ed (`core-thread.ts`, `search-thread.ts`, `disk-probe.ts`).
 3. **A renderer's `performance.now()` is clamped to 100 µs** (a Spectre mitigation). Time the whole
    loop and divide.
 
