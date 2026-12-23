@@ -85,81 +85,29 @@
  * row box off its ink.  It is a little UNDER one row on the 27px pitch, not the
  * one-to-two rows it looks like.
  *
- * THE SEQUENCE IS KEPT AS A RECORD, and it is the only reason this comment is
- * longer than one line: 24 [S] -> 72 -> 216 -> 144 -> 108 -> 24 [S].  Every step
- * between the two 24s was a user ruling tried in the app, and the last one
- * returns to the transcription.  **Do not re-derive any of them**; if this
- * number is ever to move again it moves by a ruling, and the ruling that stands
- * today is "copy Obsidian".
- *
  * [S] `.nav-files-container` (app.css:15817-15818):
  *
  *     padding: var(--size-4-1) var(--size-4-3) var(--size-4-6) var(--size-4-3);
  *     padding-bottom: max(var(--safe-area-inset-bottom), var(--size-4-6));
  *
- * `--size-4-6` is 24px (app.css:2661).  ONLY THE BOTTOM IS TRANSCRIBED: the
- * other three are Obsidian's horizontal box model for its rows, and Cairn's is
- * §5.2's `--cx0`/`--tx0` measured geometry, which G9 asserts to the pixel.
- * Copying the 12px sides would move every row and fail four gate rows.
- * `--safe-area-inset-bottom` is 0 on both of Cairn's targets and the `max()` is
- * dropped with it, rather than transcribed as a value that can never win.
+ * `--size-4-6` is 24px (app.css:2661).  ONLY THE BOTTOM IS TRANSCRIBED: Cairn's
+ * horizontal geometry is §5.2's measured `--cx0`/`--tx0`, and Obsidian's 12px
+ * sides would move every row.  The safe-area inset is 0 on both of Cairn's
+ * targets, so the `max()` is dropped.
  *
- * IT COSTS THE GATE NOTHING: padding-bottom leaves the BORDER box alone, and
- * every `tree.scroll` and `sidebar.gutter` row in verify-geometry.js reads the
- * border box or the horizontal content box.  What it changes is `scrollHeight`,
- * which is the point.
+ * SCOPED TO THE TREE, not `.search-scroller`: Obsidian does not pad its search
+ * panel. */
+/* §0.34.4 — AND OBSIDIAN'S OWN 12px AT THE TOP.  [S] Measured with its own
+ * app.css over its own DOM: the gap from the nav buttons to the first row is
+ * `.nav-header`'s 8px bottom padding (app.css:15784) plus
+ * `.nav-files-container`'s 4px top padding (:15817).
  *
- * SCOPED TO THE TREE.  `.search-scroller` is grouped with it in every other rule
- * in this file and NOT in this one: the search panel draws no context menu, so
- * empty space below its last hit would buy nothing and it is not what Obsidian
- * pads either.  The ruling above does not widen that scope: a search panel has
- * no create rows to reach either. */
-/* §0.34 E80 — AND OBSIDIAN'S OWN 12px AT THE TOP.  A user ruling, revised
- * twice, and the last revision is a TRANSCRIPTION rather than a size:
- *   §0.34 E80    `var(--row-h)`         *"Let's say 1 row's height is okay!"*
- *   §0.34.3      `calc(--row-h / 2)`    *"half a row's height is enough"* = 13.5
- *   §0.34.4 [S]  `12px`                 *"Do the same with top padding (we
- *                                          don't have this ribbon, we just need
- *                                          to measure the space between the
- *                                          first row and the ribbon)"*
+ * 12 AND NOT 4: Cairn draws no nav-header (§0.12 E14), so nothing else carries
+ * the 8, and copying only the 4 would put the first row 8px above Obsidian's.
  *
- * [S] MEASURED IN THE PINNED ENGINE, Obsidian's own `app.css` over its own DOM
- * — `.nav-header > .nav-buttons-container` above `.nav-files-container`:
- *
- *     navHeaderPadding 8px      filesContainerPaddingTop 4px
- *     navButtonsBottom 32       navHeaderBottom 40      firstRowTop 44
- *     gap ribbon->first row 12  gap nav-header->first row 4
- *
- * The 12 is `.nav-header { padding: var(--size-4-2) }`'s BOTTOM half, 8px
- * (app.css:15784), plus `.nav-files-container`'s opening `var(--size-4-1)`, 4px
- * (app.css:15817).  Two elements, one gap — and the user asked for the GAP.
- *
- * ⚠ 4 IS THE OTHER CANDIDATE AND IT IS THE WRONG ONE HERE.  Box to box, the
- * nav-header's bottom edge to the first row IS 4px, because Obsidian's 8 is
- * padding INSIDE the nav-header.  Cairn draws no nav-header — §0.12 E14 deleted
- * the nav toolbar — so there is no box here to carry that 8, and copying the
- * declaration instead of the space would put the first row 8px above Obsidian's.
- * Transcribe the SPACE when the element the other half lived on is gone.
- *
- * A literal, because Cairn defines no `--size-4-N` tokens: the sum of two of
- * Obsidian's is not an expression this sheet can spell.  The bottom's 24 is a
- * literal for the same reason.  It no longer tracks `--row-h`, and that is the
- * point — Obsidian's gap is not a function of its row pitch either.
- *
- * ⚠ THIS ONE IS NOT COSMETIC TO `tree.ts`, UNLIKE THE BOTTOM.  `scrollTop` is
- * measured from the padding box, so a top padding moves every row in SCROLL
- * coordinates while leaving it alone in SIZER coordinates, and the virtual
- * scroller converts between the two in four places.  `tree.ts` reads this value
- * out of the computed style (`padTop`) and corrects them; it does not hardcode
- * 12.  Change the number here and nothing needs to change there — but move the
- * PROPERTY onto another element and `measure()` has to move with it.
- *
- * Measured both ways AT A 27px TOP PADDING: the correction changed 22 painted
- * rows to 23 at max scroll and NOTHING a user could see, because `OVERSCAN = 8`
- * absorbs a one-row shift — and at §0.34.4's 12px it absorbs it with far more
- * margin still.  It is in because being right by coincidence is not being right,
- * and the coincidence is between an overscan and a padding that have no
- * relationship — see the note on `padTop` in tree.ts. */
+ * ⚠ `tree.ts` READS THIS PADDING (`padTop`, off the computed style) to convert
+ * scroll coordinates into row coordinates.  The number may change here alone;
+ * move the property to another element and `measure()` must move with it. */
 .tree-scroller {
   padding-top: 12px;                     /* [S] §0.34.4 — Obsidian's ribbon gap  */
   padding-bottom: 24px;                  /* [S] §0.32.4 — Obsidian's --size-4-6  */
@@ -331,36 +279,21 @@
 .tr[hidden] { display: none; }
 
 /* ---- row states — all [O] Obsidian defaults; none appear in the reference --
- * THE FILL IS AN INSET ROUNDED RECT, AND THE FULL-BLEED PARAGRAPH THAT STOOD
- * HERE IS WITHDRAWN BY USER RULING 2026-09-14 ("Pixel identical!").  Measured
- * live on Obsidian 1.13.7 (`tools/obsidian-live.mjs`, Debian, a two-note
- * vault, Misc open): the open row's `.nav-file-title` is 276 wide inside a
- * 300 container carrying 12px of horizontal padding — the fill stops 12px
- * short of the SIDEBAR on each side — `border-radius: 4px`, `margin: 0 0 2px`,
- * 24.9 tall (25 CSS px: the 2px bottom gap is the margin, the same 25+2 split
- * the reference PNG measured on the active row).  The hover fill is the same
- * rect (same element, `:hover`).  Verified in-engine on Cairn at dpr 1,
- * 2026-09-14: 12 of 12 pixel checks — left edge 12, right edge exclusive 389
- * on a 401 row, fill rows y..y+24, gap y+25..y+26, both top corners cut by the
- * radius, the inactive row untouched.
+ * THE FILL IS AN INSET ROUNDED RECT.  [M] Obsidian 1.13.7, live on Debian: the
+ * open row's `.nav-file-title` is 276 wide in a 300 container with 12px of
+ * padding each side, `border-radius: 4px`, `margin: 0 0 2px`, 24.9 tall.  The
+ * hover fill is the same rect.
  *
- * THE RIGHT INSET IS NOT 12px IN ROW COORDINATES, and the user caught it the
- * same day ("the space between the highlighting tile's right and the
- * sidebar!").  Obsidian's container spans its sidebar FULLY, so 12px of
- * container padding is 12px from the sidebar edge on both sides (measured:
- * sidebar 44..344, fill 56..332).  Cairn's row does NOT span its sidebar:
- * the row ends 8px (the reserved scrollbar gutter, x 401..409) + 3px (the
- * sidebar's own right padding, chrome.css §5.2) short of it — measured live:
- * sidebar 0..412, scroller 0..409, row 0..401, so a symmetric `right: 12px`
- * left a 23px visible gap against Obsidian's 12.  The rule below therefore
- * insets the fill 12px from the SIDEBAR edge, which in row coordinates is
- * `left: 12px` and `right: calc(12px - var(--scrollbar-gutter-w) - 3px)` =
- * 1px.  Spelled as the subtraction so it tracks the gutter token instead of
- * hardcoding the difference of two structures in two files.
- * Obsidian's default also raises the active row to weight 500; we keep 400,
- * because a weight change reflows the label and can push a long filename into
- * ellipsis on selection.  Brightening to --text-normal is enough to read as
- * selected. [C]
+ * THE RIGHT INSET IS A SUBTRACTION BECAUSE THE 12px IS FROM THE SIDEBAR'S EDGE,
+ * not the row's.  Obsidian's container spans its sidebar; Cairn's row ends 8px
+ * (the reserved scrollbar gutter) + 3px (the sidebar's own right padding,
+ * chrome.css §5.2) short of it.  So in row coordinates the inset is
+ * `calc(12px - var(--scrollbar-gutter-w) - 3px)` = 1px, and a symmetric
+ * `right: 12px` would leave a 23px gap.
+ *
+ * Obsidian also raises the active row to weight 500; we keep 400, because a
+ * weight change reflows the label and can push a long filename into ellipsis on
+ * selection.  Brightening to --text-normal is enough to read as selected. [C]
  *
  * THREE ORTHOGONAL STATES, THREE SELECTORS (spec-04 §6.2) — plus the
  * shift-selection below, which is a fourth bit in the same table:
@@ -706,16 +639,12 @@ body.is-grabbing, body.is-grabbing *:not(.workspace-leaf-resize-handle) {
  *
  * TWO DEVIATIONS, STATED.  Neither is cosmetic and neither is a choice:
  *
- * 1. THE RING IS INSET.  Obsidian's rows sit inside a padded container, so a
- *    2px OUTSET ring has 2px of its own to paint into on every side.  Cairn's
- *    rows are FULL-BLEED by the [C] ruling above (`left: 0; right: 0`) inside a
- *    scroller that is `overflow-x: hidden`, so an outset ring would have its
- *    left 2px clipped away and would draw three sides of a rectangle.  The
- *    same rule as base.css's outline ban.  The cost is that the ring sits 2px
- *    inside the row band instead of 2px outside it; the text does not move
- *    either way.  ⚠ 2026-09-15: the premise is out of date — the fill has been
- *    an inset rect since 2026-09-14, and the cursor ring above is now Obsidian's
- *    outset one on that rect.  This ring was not re-derived, or measured.
+ * 1. THE RING IS INSET.  It is drawn on the row, and the row is full-bleed
+ *    (`left: 0; right: 0`) in a scroller that is `overflow-x: hidden`, so an
+ *    outset ring would lose its left 2px.  The cost is that the ring sits 2px
+ *    inside the row band; the text does not move either way.  ⚠ The cursor ring
+ *    above is Obsidian's outset one, on the inset fill; this ring was never
+ *    re-derived for that fill, or measured.
  * 2. THE FIELD IS AN `<input>`, not a `contenteditable` — spec-04 §8.1's
  *    ruling, taken for paste/IME/undo reasons, and it predates this block.
  *
