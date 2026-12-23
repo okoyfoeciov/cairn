@@ -21,7 +21,12 @@ import { importBundle } from './_bundle.mjs'
 /** @type {any} */ let M
 
 before(async () => {
-  M = await importBundle("export * from './src/totp.ts'")
+  M = await importBundle(`
+    export * from './src/totp.ts'
+    export { blockIndex } from './src/livepreview.ts'
+    export { tables, setTableFocus } from './src/tables.ts'
+    export { EditorState } from '@codemirror/state'
+  `)
 })
 
 /** RFC 6238 Appendix B: the seed is the ASCII "12345678901234567890". */
@@ -308,4 +313,22 @@ test('F42: parseEntries over a body with a bad escape returns entries', () => {
   assert.equal(e.length, 1)
   assert.equal(e[0].secret, SEED)
   assert.equal(e[0].error, null)
+})
+
+/* The reveal: in a focused editor a block the selection touches shows its
+ * source, and that is the only way to see a seed. */
+test('the caret at either end of a totp block reveals it, only while the editor is focused', () => {
+  const lines = ['prose', '', '```totp', '# L', 'JBSWY3DPEHPK3PXP', '```', '', 'more']
+  const from = 7
+  const to = lines.slice(0, 6).join('\n').length
+  const drawn = (anchor, focused) => {
+    const state = M.EditorState.create({
+      doc: lines.join('\n'), extensions: [M.blockIndex, M.tables, M.totp],
+    }).update({ effects: M.setTableFocus.of(focused) }).state.update({ selection: { anchor } }).state
+    return state.field(M.totpDecorations).size
+  }
+  for (const [at, want] of [[from - 1, 1], [from, 0], [to, 0], [to + 1, 1]]) {
+    assert.equal(drawn(at, true), want, 'the caret at ' + at + ' of a block at ' + from + '-' + to)
+    assert.equal(drawn(at, false), 1, 'unfocused, ' + at)
+  }
 })

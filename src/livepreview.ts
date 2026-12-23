@@ -1810,9 +1810,10 @@ function revealScope(kind: ConstructKind): RevealScope {
  * Obsidian's `FA`/`NA`: `e.from <= n && e.to >= t` over EVERY range, not just
  * the primary one, and touching a boundary counts.  Transcribed rather than
  * re-derived, because the inclusive/exclusive choice at the boundary is exactly
- * the kind of thing that gets guessed wrong.
+ * the kind of thing that gets guessed wrong.  The block widgets of `tables.ts`
+ * and `totp.ts` reveal their source by the same rule.
  */
-function rangesTouch(ranges: readonly { from: number; to: number }[], from: number, to: number): boolean {
+export function rangesTouch(ranges: readonly { from: number; to: number }[], from: number, to: number): boolean {
   for (let i = 0; i < ranges.length; i++) {
     const r = ranges[i] as { from: number; to: number }
     if (r.from <= to && r.to >= from) return true

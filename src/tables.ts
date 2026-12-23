@@ -38,7 +38,7 @@ import { StateEffect, StateField } from '@codemirror/state'
 import type { EditorState, Text, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view'
 import type { DecorationSet } from '@codemirror/view'
-import { blockIndex, bodyBounds, bodyClass, frontmatterEnd, inlineConstructs } from './livepreview'
+import { blockIndex, bodyBounds, bodyClass, frontmatterEnd, inlineConstructs, rangesTouch } from './livepreview'
 import type { Construct, Marker } from './livepreview'
 
 /* ===========================================================================
@@ -406,6 +406,21 @@ export const editorFocused = StateField.define<boolean>({
   },
 })
 
+/** The field behind block widgets that reveal their source: `build` runs again
+ *  on everything that can change the answer — the text, the selection, and
+ *  whether the editor is focused. */
+export function blockWidgets(build: (state: EditorState) => DecorationSet): StateField<DecorationSet> {
+  return StateField.define<DecorationSet>({
+    create: (state) => build(state),
+    update(deco, tr) {
+      const refocused = tr.startState.field(editorFocused) !== tr.state.field(editorFocused)
+      if (!tr.docChanged && !tr.selection && !refocused) return deco
+      return build(tr.state)
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+}
+
 const focusReporter = EditorView.focusChangeEffect.of((_state, focusing) =>
   setTableFocus.of(focusing)
 )
@@ -453,13 +468,7 @@ function decorate(state: EditorState): DecorationSet {
   const ranges = []
   for (const t of tables) {
     if (t.from < fmEnd || blocks?.blockAt(t.from)) continue
-    let touched = false
-    if (focused) {
-      for (const r of state.selection.ranges) {
-        if (r.to >= t.from && r.from <= t.to) { touched = true; break }
-      }
-    }
-    if (touched) continue
+    if (focused && rangesTouch(state.selection.ranges, t.from, t.to)) continue
     ranges.push(
       Decoration.replace({ block: true, widget: new TableWidget(t) }).range(t.from, t.to)
     )
@@ -469,15 +478,7 @@ function decorate(state: EditorState): DecorationSet {
 
 /** Exported for the tests: a field is the only way to read a block decoration
  *  set without an `EditorView`, and the reveal is the half worth pinning. */
-export const tableDecorations = StateField.define<DecorationSet>({
-  create: (state) => decorate(state),
-  update(deco, tr) {
-    const refocused = tr.startState.field(editorFocused) !== tr.state.field(editorFocused)
-    if (!tr.docChanged && !tr.selection && !refocused) return deco
-    return decorate(tr.state)
-  },
-  provide: (f) => EditorView.decorations.from(f),
-})
+export const tableDecorations = blockWidgets(decorate)
 
 /** What `editor.ts` adds.  The index must come first: the decoration field
  *  reads it through `state.field`, and CM6 initialises in declaration order. */

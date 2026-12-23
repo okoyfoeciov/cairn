@@ -196,6 +196,16 @@ test('§0.40 E87: the table the caret is in shows its markdown, the others do no
   assert.equal(decoCount(lines, 20), 2, 'the caret is in the prose between them')
 })
 
+test('the caret at either end of a table still touches it; one character further does not', () => {
+  const lines = ['prose', '', '| A |', '|---|', '| 1 |', '', 'more']
+  const from = 7
+  const to = lines.slice(0, 5).join('\n').length
+  for (const [at, drawn] of [[from - 1, 1], [from, 0], [to, 0], [to + 1, 1]]) {
+    assert.equal(decoCount(lines, at), drawn, 'the caret at ' + at + ' of a table at ' + from + '-' + to)
+    assert.equal(decoCount(lines, at, false), 1, 'unfocused, ' + at)
+  }
+})
+
 /* ── inside a code block, or the raw frontmatter ─────────────────────────── */
 
 /** The start of every table drawn, in the editor's own order of fields. */

@@ -77,15 +77,14 @@
  * that was checked before it was assumed.
  */
 
-import { StateField } from '@codemirror/state'
 import type { EditorState, Extension, Range } from '@codemirror/state'
 import { Text } from '@codemirror/state'
-import type { DecorationSet } from '@codemirror/view'
-import { Decoration, EditorView, WidgetType } from '@codemirror/view'
+import type { DecorationSet, EditorView } from '@codemirror/view'
+import { Decoration, WidgetType } from '@codemirror/view'
 
-import { blockIndex } from './livepreview'
+import { blockIndex, rangesTouch } from './livepreview'
 import type { Block } from './livepreview'
-import { editorFocused } from './tables'
+import { blockWidgets, editorFocused } from './tables'
 import { paintIcons } from './icons'
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -853,27 +852,13 @@ function decorate(state: EditorState): DecorationSet {
   const focused = state.field(editorFocused)
   const ranges: Range<Decoration>[] = []
   for (const b of blocks) {
-    let touched = false
-    if (focused) {
-      for (const r of state.selection.ranges) {
-        if (r.to >= b.from && r.from <= b.to) { touched = true; break }
-      }
-    }
-    if (touched) continue
+    if (focused && rangesTouch(state.selection.ranges, b.from, b.to)) continue
     ranges.push(Decoration.replace({ block: true, widget: new TotpWidget(b) }).range(b.from, b.to))
   }
   return Decoration.set(ranges, true)
 }
 
-export const totpDecorations = StateField.define<DecorationSet>({
-  create: (state) => decorate(state),
-  update(deco, tr) {
-    const refocused = tr.startState.field(editorFocused) !== tr.state.field(editorFocused)
-    if (!tr.docChanged && !tr.selection && !refocused) return deco
-    return decorate(tr.state)
-  },
-  provide: (f) => EditorView.decorations.from(f),
-})
+export const totpDecorations = blockWidgets(decorate)
 
 /** What `editor.ts` adds. `blockIndex` and `editorFocused` are already in the
  *  set (from `livePreview` and `tables`), so this contributes one field. */
