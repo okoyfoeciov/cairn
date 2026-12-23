@@ -132,10 +132,7 @@ export interface FindDeps {
   /** Field placeholder / accessible name.  Defaults to the note viewer's
    *  "Find in note"; the EPUB reader passes "Find in book". */
   placeholder?: string
-  /** Prefill an empty field from the current selection.  Defaults to true
-   *  (the note viewer's behaviour); the EPUB reader opts out. */
-  prefillSelection?: boolean
-  /** The current editor selection, for prefill. `''` when none/unsuitable. */
+  /** The current selection, to prefill an empty field. `''` when none/unsuitable. */
   getSelection(): string
   /** Select [from, to) and scroll it into view. Keeps focus where it is. */
   reveal(from: number, to: number): void
@@ -251,7 +248,7 @@ export class FindPanel {
       return true
     }
     this.root.hidden = false
-    if (this.input.value === '' && (this.deps.prefillSelection ?? true)) {
+    if (this.input.value === '') {
       const sel = this.deps.getSelection()
       if (sel !== '') this.input.value = sel
     }

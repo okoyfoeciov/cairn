@@ -484,7 +484,9 @@ function dirOf(path: string): string {
   return at < 0 ? '' : path.slice(0, at)
 }
 
-function normaliseSegments(input: string): string {
+/** ZIP entry names and href paths share one canonical spelling: forward
+ *  slashes, no leading/trailing separators, no `.`/`..` segments. */
+function canonicalPath(input: string): string {
   const out: string[] = []
   for (const part of input.replace(/\\/g, '/').split('/')) {
     if (part === '' || part === '.') continue
@@ -495,12 +497,6 @@ function normaliseSegments(input: string): string {
     out.push(part)
   }
   return out.join('/')
-}
-
-/** ZIP entry names and href paths share one canonical spelling: forward
- *  slashes, no leading/trailing separators, no `.`/`..` segments. */
-function canonicalArchivePath(input: string): string {
-  return normaliseSegments(input)
 }
 
 export interface ResolvedHref {
@@ -518,10 +514,8 @@ export function resolveHref(baseFile: string, href: string): ResolvedHref {
   const query = beforeHash.indexOf('?')
   const raw = query < 0 ? beforeHash : beforeHash.slice(0, query)
   const decoded = safeDecode(raw).replace(/\\/g, '/')
-  if (decoded === '') return { path: canonicalArchivePath(baseFile), fragment }
-  const path = decoded.startsWith('/')
-    ? normaliseSegments(decoded)
-    : normaliseSegments((dirOf(baseFile) ? dirOf(baseFile) + '/' : '') + decoded)
+  if (decoded === '') return { path: canonicalPath(baseFile), fragment }
+  const path = canonicalPath(decoded.startsWith('/') ? decoded : dirOf(baseFile) + '/' + decoded)
   return { path, fragment }
 }
 
@@ -531,10 +525,8 @@ export function resolveHref(baseFile: string, href: string): ResolvedHref {
 const MAX_EXTRACTED_BYTES = 1024 * 1024 * 1024
 
 interface ZipEntry {
-  name: string
   method: number
   compressedSize: number
-  uncompressedSize: number
   localOffset: number
 }
 
@@ -622,27 +614,19 @@ class ZipArchive {
       // Bit 11 says UTF-8; the flag is advisory in too many real archives to
       // refuse a non-UTF-8 name outright, so decode leniently either way.
       const rawName = new TextDecoder('utf-8').decode(bytes)
-      const name = canonicalArchivePath(rawName)
+      const name = canonicalPath(rawName)
       if (name) {
         if (this.entries.has(name)) {
           throw new EpubError('corrupt', 'The EPUB archive has two entries named ' + name + '.')
         }
-        this.entries.set(name, { name, method, compressedSize, uncompressedSize, localOffset })
+        this.entries.set(name, { method, compressedSize, localOffset })
       }
       at = nameAt + nameLen + extraLen + commentLen
     }
   }
 
-  has(name: string): boolean {
-    return this.entries.has(name)
-  }
-
-  names(): string[] {
-    return [...this.entries.keys()]
-  }
-
   async bytes(name: string): Promise<Uint8Array | null> {
-    const key = canonicalArchivePath(name)
+    const key = canonicalPath(name)
     const hit = this.cache.get(key)
     if (hit) return hit
     const entry = this.entries.get(key)

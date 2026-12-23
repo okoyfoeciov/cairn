@@ -194,8 +194,6 @@ const DROP_TAGS = new Set([
   'source', 'style', 'svg', 'template', 'textarea', 'title', 'track', 'video',
 ])
 
-const BLOCK_UNWRAP = new Set(['html', 'body', 'main', 'header', 'footer', 'aside', 'nav'])
-
 /** Block-level elements for the paint run builder.  Text inside the same block
  *  is one continuous inline run even if spans split it. */
 const BLOCK_FLOW = new Set([
@@ -437,16 +435,14 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       return
     }
     if (!ALLOWED_TAGS.has(tag)) {
-      if (BLOCK_UNWRAP.has(tag) || !DROP_TAGS.has(tag)) {
-        // The wrapper itself is dropped, but an id on it is a real link target
-        // (footnotes often live on `<aside id=...>`).  Keep an empty marker.
-        if (attr(node, 'id')) {
-          const marker = doc.createElement('span')
-          marker.setAttribute('id', nameId(ctx, attr(node, 'id')))
-          parent.appendChild(marker)
-        }
-        for (const child of node.children) appendNode(ctx, child, parent)
+      // The wrapper itself is dropped, but an id on it is a real link target
+      // (footnotes often live on `<aside id=...>`).  Keep an empty marker.
+      if (attr(node, 'id')) {
+        const marker = doc.createElement('span')
+        marker.setAttribute('id', nameId(ctx, attr(node, 'id')))
+        parent.appendChild(marker)
       }
+      for (const child of node.children) appendNode(ctx, child, parent)
       return
     }
 
@@ -636,7 +632,6 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       const section = doc.createElement('section')
       section.className = 'ep-chapter'
       section.setAttribute('id', 'ep-chapter-' + chapter.index)
-      section.setAttribute('data-ep-href', chapter.href)
       if (chapter.dir) section.setAttribute('dir', chapter.dir)
       if (chapter.lang) section.setAttribute('lang', chapter.lang)
       const ctx: RenderContext = {
@@ -1096,16 +1091,6 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     // The mark's box can still settle after this frame; one more pass is
     // cheap and idempotent.  Image loads later than that use the load path.
     requestAnimationFrame(() => recenterFind())
-  }
-
-  function findSelection(): string {
-    try {
-      const sel = root.ownerDocument.defaultView?.getSelection?.()
-      const text = sel?.toString().trim() ?? ''
-      return text.length > 200 ? '' : text
-    } catch {
-      return ''
-    }
   }
 
   /* ── click-to-explain (§0.56 E109) ────────────────────────────────────── */
@@ -1910,11 +1895,10 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
 
   find = mountFind(root, {
     placeholder: 'Find in book',
-    // Book text is not selectable (E109), and a selection was never a search
-    // query anyway; Ctrl-F opens empty.
-    prefillSelection: false,
     getText: () => (book ? bookText : null),
-    getSelection: findSelection,
+    // Book text is not selectable (E109), so there is nothing to prefill:
+    // Ctrl-F opens empty.
+    getSelection: () => '',
     reveal: revealFind,
     setHighlight: setFindHighlight,
     focusEditor: () => scroller.focus(),
