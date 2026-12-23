@@ -35,10 +35,10 @@ decorator adds `is-unresolved`, and the sheet (`app.css:13495`) gives it `--link
 `--link-unresolved-opacity: 0.7` and a `--link-unresolved-decoration-color` that is 30% of the
 accent — so a broken link is visibly broken there and is not here.
 
-**THIS is the part that needs the metadata cache**, and it is worth being exact about, because
-the header of `livepreview.ts` used to name the cache as the reason the whole construct was absent: the cache
-decides RESOLVED vs UNRESOLVED. Rendering never needed it. The decorator would need one lookup per
-wikilink per rebuild — a name→path map the Rust core can answer from the tree it already holds — and
+**THIS is the part that needs the metadata cache**, and it is worth being exact about, because the
+header of `livepreview.ts` used to name the cache as the reason the whole construct was absent: the
+cache decides RESOLVED vs UNRESOLVED. Rendering never needed it. The decorator would need one lookup
+per wikilink per rebuild — a name→path map the core can answer from the tree it already holds — and
 a decision about what "resolved" means when two notes share a basename.
 
 *Closed by:* a name→path index the decorator can ask synchronously, plus the four `--link-unresolved-*`
@@ -156,12 +156,8 @@ that asserts a revealed marker must take real window focus first, and `show()` a
 
 ### LP-16 · CLOSED — `--hr-color` is Oceanic `#334052`, not either Obsidian base-30
 
-**Opened 2026-09-13 (candidate 2), closed 2026-09-30 by the Oceanic ruling.** The entry used to
-report that `tokens.css` carried Obsidian 1.12.7's `#363636` while 1.13.7 resolved
-`--hr-color` → `--background-modifier-border` → `--color-base-30` (`#333333`). Oceanic retuned the
-token to **`#334052`** (`[C]`), the same shared border value as `--bg-modifier-border`; the old
-1.12.7/1.13.7 comparison no longer describes the app. The historical measurement is kept in the
-contract's errata and in `tokens.css`'s provenance comment, not as an open issue.
+The Oceanic ruling retuned the token (`[C]`; Obsidian's value stands beside it in `tokens.css`), so the
+distance from Obsidian's border grey is a choice.
 
 ### LP-17 · The thematic break sits 1.78px low in its line 🟡
 
@@ -211,7 +207,7 @@ Cairn's list padding is on `.cm-line.nc-li` in `src/styles/editor.css`, and Cair
 > which carries a top padding of its own — `--list-spacing`, §0.35.1 E82 — and that is exactly what
 > the rule cancels.
 >
-> **What this file does about it.** Following CLAUDE.md §1, the contract's words are **not rewritten
+> **What this file does about it.** Following CLAUDE.md §2, the contract's words are **not rewritten
 > here**. CONTRACT §0.53 E102 reports the conflict, with a dated note beside §0.30.4.
 
 *Closed by:* transcribing rule 2. That is an app change, and it needs approval; the measurement has
@@ -345,8 +341,8 @@ invalid; `Name` and `name` together are two different keys). The parser bails ra
 
 ### PR-6 · The Properties checkbox is the native macOS control 🟡
 
-**Opened 2026-09-13 (candidate 7).** Measured on macOS at dpr 1 against Obsidian 1.13.7 (the method is
-the note just above LP-16 in §1):
+**Opened 2026-09-13 (candidate 7).** Measured on macOS at dpr 1 against Obsidian 1.13.7 (the pass
+CONTRACT §0.53 describes):
 
 | | size | `appearance` | colour |
 |---|---|---|---|
@@ -447,8 +443,8 @@ list goes with it.
 ### X-5 · Two UI absences that are decisions, and one that is a gap
 
 Restated in one place only because each has been "fixed" by mistake before — the full reasoning is
-CLAUDE.md §2 and the contract sections it names. **Collapse all is gone** (§0.12) and
-`tree.collapseAll()` is callerless. **A network vault has no refresh at all** (§0.12.2) and its
+CLAUDE.md §4 and the contract sections it names. **Collapse all is gone** (§0.12), the button and
+the code behind it. **A network vault has no refresh at all** (§0.12.2) and its
 banner must not be drawn while `watching` is true.
 
 **③ THERE IS NO CONTEXT MENU ANYWHERE THE APP DOES NOT DRAW ONE.** The old note here said the
@@ -464,11 +460,11 @@ needs a ruling.
 
 ### X-6 · "Reveal in Finder" errors on Debian, and the button is still there — by ruling
 
-`fsops::reveal_in_os` has a macOS arm and nothing else, so on Debian command 20 answers a §1.5 `io`.
-`entry-flows.ts`'s delete-failure dialog still offers `Show in Finder`, so **the button is reachable and
-pressing it produces an error toast** — the shape §9 E4 forbids, standing here because the user ruled
-it: *"Fuck this feature. Just show an error, for all. Don't over engineer this app"* (CONTRACT §0.25.1
-E59, 2026-09-10). The label still says *Finder* on a machine that has none.
+`revealInOs` (`core-ts/src/entries.ts`) works on macOS only, so on Debian command 20 answers a §1.5
+`io`. `entry-flows.ts`'s delete-failure dialog still offers `Show in Finder`, so **the button is
+reachable and pressing it produces an error toast** — the shape §9 E4 forbids, standing here because
+the user ruled it: *"Fuck this feature. Just show an error, for all. Don't over engineer this app"*
+(CONTRACT §0.25.1 E59, 2026-09-10). The label still says *Finder* on a machine that has none.
 
 **Not a task.** §0.20.2's costed fix (`org.freedesktop.FileManager1.ShowItems` over D-Bus with an
 `xdg-open`-the-parent fallback) is cancelled, not deferred. It is here so the next person reads the
@@ -478,11 +474,10 @@ error as a decision rather than as a regression to fix.
 
 **Opened 2026-09-13 (CONTRACT §0.53 E106, candidate 13). The UI cannot reach it.** Call command 21
 with a `/var/…` spelling, or with a symlink, of the vault that is OPEN, and it returns `ok: true` and
-**does nothing** — it neither refuses nor forgets. Both spellings were measured through the addon on
-macOS.
+**does nothing** — it neither refuses nor forgets (measured with a symlink on Debian).
 
-The Rust function is `forget_vault` in `core/src/app.rs`. `open_vault` stores the root canonicalised, on purpose;
-the header of `core/src/prefs.rs` says so: *"IF YOU ADD A CALLER, CANONICALISE BEFORE YOU CALL"*.
+`forgetVault` in `core-ts/src/core.ts` compares strings. `openVault` stores the real path of the root,
+on purpose, and the header of `core-ts/src/prefs.ts` says that every caller must pass that spelling.
 
 **It was found through a test, not through the app.** `native.test.mjs`'s §0.30 E70 row built its
 vault under `os.tmpdir()`. On a Mac that path begins `/var/folders/…`, and `/var` is a symlink to
@@ -498,9 +493,9 @@ failed on macOS, and passes on Debian, where `/tmp` is a real directory. The tes
 would release it and reopen it, where it should do nothing. The release flushes first, so nothing is
 lost. Whether macOS's open panel even returns such a spelling was not measured.
 
-*Closed by:* canonicalising `root` inside `app::forget_vault` before the comparison, with a fallback
-to the raw string so a deleted vault can still be forgotten. That is a `core/` change and needs
-approval. Otherwise, a ruling that an unreachable quirk stays recorded.
+*Closed by:* resolving `root` inside `forgetVault` before the comparison, with a fallback to the raw
+string so a deleted vault can still be forgotten; or a ruling that an unreachable quirk stays
+recorded.
 
 ### UI-1 · Cairn has no unfocused window state; Obsidian has one
 
@@ -561,13 +556,14 @@ pixels over an 11×10 region differ, max 6 of 255, same grounds and size in both
 
 ### UI-7 · `-webkit-font-smoothing: antialiased` is Cairn's, not Obsidian's 🟡
 
-**Opened 2026-09-13 (candidate 1).** Cairn declares it on `body` (`src/styles/base.css`) and on
-`.cm-content` (`src/styles/editor.css`). **Obsidian 1.13.7's `app.css` declares no font smoothing anywhere.** The
-declaration came from `docs/spec-01-visual.md:371` (*"grayscale AA, matches macOS default"*), which
-is design detail and not a ruling.
+**Opened 2026-09-13 (candidate 1).** Five sheets declare it: `base.css` on `body`, `editor.css` on
+`.cm-content`, `memoir.css`, `reader.css` and `explain.css`. **Obsidian 1.13.7's `app.css` declares no
+font smoothing anywhere.** Nothing ruled it in: the first declaration came from a design note
+(*"grayscale AA, matches macOS default"*).
 
-**Measured on macOS at dpr 1, on Cairn-only captures:** both declarations were flipped to `auto`,
-captured, then restored byte-identical. Differing pixels against Obsidian:
+**Measured on macOS at dpr 1, on Cairn-only captures:** the two declarations that existed then
+(`base.css` and `editor.css`) were flipped to `auto`, captured, then restored byte-identical.
+Differing pixels against Obsidian:
 
 | capture region | `antialiased` | `auto` |
 |---|---|---|
@@ -585,7 +581,7 @@ partly true on macOS.** One declaration reaches every region.
 that would have to be repeated recorded the property as inert there (CONTRACT §0.50 E98's
 investigation); it neither confirms nor refutes this.
 
-*Closed by:* removing both declarations, or a user ruling that they stay.
+*Closed by:* removing the declarations, or a user ruling that they stay.
 
 ### UI-8 · Tree labels sit ~1px low inside their rows 🟡
 
@@ -638,15 +634,15 @@ then a ruling on whether Cairn's editor gutter becomes per-platform.
 
 ### X-12 · K6 — `contextIsolation` is a product ruling, still undecided
 
-It is entangled with the addon's byte path and **NOT decided**: no CONTRACT section rules on it, and
-§0.60 E113 and §0.61 E114 cite it as undecided. Obsidian ships `contextIsolation:false, nodeIntegration:true`; Cairn ships
-`contextIsolation:true, nodeIntegration:false, sandbox:true`, which is safer and more work. The K4
-measurement made it a performance question as well as a security one: the ipcMain structured clone is
-81% of the frontend's blob wait, and that cost is a consequence of loading the addon in the main
-process — which is what keeps the renderer's `nodeIntegration` off. **Decide deliberately; do not
-inherit it by accident.** E113 (CONTRACT §0.60) and E114 (§0.61), with E115 and E116 (§0.62,
-§0.63), confine the page only while `sandbox`, `contextIsolation` and no `nodeIntegration` stand;
-a K6 ruling toward Obsidian's settings must revisit all four.
+It is entangled with how bytes reach the page and **NOT decided**: no CONTRACT section rules on it,
+and §0.60 E113 and §0.61 E114 cite it as undecided. Obsidian ships `contextIsolation:false,
+nodeIntegration:true`; Cairn ships `contextIsolation:true, nodeIntegration:false, sandbox:true`,
+which is safer and more work. The K4 measurement made it a performance question as well as a
+security one: the ipcMain structured clone is 81% of the frontend's blob wait, and that cost comes
+from the core living behind the main process — which is what keeps the renderer's `nodeIntegration`
+off. **Decide deliberately; do not inherit it by accident.** E113 (CONTRACT §0.60) and E114 (§0.61),
+with E115 and E116 (§0.62, §0.63), confine the page only while `sandbox`, `contextIsolation` and no
+`nodeIntegration` stand; a K6 ruling toward Obsidian's settings must revisit all four.
 
 *Closed by:* a user ruling, recorded as a CONTRACT §0 ruling.
 
@@ -688,21 +684,9 @@ closed (which brings the closed state back to two).
 
 ### X-15 · CLOSED — The Lora files kept the Reserved Font Name "Lora" as a Modified Version
 
-**Closed by replacing the files** (the user left the decision to the lead). Cairn shipped comart's two
-Lora files, which are byte-identical to Google Fonts' Latin subsets: a Modified Version (OFL-FAQ 2.6,
-and SIL's "Webfonts and Reserved Font Names") still named "Lora". `src/styles/fonts/` now holds
-Cyreal's unchanged Original Version, `Lora[wght].ttf` and `Lora-Italic[wght].ttf`, from
-cyrealtype/Lora-Cyrillic@403b1a66 (the same bytes as google/fonts `ofl/lora/`). An Original Version
-may keep its name (OFL-FAQ 1.21 and 5.9; option 1 of the paper). `build-app.mjs` inlines the bytes
-unchanged as `data:font/ttf` URLs. Each face's `unicode-range` is exactly the subsets' 226 code
-points, so the badge still matches comart: 0 differing pixels in all eleven states at dpr 1, 1.25,
-1.5 and 2 (`explain-badge.test.mjs`). Without the range, ə, ā, ō, ē, U+0307 and ≈ draw from Lora and
-the test fails (measured: the `real` badge is 102.141px wide against comart's 100.766px).
-`THIRD-PARTY-NOTICES.md` records the URLs, hashes, name records and the reason, and
-`tools/package-electron.mjs` copies it, with the OFL text, into both packages. The badge test's
-reference still loads comart's subsets, read from a comart checkout at run time (`COMART_DIR`,
-default `~/comart`); the repository carries no copy of them, and without them the rendering rows
-skip and say so.
+`src/styles/fonts/` holds Cyreal's unchanged files (`THIRD-PARTY-NOTICES.md`). Keep each face's
+`unicode-range`: without it the `real` badge is 102.141px wide against comart's 100.766px, and
+`explain-badge.test.mjs` fails.
 
 ### UI-11 · Mod-N with the cursor on a folder creates the note in the folder's PARENT
 
@@ -736,28 +720,13 @@ clip box for the text) rather than a token.
 
 ### UI-14 · CLOSED — Memoir's reduced-motion override now comes after its exemption
 
-**Closed by moving `memoir.css`'s `@media (prefers-reduced-motion: reduce)` block below the fourth
-exemption.** The entry reported that the block sat *before* the exemption it overrides. Same
-selectors, same specificity, both `!important`: the exemption won on source order, and the checking
-animation kept running for a user who asked for reduced motion (measured
-`{"normal":"mm-spin","reduced":"mm-spin"}`). `tests/frontend/memoir-css.test.mjs` pins the source
-order, and `electron-shell/memoir.test.mjs` reads the computed `animation-name` of the ink ring, ink
-dot and shimmer lines under CDP-emulated reduced motion (`none`) and without it (`mm-spin`,
-`mm-pulse`, `mm-shimmer`).
+Both are `!important` with equal specificity, so source order decides. `memoir-css.test.mjs` pins the
+order, and `electron-shell/memoir.test.mjs` reads the running animations.
 
 ### UI-15 · CLOSED — Memoir's two scrollers draw the 9px bar the sheet asks for
 
-**Closed by dropping `scrollbar-width`/`scrollbar-color` from `#memoir`.** The entry reported that
-`textarea#mm-editor` and the drawer's `.mm-scroll` both reserved Chromium's default 15px bar:
-`#memoir`'s `scrollbar-color` inherited down to them, and Chromium ignores `::-webkit-scrollbar` on
-an element whose `scrollbar-color` is not `auto`. The thumb's inset was also painted
-`--bg-primary`, the wrong colour on the drawer's `--bg-secondary`; it is now a transparent border
-with `background-clip: content-box`, the reader's and the explanation band's pattern.
-`electron-shell/memoir.test.mjs` measures 9 CSS px reserved on both scrollers (±1: the bar is
-floor(9 × dpr) device px, so the drawer, whose box is fractional there, reads 8 at dpr 1.5 and 1.75;
-Chromium's own bar reads 15 at every dpr) and photographs both thumbs' insets against their own
-grounds, the drawer's `--bg-secondary` and the journal's `--bg-primary`;
-`tests/frontend/memoir-css.test.mjs` pins the sheet.
+Never set `scrollbar-width` or `scrollbar-color` on `#memoir`: both are inherited, and Chromium then
+ignores `::-webkit-scrollbar`. `memoir-css.test.mjs` and `electron-shell/memoir.test.mjs` guard it.
 
 ### X-16 · Attachments and their preview: recorded gaps (E112) 🟡
 
@@ -814,12 +783,12 @@ recorded so nobody mistakes them for regressions:
   and no window followed. The viewer's real save path is the toolbar's Download button, hidden by
   `#toolbar=0`; called directly it arrives as a `will-download` of the blob, which `app-main.mjs`
   refuses, and no dialog opens.
-- **A read that outlives its IPC timeout, or a vault switch, still claims `open_note`.** Commands
+- **A read that outlives its IPC timeout, or a vault switch, still claims the open note.** Commands
   28 and 30 claim when their read lands, and a read cannot be called back; `note-tab.ts`
   (`reassertOpenDocument`) re-sends `lastNote` when it abandons an open, which takes the claim
   back. Two cases land AFTER that re-send: a read slower than its 120 s timeout (the page gave up,
-  the core did not), and a read still running across a vault switch (`AppState.open_note` is
-  global, and no re-send is made under the incoming vault). Until the next `lastNote`, the note in
+  the core did not), and a read still running across a vault switch (the core has one open note, and
+  no re-send is made under the incoming vault). Until the next `lastNote`, the note in
   the editor gets no `nc://note-external-change`; nothing is lost, because the base-mtime check
   still raises the conflict bar on its next save. Command 8 claims the same way. *Closed by:* a
   claim token on the read, which is a wire change.
@@ -831,34 +800,27 @@ recorded so nobody mistakes them for regressions:
   open it stepped aside for fails.
 - **`O_NOFOLLOW` covers only the final path component.** Commands 8 (`read_note`), 14 (the search
   workers), 15 (`search_expand`), 25 (`secret_notes`' head read), 28 (`read_book`) and 30 open a
-  walked entry one way, `fsops::open_regular`: one `O_NONBLOCK | O_NOFOLLOW` open, `ELOOP` →
-  `notFound`, and `fstat` on the handle must say regular file. So an entry swapped for a symlink or
-  a FIFO after the walk is `notFound` for 8, 28 and 30, a skipped file for 14, `[]` for 15 and no
-  secret mark for 25, pinned by `core/tests/special_files.rs`. Before that, 8 and 28 returned the outside file, 14 returned its
-  line (`Top.md: CONFINE secret`), 25 marked the row from an outside secrets file's head, and a
-  FIFO parked a search worker past 3 s (measured; the same against the built addon and in the app,
-  before the watcher's repair). A PARENT folder swapped for a symlink after the walk is still
-  followed by all six (measured on the built addon: 8, 28, 30, 14 and 15 returned the outside
-  file at 94 ms, before the watcher's repair at 243 ms; on a vault with no watcher events the
-  window stays open until the vault is reopened); the walk itself never admits a symlink.
-  *Closed by:* `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` on Linux, `O_NOFOLLOW_ANY` on
-  macOS, or an `openat` walk one component at a time. The fix is not compiled for macOS yet (no
-  darwin target is installed); libc defines both flags and `ELOOP` there.
-- **Other opens of a vault path still follow a swapped entry** (audited with the fix above, not
-  fixed):
-  - the overflow backstop's `fs::metadata` (`app.rs`) follows a final symlink, so an outside
-    file's mtime can fire `nc://note-external-change`; command 8 then refuses the re-read;
-  - `replace_file`'s step 8b and `import_epub` open the parent folder with a blocking `File::open`
-    (Linux), so a folder swapped for a FIFO between the rename and that open parks the write
-    worker; `O_DIRECTORY | O_NOFOLLOW` would close it;
-  - the walk's `read_dir` (`scan.rs`) follows a folder swapped for a symlink mid-walk, so an outside
-    folder's entries can enter the arena, and `recover_rename_tmps` (every open) can rename a
-    Cairn rename-temp inside one; `opendir` cannot park;
-  - notify's `inotify_add_watch` has no `IN_DONT_FOLLOW`, so an outside folder can be watched
-    (events only);
-  - write, create, move and rename resolve through the arena and then call path-based functions,
-    which follow a parent folder swapped for a symlink, so a write can land outside the vault.
-    `delete_entry` (the `trash` crate) was not audited.
+  walked entry one way, `openRegular` (`core-ts/src/read.ts`): one `O_NONBLOCK | O_NOFOLLOW` open,
+  `ELOOP` → `notFound`, and `fstat` on the handle must say regular file. So an entry swapped for a
+  symlink or a FIFO after the walk is `notFound` for 8, 28 and 30, a skipped file for 14, `[]` for 15
+  and no secret mark for 25 (`read.test.ts`, `vault-commands.test.ts`, `vault.test.ts`). A PARENT
+  folder swapped for a symlink after the walk is still followed by all six (measured for 8), until
+  the watcher's repair a moment later, or until the vault is opened again where nothing is watched;
+  the walk itself never admits a symlink. *Closed by:* opening one component at a time through
+  `/proc/self/fd` on Linux, as `remove-tree.ts` does for a permanent delete. Node has no `openat`,
+  so there is no such way on macOS.
+- **Other uses of a vault path still follow a swapped PARENT folder** (read from the code, the save
+  measured; none of them fixed). It takes another program that puts a symlink in the place of a
+  folder between the walk and the call:
+  - save, create, move, rename, import and delete resolve through the tree and then use paths, so a
+    save can land outside the vault (measured), and a delete can take a file outside it to the trash;
+    a permanent delete checks every folder BELOW the one it was given, on Linux;
+  - a save opens the note's folder with a plain `open`, so a folder swapped for a FIFO holds the
+    core's thread; `O_DIRECTORY | O_NOFOLLOW` would close it;
+  - the walk lists a folder by its path, so a folder swapped for a symlink in the middle of the walk
+    brings outside names into the tree, and `recoverRenameTmps` (every open) can rename one of our
+    own rename files inside it;
+  - `fs.watch` follows a symlink, so an outside folder can be watched (events only).
 
 ### X-17 · Renderer confinement: what E113–E116 do not cover 🟡
 
@@ -894,7 +856,7 @@ These are their edges, recorded so nobody mistakes them for regressions or for c
       Linux, because there `shell.openExternal` ignores `PATH` and would open a real browser, so on
       macOS only the unit tests U17–U19 pin the rule;
     - **outside the rule:** command 20 `reveal_in_os` (macOS `open -R`, a vault path through the
-      arena) and the native pickers (G-2 below).
+      tree) and the native pickers (G-2 below).
   - **Main's clip fetch is a send, by ruling (E116).** Merriam-Webster sees the clip's file name,
     which the page chooses within the rule (up to 48 characters of `[a-z0-9_-]` per request, 4 at
     a time, no other limit). That is the leak the ruling accepts.
@@ -984,6 +946,108 @@ These are their edges, recorded so nobody mistakes them for regressions or for c
   (CONTRACT §6.1). It is B12's, not E113's: the `file://` page printed the identical line
   (measured). The packaged `cairn` does not (measured).
 - **ai-service logs a 404 for the CORS preflight,** once per burst (Chromium caches the preflight).
+
+### X-18 · The core has never run on macOS 🔴
+
+**Opened 2026-12-23.** Everything in `core-ts/` was written and tested on Debian. Its tests run some
+macOS branches with a changed `process.platform`, which shows the logic and not the system. Never run
+on a Mac:
+
+- the core's own tests, five of which need a disk that ignores case and skip here;
+- the trash through Electron's `shell.trashItem` (CONTRACT §7.3.1), a refusal of it included;
+- one recursive `fs.watch` for the whole vault;
+- `cp -p` for a note's Finder tags and access list, and the permanent delete of a folder with folders
+  in it;
+- the shell that asks whether a disk answers (`disk-probe.ts`), with `/bin/df` on a dead mount.
+
+Known to be weaker there, by construction:
+
+- **an edit of the open note is also looked for every 500 ms**, because FSEvents can stay silent about
+  a file that is written through an open handle;
+- **a permanent delete goes by paths.** Between the look at a folder and the delete of what is in it,
+  another program could put a link there. On Linux the folder is held open, so that cannot happen;
+- **a folder that is renamed by another program in the middle of a save** can keep one
+  `.<name>.tmp-…` file, which the sweep of a later open removes;
+- **one file that never answers on a disk that does** holds the core for good. On Linux the core is
+  given up after 15 s (X-19); macOS does not tell how long a thread has waited.
+
+*Closed by:* `node --test core-ts/tests/*.test.ts` on a Mac, then one save of a note with a Finder tag,
+one refused and one accepted trash, and one permanent delete of a folder, in the signed app.
+
+### X-19 · A disk that stops answering 🟡
+
+**Opened 2026-12-23.** A call to a dead network disk holds its thread until the disk is back, and
+nothing can end it. When the user turns to another vault, the core asks `df`, gives the held thread
+up and starts a new one; the vault is then reported lost, with the bar of CONTRACT §7.3 case 8. What
+that leaves:
+
+- **It takes a moment:** about 4 s after opening another vault, about 30 s while a book is being
+  imported, because a slow import must not be taken for a dead disk, and 15 s when only one file does
+  not answer and its disk does (Linux only).
+- **A save sent to the dead disk is refused,** and the page keeps its text.
+- **Until the old thread ends, saves of other vaults lose Finder tags, extended attributes and
+  access lists** (one line in the log says so). The attributes are copied by `cp`, and starting a
+  program could hang on a file that is open on the dead disk.
+- **A sidebar setting changed less than a second before the disk died** may be lost.
+- **Quitting takes up to half a second longer,** and the shell then ends the app with `SIGKILL`,
+  because a held thread does not let a process exit.
+
+*Closed by:* nothing in the app; Node offers no file call that can be given up.
+
+### X-20 · One thread runs every command, so a long one holds the next 🟡
+
+**Opened 2026-12-23.** The core answers one command at a time (CONTRACT §8.5), which is what keeps a
+save and a delete of one note apart. Search has threads of its own. What it costs:
+
+- **A save waits behind an import.** 250 MB from a slow disk can take many seconds. The text is safe
+  in the editor meanwhile. If the user quits, the close waits up to 15 s and then ends without the
+  save, with a line in the log and, if the import was cut off, a hidden `.tmp-` file that the next
+  open sweeps.
+- **Moving a large folder to the trash of another disk blocks for about 3 s per 1,000 notes**
+  (measured: 2.76 s). Every file is flushed before the original goes, on purpose. A trash on the same
+  disk is one rename.
+- **A `cp` that hangs costs each save 5 s**, then the save goes on without the attributes.
+
+*Closed by:* nobody has asked for it.
+
+### X-21 · Files: small gaps of the core 🟡
+
+**Opened 2026-12-23.** All of them are rare.
+
+- **Another program that writes into the Trash at the same instant can lose its file there.** The name
+  is free when the core looks, and a rename replaces what is there a moment later.
+- **A change of only a note's permissions or attributes is not announced.** The text is the same.
+- **A file that takes the open note's place with the same time and the same size is not announced**
+  (another text of equal length, with its time copied). The next save replaces it without asking,
+  because a save knows an outside edit by the time alone.
+- **After a flood of changes the watcher starts again.** If the vault folder itself cannot be watched
+  at that moment, the bar asks for a Refresh and only that brings the watcher back;
+  `VaultInfo.watching` still says `true` meanwhile.
+
+### X-22 · Search: the edges of its pattern engine 🟡
+
+**Opened 2026-12-23.** `/…/` in the search box takes ripgrep's syntax, but the engine is the core's own
+(CONTRACT §4.1). The differences a person could meet:
+
+- **`(?-u)` keeps whole characters.** `.`, `\W`, `\S` and `[^x]` match one character where ripgrep
+  matches one byte, so `(?-u)a.b` finds `aéb` here.
+- **Bytes that are not UTF-8 match nothing**, not even `.`.
+- **Some Unicode property names are refused:** 285 of the 24,080 spellings ripgrep takes. Characters
+  are classed by the Unicode version of Electron's V8.
+- **The size limits are the engine's own,** so a very large pattern can be refused here and taken by
+  ripgrep, or the other way round. A class with more than 256 properties and negations in it is
+  refused.
+- **A pattern that counts** is slow: `/a.{50}\d{5}/` takes 0.3 to 0.45 s per thread on the 10 MB
+  corpus, where ordinary queries take 15 to 35 ms. A new key press ends it.
+- **A UTF-16 note is searched, with two exceptions** that hardly exist: in one with a NUL character
+  in its first 64 KiB the part before it is not searched, and in one with two byte order marks the
+  second counts as text.
+
+### X-23 · The Syncthing suite has not run with this core 🟡
+
+**Opened 2026-12-23.** `electron-shell/sync-client.test.mjs` needs the `syncthing` program, which is
+not installed on the development machine, so it skips. §7.3 case 9 rests on `dataloss.test.ts`, which
+plays the other program itself. *Closed by:* one run of the suite with Syncthing installed.
 
 ## 4. What is verified, and what only looks it
 
@@ -1209,8 +1273,8 @@ each will do it again.
 
 | Trap | Where it is written up |
 |---|---|
-| Five mechanisms that fail as **a hang with no output** on this shell | CONTRACT §0.20.1 |
-| A backtick in a comment inside `executeJavaScript(\`…\`)` — same symptom, one file out. Now caught in 40 ms by `tests/frontend/shell-syntax.test.mjs` | CONTRACT §0.24.10 |
+| Three mechanisms that fail **with no error message** on this shell | CONTRACT §0.20.1 |
+| A backtick in a comment inside a page script for `executeJavaScript` ends the script, and the launch can hang with no output. `tests/frontend/shell-syntax.test.mjs` finds it in 40 ms | CONTRACT §0.24.10 |
 | A **skip is a third kind of green**: no summary line separates "16 skipped" from "16 that cannot fail here" | CONTRACT §0.22.2 E40 |
 | **A test that reads the wrong file cannot fail**, and neither can a feature nobody has executed | CONTRACT §0.20.6.1 E36 |
 | **A relaunch while Cairn is open keeps the OLD renderer**: the single-instance lock hands the new process back to the existing window, and a cached `app.js` can outlive a rebuild. `npm run electron:app` then builds new files that nobody executes — every screenshot still shows the old bug | Dev shell: `app-main.mjs` reloads when the bundle stamp changes; `build-app.mjs` hashes the `app.js` URL |
