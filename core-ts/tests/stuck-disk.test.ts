@@ -642,6 +642,7 @@ test('the app quits although a dead disk was asked something nobody waits for', 
   const nas = newDisk('nas')
   const app = await App.start()
   await app.client.openVault(nas.vault)
+  assert.deepEqual(app.log, [`nc://vault-opened ${nas.vault}`], 'nobody watches the folder')
   nas.die()
   await nas.holds('a Node thread')
   await app.client.confirmClose(true, null)
