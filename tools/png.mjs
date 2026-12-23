@@ -8,12 +8,11 @@
  * library.
  *
  * ================== IT RETURNS RAW STORED BYTES. THAT IS THE POINT. ==========
- * `docs/reference/obsidian-macos-window.png` carries an `iCCP` chunk (516 B,
- * gamma 1.961), and spike-O §3.5 / spike-Q Trap 2 are emphatic about what that
- * means: the compositor blended the anti-alias edges in DISPLAY space, so **the
- * stored byte is what is linear in glyph coverage**, and decoding to sRGB first
- * inflates every partial pixel by up to +0.040 of coverage. Every threshold in
- * this project is computed on raw stored bytes.
+ * A screenshot can carry an `iCCP` chunk (`docs/reference/obsidian-macos-window.png`
+ * does: gamma 1.961).  The compositor blended the anti-alias edges in DISPLAY
+ * space, so **the stored byte is what is linear in glyph coverage**, and decoding
+ * to sRGB first inflates every partial pixel by up to +0.040 of coverage. Every
+ * threshold in this project is computed on raw stored bytes.
  *
  * So this decoder IGNORES `iCCP`, `gAMA`, `sRGB` and `cHRM` — deliberately, not
  * by omission. It is not a colour-management bug; colour-managing here would be
