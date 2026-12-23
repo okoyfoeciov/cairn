@@ -4887,6 +4887,7 @@ src/styles/preview.css   03  the preview's one scroller, its PDF frame and banne
 src/styles/fonts/*.ttf   03  Lora, regular and italic, Cyreal's unchanged files — the only font files shipped (E109)
 src/styles/*             05  search.css; the rest are 01/03/04 by module
 core-ts/src/client.ts    02  the core's half in the main process: the calls, the close handshake, dead disks (§8.5)
+core-ts/src/core-thread.ts 02 that thread as the main process sees it: what it has not answered yet, and whether a disk holds it
 core-ts/src/worker.ts    02  the core's thread: checks every argument, runs one command at a time
 core-ts/src/core.ts      02  the commands; owns the open vault, the watcher, the open note and the epoch
 core-ts/src/note-frame.ts 02 §2's frame and the CRLF/BOM round trip — THE ONLY COPY IN THE CORE
@@ -4922,6 +4923,7 @@ tools/cairn.entitlements      07  what lets the signed app launch at all (§0.22
 tools/verify-electron-pin.mjs 07  gate G-PIN (§6.5)
 tools/verify-launcher.mjs     07  the flags of the packaged launcher
 tools/obsidian-live.mjs       06  the live-Obsidian instrument (§0.41)
+tools/newest-asar.mjs         06  which of Obsidian's asars is the newest; no side effect on import
 THIRD-PARTY-NOTICES.md        07  dependency notices
 ```
 
@@ -4941,8 +4943,9 @@ Gatekeeper dialog; `spctl`'s `rejected` verdict is expected forever. **The build
 reproducible** — the ad-hoc designated requirement is a bare `cdhash` — so every rebuild is a new
 code identity and **TCC Files-and-Folders grants are re-prompted after every rebuild**: a permanent,
 accepted property of the app, not a defect awaiting a certificate. **Packaging ships through the
-1.0.0 release** (`.github/workflows/release.yml`, on every push to `main`, §9 E5);
-day-to-day dev still runs from the checkout with `npm run electron:app`.
+1.0.0 release** (`.github/workflows/release.yml`, on every push to `main`, after the checks of
+`ci.yml` have passed, §9 E5); day-to-day dev still runs from the checkout with `npm run
+electron:app`.
 
 ### 6.5 Acceptance gates (consolidated)
 

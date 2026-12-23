@@ -954,7 +954,8 @@ macOS branches with a changed `process.platform`, which shows the logic and not 
 on a Mac:
 
 - the core's own tests, five of which need a disk that ignores case and skip here;
-- the trash through Electron's `shell.trashItem` (CONTRACT §7.3.1), a refusal of it included;
+- the trash through Electron's `shell.trashItem` (CONTRACT §7.3.1), a refusal of it included
+  (`electron-shell/trash-refused.test.mjs` runs there, and touches nothing of the user's);
 - one recursive `fs.watch` for the whole vault;
 - `cp -p` for a note's Finder tags and access list, and the permanent delete of a folder with folders
   in it;
@@ -971,8 +972,9 @@ Known to be weaker there, by construction:
 - **one file that never answers on a disk that does** holds the core for good. On Linux the core is
   given up after 15 s (X-19); macOS does not tell how long a thread has waited.
 
-*Closed by:* `node --test core-ts/tests/*.test.ts` on a Mac, then one save of a note with a Finder tag,
-one refused and one accepted trash, and one permanent delete of a folder, in the signed app.
+*Closed by:* `node --test core-ts/tests/*.test.ts` and `trash-refused.test.mjs` on a Mac, then one
+save of a note with a Finder tag, one accepted trash, and one permanent delete of a folder, in the
+signed app.
 
 ### X-19 · A disk that stops answering 🟡
 
