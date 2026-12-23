@@ -74,6 +74,8 @@
 import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
+import { credentialForm } from './credential-form'
+import type { CredentialForm, FormClasses } from './credential-form'
 import { paintIcons } from './icons'
 import { fencedBlocks, formatTotpEntry, parseCommentLine, readSeed, totpBlocks, totpCode } from './totp'
 import type { FencedBlock, TotpBlock, TotpEntry, TotpHost } from './totp'
@@ -522,17 +524,17 @@ function totpRow(view: EditorView, parent: HTMLElement, e: TotpEntry): void {
     row.classList.add('is-bad')
     row.appendChild(el('span', 'nc-secrets-error', e.error))
     const bad = totpEditForm(view, e)
-    row.appendChild(editButton(() => { bad.form.hidden ? bad.open() : bad.form.hidden = true }))
+    row.appendChild(editButton(() => { bad.el.hidden ? bad.open() : bad.close() }))
     row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
     parent.appendChild(row)
-    parent.appendChild(bad.form)
+    parent.appendChild(bad.el)
     return
   }
   const form = totpEditForm(view, e)
-  row.appendChild(editButton(() => { form.form.hidden ? form.open() : form.form.hidden = true }))
+  row.appendChild(editButton(() => { form.el.hidden ? form.open() : form.close() }))
   row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
   parent.appendChild(row)
-  parent.appendChild(form.form)
+  parent.appendChild(form.el)
   armRowCopy(row, 'Click to copy a fresh code', () => totpCode(e))
 }
 
@@ -543,10 +545,10 @@ function secretRow(view: EditorView, parent: HTMLElement, e: SecretEntry): void 
     row.classList.add('is-bad')
     row.appendChild(el('span', 'nc-secrets-error', e.error))
     const bad = secretEditForm(view, e)
-    row.appendChild(editButton(() => { bad.form.hidden ? bad.open() : bad.form.hidden = true }))
+    row.appendChild(editButton(() => { bad.el.hidden ? bad.open() : bad.close() }))
     row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
     parent.appendChild(row)
-    parent.appendChild(bad.form)
+    parent.appendChild(bad.el)
     return
   }
   const value = el('span', 'nc-secrets-value', MASK)
@@ -566,320 +568,121 @@ function secretRow(view: EditorView, parent: HTMLElement, e: SecretEntry): void 
   })
   row.appendChild(show)
   const form = secretEditForm(view, e)
-  row.appendChild(editButton(() => { form.form.hidden ? form.open() : form.form.hidden = true }))
+  row.appendChild(editButton(() => { form.el.hidden ? form.open() : form.close() }))
   row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
   parent.appendChild(row)
-  parent.appendChild(form.form)
+  parent.appendChild(form.el)
   armRowCopy(row, 'Click to copy the secret', () => Promise.resolve(e.secret))
 }
+
+const FORM_CLASSES = {
+  form: 'nc-secrets-form',
+  row: 'nc-secrets-formrow',
+  label: 'nc-secrets-input',
+  comment: 'nc-secrets-input',
+  save: 'nc-secrets-save',
+  cancel: 'nc-secrets-cancel',
+  msg: 'nc-secrets-msg',
+}
+const SEED_ADD: FormClasses = { ...FORM_CLASSES, secret: 'nc-secrets-input nc-secrets-seed' }
+const TEXT_ADD: FormClasses = { ...FORM_CLASSES, secret: 'nc-secrets-input nc-secrets-area' }
+// `nc-secrets-editform` marks the per-row forms apart from the section's Add
+// form: a bare `.nc-secrets-form` query would land on the first hidden edit
+// form instead of the Add form it wants.
+const SEED_EDIT: FormClasses = { ...SEED_ADD, form: 'nc-secrets-form nc-secrets-editform' }
+const TEXT_EDIT: FormClasses = { ...TEXT_ADD, form: 'nc-secrets-form nc-secrets-editform' }
 
 /**
  * `+ Add TOTP secret`.  IT REFUSES AN UNUSABLE SECRET RATHER THAN WRITING
  * IT — E94's rule, and the validation is the REAL decoder, not a regex.
  */
-function totpAddForm(view: EditorView, blocks: readonly TotpBlock[], addBtn: HTMLElement): FormHandle {
-  const form = el('div', 'nc-secrets-form')
-  form.hidden = true
-  const name = document.createElement('input')
-  name.className = 'nc-secrets-input'
-  name.type = 'text'
-  name.placeholder = 'Label (e.g. GitHub)'
-  const note = document.createElement('input')
-  note.className = 'nc-secrets-input'
-  note.type = 'text'
-  note.placeholder = 'Comment (optional, e.g. for work)'
-  note.autocomplete = 'off'
-  note.spellcheck = false
-  const seed = document.createElement('input')
-  seed.className = 'nc-secrets-input nc-secrets-seed'
-  seed.type = 'text'
-  seed.placeholder = 'Base32 secret, or otpauth://totp/… URI'
-  seed.autocomplete = 'off'
-  seed.spellcheck = false
-  const msg = el('span', 'nc-secrets-msg')
-  const save = el('button', 'nc-secrets-save', 'Add') as HTMLButtonElement
-  save.type = 'button'
-  const cancel = el('button', 'nc-secrets-cancel', 'Cancel') as HTMLButtonElement
-  cancel.type = 'button'
-  const bar = el('div', 'nc-secrets-formrow')
-  bar.append(name, note, seed, save, cancel)
-  form.append(bar, msg)
-
-  const close = (): void => {
-    form.hidden = true
-    addBtn.hidden = false
-    msg.textContent = ''
-    name.value = ''
-    note.value = ''
-    seed.value = ''
-  }
-  const commit = (): void => {
-    // The seed before the label: a URI may bring the label.
-    const read = readSeed(seed.value)
-    if ('problem' in read) {
-      msg.textContent = read.problem
-      return
-    }
-    const label = name.value.trim() || read.uriLabel
-    if (!label) {
-      msg.textContent = 'Enter a label.'
-      return
-    }
-    appendEntry(view, blocks, 'totp', formatTotpEntry(label, note.value.trim(), read.line))
-    close()
-  }
-  save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
-  cancel.addEventListener('click', (ev) => { ev.preventDefault(); close() })
-  for (const input of [name, note, seed]) {
-    input.addEventListener('keydown', (ev) => {
-      // F79: the Return or Escape that ends an IME composition belongs to the IME.
-      if (ev.isComposing || ev.keyCode === 229) return
-      if (ev.key === 'Enter') { ev.preventDefault(); commit() }
-      else if (ev.key === 'Escape') { ev.preventDefault(); close() }
-    })
-  }
-  return { form, open: (): void => {
-    form.hidden = false
-    addBtn.hidden = true
-    msg.textContent = ''
-    name.value = ''
-    note.value = ''
-    seed.value = ''
-    name.focus()
-  } }
+function totpAddForm(view: EditorView, blocks: readonly TotpBlock[], addBtn: HTMLElement): CredentialForm {
+  return credentialForm({
+    classes: SEED_ADD,
+    hint: 'GitHub',
+    field: 'seed',
+    addBtn,
+    submit: ({ label, comment, secret }) => {
+      // The seed before the label: a URI may bring the label.
+      const read = readSeed(secret)
+      if ('problem' in read) return read.problem
+      const name = label || read.uriLabel
+      if (!name) return 'Enter a label.'
+      appendEntry(view, blocks, 'totp', formatTotpEntry(name, comment, read.line))
+      return null
+    },
+  })
 }
 
-function secretAddForm(view: EditorView, blocks: readonly SecretBlock[], addBtn: HTMLElement): FormHandle {
-  const form = el('div', 'nc-secrets-form')
-  form.hidden = true
-  const name = document.createElement('input')
-  name.className = 'nc-secrets-input'
-  name.type = 'text'
-  name.placeholder = 'Label (e.g. Stripe API key)'
-  const note = document.createElement('input')
-  note.className = 'nc-secrets-input'
-  note.type = 'text'
-  note.placeholder = 'Comment (optional, e.g. for work)'
-  note.autocomplete = 'off'
-  note.spellcheck = false
-  const body = document.createElement('textarea')
-  body.className = 'nc-secrets-input nc-secrets-area'
-  body.placeholder = 'Secret text — one line or many'
-  body.rows = 3
-  body.spellcheck = false
-  body.autocomplete = 'off'
-  const msg = el('span', 'nc-secrets-msg')
-  const save = el('button', 'nc-secrets-save', 'Add') as HTMLButtonElement
-  save.type = 'button'
-  const cancel = el('button', 'nc-secrets-cancel', 'Cancel') as HTMLButtonElement
-  cancel.type = 'button'
-  const bar = el('div', 'nc-secrets-formrow')
-  bar.append(name, note, body, save, cancel)
-  form.append(bar, msg)
-
-  const close = (): void => {
-    form.hidden = true
-    addBtn.hidden = false
-    msg.textContent = ''
-    name.value = ''
-    note.value = ''
-    body.value = ''
-  }
-  const commit = (): void => {
-    const label = name.value.trim()
-    if (!label) {
-      msg.textContent = 'Enter a label.'
-      return
-    }
-    const read = readSecretText(body.value)
-    if ('problem' in read) {
-      msg.textContent = read.problem
-      return
-    }
-    appendEntry(view, blocks, 'secret', formatSecretEntry(label, note.value.trim(), read.secret))
-    close()
-  }
-  save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
-  cancel.addEventListener('click', (ev) => { ev.preventDefault(); close() })
-  body.addEventListener('keydown', (ev) => {
-    // F79: the Return or Escape that ends an IME composition belongs to the IME.
-    if (ev.isComposing || ev.keyCode === 229) return
-    // Enter stays a newline inside the secret; Cmd/Ctrl+Enter commits.
-    if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); commit() }
-    else if (ev.key === 'Escape') { ev.preventDefault(); close() }
+function secretAddForm(view: EditorView, blocks: readonly SecretBlock[], addBtn: HTMLElement): CredentialForm {
+  return credentialForm({
+    classes: TEXT_ADD,
+    hint: 'Stripe API key',
+    field: 'text',
+    addBtn,
+    submit: ({ label, comment, secret }) => {
+      if (!label) return 'Enter a label.'
+      const read = readSecretText(secret)
+      if ('problem' in read) return read.problem
+      appendEntry(view, blocks, 'secret', formatSecretEntry(label, comment, read.secret))
+      return null
+    },
   })
-  for (const input of [name, note]) {
-    input.addEventListener('keydown', (ev) => {
-      // F79: the Return or Escape that ends an IME composition belongs to the IME.
-      if (ev.isComposing || ev.keyCode === 229) return
-      if (ev.key === 'Enter') { ev.preventDefault(); commit() }
-      else if (ev.key === 'Escape') { ev.preventDefault(); close() }
-    })
-  }
-  return { form, open: (): void => {
-    form.hidden = false
-    addBtn.hidden = true
-    msg.textContent = ''
-    name.value = ''
-    note.value = ''
-    body.value = ''
-    name.focus()
-  } }
 }
 
 /**
- * The per-row Edit form.  Prefilled from the entry; Save validates exactly
- * like Add and then REPLACES the entry's own lines (`replaceEntry`), so the
- * neighbouring entries cannot move and nothing is re-serialised.
+ * The per-row Edit form.  Prefilled from the entry; Save validates like Add and
+ * then REPLACES the entry's own lines (`replaceEntry`), so the neighbouring
+ * entries cannot move and nothing is re-serialised.
  */
-function totpEditForm(view: EditorView, e: TotpEntry): FormHandle {
-  // `nc-secrets-editform` marks the per-row forms apart from the section's
-  // Add form: a bare `.nc-secrets-form` query would land on the first hidden
-  // edit form instead of the Add form it wants.
-  const form = el('div', 'nc-secrets-form nc-secrets-editform')
-  form.hidden = true
-  const name = document.createElement('input')
-  name.className = 'nc-secrets-input'
-  name.type = 'text'
-  name.placeholder = 'Label (e.g. GitHub)'
-  const note = document.createElement('input')
-  note.className = 'nc-secrets-input'
-  note.type = 'text'
-  note.placeholder = 'Comment (optional, e.g. for work)'
-  note.autocomplete = 'off'
-  note.spellcheck = false
-  const seed = document.createElement('input')
-  seed.className = 'nc-secrets-input nc-secrets-seed'
-  seed.type = 'text'
-  seed.placeholder = 'Base32 secret, or otpauth://totp/… URI'
-  seed.autocomplete = 'off'
-  seed.spellcheck = false
-  const msg = el('span', 'nc-secrets-msg')
-  const save = el('button', 'nc-secrets-save', 'Save') as HTMLButtonElement
-  save.type = 'button'
-  const cancel = el('button', 'nc-secrets-cancel', 'Cancel') as HTMLButtonElement
-  cancel.type = 'button'
-  const bar = el('div', 'nc-secrets-formrow')
-  bar.append(name, note, seed, save, cancel)
-  form.append(bar, msg)
-
-  const open = (): void => {
-    // Read the document NOW, not from the render-time entry: an otpauth URI
-    // line is kept verbatim (the parsed entry holds only its seed, and
-    // re-encoding it could lose digits/period/algorithm), and a trailing
-    // `# note` on a bare seed migrates into the comment field rather than
-    // being dropped by the save.
-    const slice = view.state.doc.sliceString(e.from, e.to)
-    const lines = slice.split('\n')
-    const last = (lines[lines.length - 1] ?? '').trim()
-    name.value = e.label
-    seed.value = /^otpauth:/i.test(last) ? last : e.secret
-    let comment = e.comment
-    if (!comment && e.secret && !/^otpauth:/i.test(last)) {
-      const i = last.indexOf('#')
-      if (i >= 0) comment = last.slice(i + 1).trim()
-    }
-    note.value = comment
-    msg.textContent = ''
-    form.hidden = false
-    name.focus()
-  }
-  const commit = (): void => {
-    const label = name.value.trim()
-    if (!label && seed.value.trim()) {
-      msg.textContent = 'Enter a label.'
-      return
-    }
-    const read = readSeed(seed.value)
-    if ('problem' in read) {
-      msg.textContent = read.problem
-      return
-    }
-    // The label travels on its own `#` line: the parser attaches a pending
-    // label to a URI instead of erroring, so this round-trips to one row.
-    replaceEntry(view, e.from, e.to, formatTotpEntry(label, note.value.trim(), read.line))
-    form.hidden = true
-  }
-  save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
-  cancel.addEventListener('click', (ev) => { ev.preventDefault(); form.hidden = true })
-  for (const input of [name, note, seed]) {
-    input.addEventListener('keydown', (ev) => {
-      // F79: the Return or Escape that ends an IME composition belongs to the IME.
-      if (ev.isComposing || ev.keyCode === 229) return
-      if (ev.key === 'Enter') { ev.preventDefault(); commit() }
-      else if (ev.key === 'Escape') { ev.preventDefault(); form.hidden = true }
-    })
-  }
-  return { form, open }
+function totpEditForm(view: EditorView, e: TotpEntry): CredentialForm {
+  return credentialForm({
+    classes: SEED_EDIT,
+    hint: 'GitHub',
+    field: 'seed',
+    prefill: () => {
+      // Read the document NOW, not from the render-time entry: an otpauth URI
+      // line is kept verbatim (the parsed entry holds only its seed, and
+      // re-encoding it could lose digits/period/algorithm), and a trailing
+      // `# note` on a bare seed migrates into the comment field rather than
+      // being dropped by the save.
+      const lines = view.state.doc.sliceString(e.from, e.to).split('\n')
+      const last = (lines[lines.length - 1] ?? '').trim()
+      if (/^otpauth:/i.test(last)) return { label: e.label, comment: e.comment, secret: last }
+      let comment = e.comment
+      if (!comment && e.secret) {
+        const i = last.indexOf('#')
+        if (i >= 0) comment = last.slice(i + 1).trim()
+      }
+      return { label: e.label, comment, secret: e.secret }
+    },
+    submit: ({ label, comment, secret }) => {
+      // An empty seed is said first, and any other fault in it after the label.
+      if (!label && secret.trim()) return 'Enter a label.'
+      const read = readSeed(secret)
+      if ('problem' in read) return read.problem
+      // The label travels on its own `#` line: the parser attaches a pending
+      // label to a URI instead of erroring, so this round-trips to one row.
+      replaceEntry(view, e.from, e.to, formatTotpEntry(label, comment, read.line))
+      return null
+    },
+  })
 }
 
-function secretEditForm(view: EditorView, e: SecretEntry): FormHandle {
-  // See `totpEditForm`: this class is what separates edit forms from Add.
-  const form = el('div', 'nc-secrets-form nc-secrets-editform')
-  form.hidden = true
-  const name = document.createElement('input')
-  name.className = 'nc-secrets-input'
-  name.type = 'text'
-  name.placeholder = 'Label (e.g. Stripe API key)'
-  const note = document.createElement('input')
-  note.className = 'nc-secrets-input'
-  note.type = 'text'
-  note.placeholder = 'Comment (optional, e.g. for work)'
-  note.autocomplete = 'off'
-  note.spellcheck = false
-  const body = document.createElement('textarea')
-  body.className = 'nc-secrets-input nc-secrets-area'
-  body.rows = 3
-  body.spellcheck = false
-  body.autocomplete = 'off'
-  const msg = el('span', 'nc-secrets-msg')
-  const save = el('button', 'nc-secrets-save', 'Save') as HTMLButtonElement
-  save.type = 'button'
-  const cancel = el('button', 'nc-secrets-cancel', 'Cancel') as HTMLButtonElement
-  cancel.type = 'button'
-  const bar = el('div', 'nc-secrets-formrow')
-  bar.append(name, note, body, save, cancel)
-  form.append(bar, msg)
-
-  const open = (): void => {
-    name.value = e.label
-    note.value = e.comment
-    body.value = e.secret
-    msg.textContent = ''
-    form.hidden = false
-    name.focus()
-  }
-  const commit = (): void => {
-    const label = name.value.trim()
-    if (!label) {
-      msg.textContent = 'Enter a label.'
-      return
-    }
-    const read = readSecretText(body.value)
-    if ('problem' in read) {
-      msg.textContent = read.problem
-      return
-    }
-    replaceEntry(view, e.from, e.to, formatSecretEntry(label, note.value.trim(), read.secret))
-    form.hidden = true
-  }
-  save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
-  cancel.addEventListener('click', (ev) => { ev.preventDefault(); form.hidden = true })
-  body.addEventListener('keydown', (ev) => {
-    // F79: the Return or Escape that ends an IME composition belongs to the IME.
-    if (ev.isComposing || ev.keyCode === 229) return
-    if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); commit() }
-    else if (ev.key === 'Escape') { ev.preventDefault(); form.hidden = true }
+function secretEditForm(view: EditorView, e: SecretEntry): CredentialForm {
+  return credentialForm({
+    classes: TEXT_EDIT,
+    hint: 'Stripe API key',
+    field: 'text',
+    prefill: () => ({ label: e.label, comment: e.comment, secret: e.secret }),
+    submit: ({ label, comment, secret }) => {
+      if (!label) return 'Enter a label.'
+      const read = readSecretText(secret)
+      if ('problem' in read) return read.problem
+      replaceEntry(view, e.from, e.to, formatSecretEntry(label, comment, read.secret))
+      return null
+    },
   })
-  for (const input of [name, note]) {
-    input.addEventListener('keydown', (ev) => {
-      // F79: the Return or Escape that ends an IME composition belongs to the IME.
-      if (ev.isComposing || ev.keyCode === 229) return
-      if (ev.key === 'Enter') { ev.preventDefault(); commit() }
-      else if (ev.key === 'Escape') { ev.preventDefault(); form.hidden = true }
-    })
-  }
-  return { form, open }
 }
 
 /**
@@ -912,16 +715,11 @@ function appendEntry(
   })
 }
 
-interface FormHandle {
-  form: HTMLElement
-  open(): void
-}
-
 function section(
   title: string,
   count: number,
   addLabel: string,
-  makeForm: (addBtn: HTMLElement) => FormHandle,
+  makeForm: (addBtn: HTMLElement) => CredentialForm,
   fill: (rows: HTMLElement) => void,
 ): HTMLElement {
   const wrap = el('div', 'nc-secrets-section')
@@ -939,11 +737,11 @@ function section(
   const rows = el('div', 'nc-secrets-rows')
   wrap.appendChild(rows)
   fill(rows)
-  const handle = makeForm(add)
-  wrap.appendChild(handle.form)
+  const form = makeForm(add)
+  wrap.appendChild(form.el)
   add.addEventListener('click', (ev) => {
     ev.preventDefault()
-    handle.open()
+    form.open()
   })
   return wrap
 }

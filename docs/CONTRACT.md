@@ -4892,6 +4892,7 @@ src/properties.ts        03  the Properties block (§5.4.5)
 src/tables.ts            03  the table widget
 src/totp.ts              03  the totp block (§0.46)
 src/secrets.ts           03  secret notes
+src/credential-form.ts   03  the form that writes one credential, for the totp block and secret notes
 src/memoir.ts            03  the Memoir tab
 src/draft.ts             03  E117: sends the unsaved text to main, spaced by what a send costs
 src/clip.ts              03  the clipboard's text: Copy tries the browser, then command 23; Paste asks command 26

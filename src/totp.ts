@@ -85,6 +85,8 @@ import { Decoration, WidgetType } from '@codemirror/view'
 import { blockIndex, rangesTouch } from './livepreview'
 import type { Block } from './livepreview'
 import { blockWidgets, editorFocused } from './tables'
+import { credentialForm } from './credential-form'
+import type { CredentialForm, FormClasses } from './credential-form'
 import { paintIcons } from './icons'
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -620,11 +622,11 @@ class TotpWidget extends WidgetType {
       rows.appendChild(hint)
     }
 
-    const form = makeAddForm(view, this.block, add)
+    const form = addForm(view, this.block, add)
     wrap.appendChild(form.el)
     add.addEventListener('click', (ev) => {
       ev.preventDefault()
-      form.toggle()
+      form.open()
     })
 
     paintIcons(wrap)
@@ -732,6 +734,17 @@ class TotpWidget extends WidgetType {
   }
 }
 
+const FORM_CLASSES: FormClasses = {
+  form: 'nc-totp-form',
+  row: 'nc-totp-formrow',
+  label: 'nc-totp-input',
+  comment: 'nc-totp-input nc-totp-comment-input',
+  secret: 'nc-totp-input nc-totp-seed',
+  save: 'nc-totp-save',
+  cancel: 'nc-totp-cancel',
+  msg: 'nc-totp-msg',
+}
+
 /**
  * `+ Add TOTP secret`.
  *
@@ -747,105 +760,26 @@ class TotpWidget extends WidgetType {
  * hand-maintained can reorder or drop what it did not understand, and this
  * particular file is the one where that is least acceptable.
  */
-function makeAddForm(
-  view: EditorView,
-  block: TotpBlock,
-  addBtn: HTMLElement
-): { el: HTMLElement; toggle: () => void } {
-  const el = document.createElement('div')
-  el.className = 'nc-totp-form'
-  el.hidden = true
-
-  const name = document.createElement('input')
-  name.className = 'nc-totp-input'
-  name.type = 'text'
-  name.placeholder = 'Label (e.g. GitHub)'
-
-  const comment = document.createElement('input')
-  comment.className = 'nc-totp-input nc-totp-comment-input'
-  comment.type = 'text'
-  comment.placeholder = 'Comment (optional, e.g. for work)'
-  comment.autocomplete = 'off'
-  comment.spellcheck = false
-
-  const seed = document.createElement('input')
-  seed.className = 'nc-totp-input nc-totp-seed'
-  seed.type = 'text'
-  seed.placeholder = 'Base32 secret, or otpauth://totp/… URI'
-  // `autocomplete=off` and a password manager will still not offer to fill a
-  // seed field; `spellcheck=false` stops a red squiggle under every seed.
-  seed.autocomplete = 'off'
-  seed.spellcheck = false
-
-  const msg = document.createElement('span')
-  msg.className = 'nc-totp-msg'
-
-  const save = document.createElement('button')
-  save.className = 'nc-totp-save'
-  save.type = 'button'
-  save.textContent = 'Add'
-
-  const cancel = document.createElement('button')
-  cancel.className = 'nc-totp-cancel'
-  cancel.type = 'button'
-  cancel.textContent = 'Cancel'
-
-  const bar = document.createElement('div')
-  bar.className = 'nc-totp-formrow'
-  bar.append(name, comment, seed, save, cancel)
-  el.append(bar, msg)
-
-  const close = (): void => {
-    el.hidden = true
-    addBtn.hidden = false
-    msg.textContent = ''
-    name.value = ''
-    comment.value = ''
-    seed.value = ''
-  }
-
-  const commit = (): void => {
-    const read = readSeed(seed.value)
-    if ('problem' in read) {
-      msg.textContent = read.problem
-      return
-    }
-    const label = name.value.trim() || read.uriLabel
-
-    // `\n` FIRST: `insertAt` is the END of a line, so this opens a new one and
-    // cannot join itself onto the last seed. An empty block inserts after the
-    // opening fence, which is the same shape.
-    const text = '\n' + formatTotpEntry(label, comment.value.trim(), read.line)
-    view.dispatch({
-      changes: { from: block.insertAt, insert: text },
-      userEvent: 'input.totp',
-    })
-    close()
-  }
-
-  save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
-  cancel.addEventListener('click', (ev) => { ev.preventDefault(); close() })
-  for (const input of [name, comment, seed]) {
-    input.addEventListener('keydown', (ev) => {
-      // F79: the Return or Escape that ends an IME composition belongs to the IME.
-      if (ev.isComposing || ev.keyCode === 229) return
-      if (ev.key === 'Enter') { ev.preventDefault(); commit() }
-      else if (ev.key === 'Escape') { ev.preventDefault(); close() }
-    })
-  }
-
-  return {
-    el,
-    toggle: () => {
-      el.hidden = false
-      addBtn.hidden = true
-      seed.value = ''
-      comment.value = ''
-      name.value = ''
-      msg.textContent = ''
-      name.focus()
+function addForm(view: EditorView, block: TotpBlock, addBtn: HTMLElement): CredentialForm {
+  return credentialForm({
+    classes: FORM_CLASSES,
+    hint: 'GitHub',
+    field: 'seed',
+    addBtn,
+    submit: ({ label, comment, secret }) => {
+      const read = readSeed(secret)
+      if ('problem' in read) return read.problem
+      // `\n` FIRST: `insertAt` is the END of a line, so this opens a new one and
+      // cannot join itself onto the last seed. An empty block inserts after the
+      // opening fence, which is the same shape.
+      const entry = '\n' + formatTotpEntry(label || read.uriLabel, comment, read.line)
+      view.dispatch({
+        changes: { from: block.insertAt, insert: entry },
+        userEvent: 'input.totp',
+      })
+      return null
     },
-  }
+  })
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
