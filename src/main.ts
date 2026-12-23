@@ -131,6 +131,7 @@ import type { EpubBookmark, VaultInfo } from './ipc'
 import { modalIsOpen, openModal } from './modal'
 import { mountFind, type FindPanel } from './find'
 import type { DraftBody, DraftKind, HeldDraft } from './draft'
+import { writeClipboard } from './clip'
 import { mountSearch, type SearchPanel } from './search'
 import { configurePersist, discardPendingUi, flushUi, patchUi } from './state'
 import { createTabStrip, type TabId, type TabStrip } from './tabstrip'
@@ -1047,11 +1048,9 @@ async function deleteTargets(entries: { path: string; isDir: boolean }[]): Promi
  * or the watcher would stop reporting external changes to the note the editor
  * actually holds.
  *
- * THE WRITE TRIES THE ASYNC CLIPBOARD FIRST and command 23 second, the note
- * viewer's Copy order: `navigator.clipboard` has no length cap, while
- * `copy_text` refuses more than 4,096 characters.  Unlike `copyAbsolutePath`,
- * this handler has already awaited the file read before it has text to write,
- * so the IPC fallback is what carries an unfocused window.
+ * Unlike `copyAbsolutePath`, this handler has already awaited the file read
+ * before it has text to write, so `writeClipboard`'s fallback to command 23 is
+ * what carries an unfocused window.
  */
 async function copyFileContent(path: string): Promise<void> {
   let text: string
@@ -1062,14 +1061,7 @@ async function copyFileContent(path: string): Promise<void> {
     reportError(err, 'copy-content')
     return
   }
-  const fallback = (): void => {
-    void copyText(text).catch((err: unknown) => reportError(err, 'copy-content'))
-  }
-  try {
-    void navigator.clipboard.writeText(text).catch(() => fallback())
-  } catch (err) {
-    fallback()
-  }
+  writeClipboard(text, copyText, (err) => reportError(err, 'copy-content'))
 }
 
 /**

@@ -86,6 +86,7 @@ import { clipMenu, imageMenu, openMenu } from './menu'
  * the whole point. */
 import { openModal } from './modal'
 import { createDraftSender } from './draft'
+import { probeClipboard, writeClipboard } from './clip'
 import type { DraftBody } from './draft'
 
 /* ===========================================================================
@@ -135,16 +136,12 @@ export interface EditorIpc {
   /**
    * §1.3 command 26, optional so older test transports keep working.
    * The note viewer's context menu probes this to decide whether the
-   * clipboard holds text (the Paste row); without it the probe falls back
-   * to `navigator.clipboard.readText()` and treats a refusal as empty.
+   * clipboard holds text (the Paste row).  See `clip.ts`.
    */
   readClipboardText?(): Promise<string>
   /**
    * §1.3 command 23, optional so older test transports keep working.
-   * Copy's fallback when `navigator.clipboard.writeText()` rejects — an
-   * unfocused window answers "Document is not focused", while the
-   * main-process clipboard has no focus requirement (but refuses more than
-   * 4096 characters, so the unbounded async clipboard stays the first try).
+   * Copy's fallback when the browser's clipboard refuses.  See `clip.ts`.
    */
   writeClipboardText?(text: string): Promise<void>
   /**
@@ -952,14 +949,7 @@ function onEditorContextMenu(ev: MouseEvent): void {
   // themselves are read after the probe lands, against the live state.
   if (view.state.selection.main.empty && view.state.readOnly) return
   void (async () => {
-    let clip = ''
-    try {
-      clip = ipc?.readClipboardText
-        ? await ipc.readClipboardText()
-        : await navigator.clipboard.readText()
-    } catch {
-      clip = ''
-    }
+    const clip = await probeClipboard(ipc?.readClipboardText)
     const v = view
     // A later right-click supersedes this one while its probe was in flight:
     // its menu (an image's opens at once) must not be replaced by this one.
@@ -967,7 +957,6 @@ function onEditorContextMenu(ev: MouseEvent): void {
     const hasSelection = !v.state.selection.main.empty
     const canPaste = !v.state.readOnly && clip.length > 0
     if (!hasSelection && !canPaste) return
-    const clipText = clip
     openMenu(
       clipMenu({
         hasSelection,
@@ -976,36 +965,19 @@ function onEditorContextMenu(ev: MouseEvent): void {
           const vv = view
           const s = vv?.state.selection.main
           if (!vv || !s || s.empty) return
-          const text = vv.state.doc.sliceString(s.from, s.to)
-          // `navigator.clipboard` first: it has no length cap (command 23
-          // refuses more than 4096 characters).  `activate()` in menu.ts runs
-          // this synchronously inside the click task, preserving the
-          // transient activation the async clipboard is gated on.  When the
-          // window is unfocused the write rejects ("Document is not
-          // focused") and the IPC fallback — which has no focus requirement
-          // — takes over instead of failing silently.
-          const fallback = (): void => {
-            if (ipc?.writeClipboardText) {
-              void ipc.writeClipboardText(text).catch((e: unknown) => {
-                console.error('cairn[editor-copy]: ' + (e instanceof Error ? e.message : String(e)))
-              })
-            } else {
-              console.error('cairn[editor-copy]: clipboard write failed and no IPC fallback is configured')
-            }
-          }
-          try {
-            void navigator.clipboard.writeText(text).catch(() => fallback())
-          } catch {
-            fallback()
-          }
+          writeClipboard(vv.state.doc.sliceString(s.from, s.to), ipc?.writeClipboardText, (e) => {
+            const why = e === null ? 'clipboard write failed and no IPC fallback is configured'
+              : e instanceof Error ? e.message : String(e)
+            console.error('cairn[editor-copy]: ' + why)
+          })
         },
         paste: () => {
           const vv = view
           if (!vv || secretMode || open === null || vv.state.readOnly) return
-          if (!clipText) return
+          if (!clip) return
           const s = vv.state.selection.main
           vv.dispatch({
-            changes: { from: s.from, to: s.to, insert: clipText },
+            changes: { from: s.from, to: s.to, insert: clip },
             scrollIntoView: true,
             userEvent: 'input.paste',
           })
