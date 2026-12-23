@@ -46,17 +46,9 @@
  */
 
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import process from 'node:process'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { BIN, SKIP } from './cdp-drive.mjs'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = dirname(HERE)
+import { SKIP } from './cdp-drive.mjs'
+import { runProbe } from './run-probe.mjs'
 
 /**
  * The row pitch — READ FROM THE PROBE (`d.rowH`), never a literal.  It was a
@@ -69,68 +61,20 @@ const NEAR = (value, rowH, tol = 0.02) => {
   return Math.min(rem, rowH - rem) < tol
 }
 
-function runProbe() {
-  return new Promise((resolve, reject) => {
-    const work = mkdtempSync(join(tmpdir(), 'cairn-fold-'))
-    const cleanup = () => {
-      try { rmSync(work, { recursive: true, force: true }) } catch {}
-    }
-    const vault = join(work, 'vault')
-    // TWO folders, because assertion 5 needs a SECOND collapsible row to prove
-    // the arming is not global. `Agent` sorts first, so it is the `.tr.d` the
-    // probe clicks; `Moldco` is the control.
-    mkdirSync(join(vault, 'Agent'), { recursive: true })
-    mkdirSync(join(vault, 'Moldco'), { recursive: true })
-    writeFileSync(join(vault, 'Agent', 'Memory.md'), 'm\n')
-    writeFileSync(join(vault, 'Agent', 'settings.md'), 's\n')
-    writeFileSync(join(vault, 'Moldco', 'plan.md'), 'p\n')
-    // Sorts after both folders, so it is the row the fold has to push down.
-    writeFileSync(join(vault, 'zz-after.md'), 'z\n')
-
-    const child = spawn(BIN, [join(HERE, 'app-main.mjs')], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        CAIRN_HEADLESS: '1',
-        CAIRN_FOLD_PROBE: '1',
-        CAIRN_VAULT: vault,
-        // Hermetic (spike-M D1): a test that boots the app must not rewrite the
-        // vault, recents or geometry of the person running it.
-        CAIRN_STATE_DIR: join(work, 'state'),
-        CAIRN_ELECTRON_GEOM: '1200x800',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
-    let out = ''
-    let err = ''
-    child.stdout.on('data', (d) => { out += d })
-    child.stderr.on('data', (d) => { err += d })
-
-    const kill = setTimeout(() => {
-      child.kill('SIGKILL')
-      cleanup()
-      reject(new Error('fold probe timed out after 90s\nstdout:\n' + out + '\nstderr:\n' + err))
-    }, 90_000)
-
-    child.on('error', (e) => { clearTimeout(kill); cleanup(); reject(e) })
-    child.on('exit', () => {
-      clearTimeout(kill)
-      const line = out.split('\n').find((l) => l.startsWith('FOLD '))
-      if (!line) {
-        cleanup()
-        reject(new Error('no FOLD line\nstdout:\n' + out + '\nstderr:\n' + err))
-        return
-      }
-      const result = JSON.parse(line.slice('FOLD '.length))
-      cleanup()
-      resolve(result)
-    })
-  })
+// TWO folders, because assertion 5 needs a SECOND collapsible row to prove the
+// arming is not global. `Agent` sorts first, so it is the `.tr.d` the probe
+// clicks; `Moldco` is the control.
+const FILES = {
+  'Agent/Memory.md': 'm\n',
+  'Agent/settings.md': 's\n',
+  'Moldco/plan.md': 'p\n',
+  // Sorts after both folders, so it is the row the fold has to push down.
+  'zz-after.md': 'z\n',
 }
 
 let cached = null
-const probeOnce = async () => (cached ??= await runProbe())
+const probeOnce = async () =>
+  (cached ??= await runProbe({ tag: 'FOLD', env: { CAIRN_FOLD_PROBE: '1' }, files: FILES }))
 
 /** The named row's `translateY` in one sampled frame, or `null`. */
 const yOf = (frame, name) => {
