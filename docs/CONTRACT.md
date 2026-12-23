@@ -1785,8 +1785,7 @@ only at 1.25. On a dpr-1 host, CDP `Emulation` alone lays a 1.2px box out at **1
 grid) and `contain: paint` against `none` differ in **0 of 2,892,000 px**; with the real
 `--force-device-scale-factor` the box is 1.2000000477 and they differ by **8,372 px**. Tests that
 depend on snapping launch with the REAL switch and assert the rasterisation scale, not merely
-`devicePixelRatio`. `harness/capture.mjs`'s `CAIRN_CAPTURE_DPR` comment claiming emulation *"is the better
-lever here"* was stale for any capture whose scale differs from the host's; it is struck in place.
+`devicePixelRatio`. The same goes for any `CAIRN_CAPTURE_DPR` capture whose scale is not the host's.
 **E100 is measured working on macOS** — §0.52.5's predicate says which (dpr, sidebar) pairs
 separate, and the test pre-flights one.
 

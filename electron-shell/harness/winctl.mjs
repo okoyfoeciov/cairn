@@ -41,9 +41,9 @@ export async function afterLoad({ win, reportClose }) {
   await settle(600)
   const maxBack = win.isMaximized()
 
-  // An unknown action must be IGNORED, not defaulted (lib.rs:348-350). Sent
-  // straight down the bridge because `chrome.ts` can never produce one --
-  // the point is what the SHELL does when the two ends have drifted.
+  // An unknown action must be IGNORED, not defaulted.  Sent straight down the
+  // bridge because `chrome.ts` can never produce one: the point is what the
+  // SHELL does when the two ends have drifted.
   await win.webContents.executeJavaScript(
     `window.cairn.emit('window-control', { action: 'frobnicate' })`
   )
@@ -61,33 +61,18 @@ export async function afterLoad({ win, reportClose }) {
     states: after.states, iconAfter: after.icon,
   }))
 
-  /* The ✕ last, because it ends the run. Under CAIRN_HEADLESS the flush
-     handshake short-circuits (see `win.on('close')`), so this isolates
-     `handleWindowControl`'s close arm: did it reach `win.close()` at all.
+  /* The ✕ last, because it ends the run.  The click drives the whole path: ✕ ->
+     `win.close()` -> `begin_close` -> `nc://flush-and-close` -> the page's
+     `flushAndClose()` -> `confirm_close(true)` -> the core's quit -> `app.exit`.
+     The quit itself reports (`onQuit` in index.mjs), so the line says that the
+     close completed THROUGH the handshake, and not merely that a window object
+     went away.
 
-     REPORTED FROM THE `closed` HANDLER, not from after an await. Closing the
-     only window fires `app.on('window-all-closed')` (below), which quits the
-     process -- so a line written after `await settle(...)` is never reached
-     and the probe reports nothing at all. `closed` fires first, and stdout is
-     SYNCHRONOUS on a pipe on Linux, so the line is out before the quit. */
-  /* THE ✕ NOW REPORTS FROM THE QUIT, NOT FROM `closed`, AND THAT IS A
-     STRONGER FACT. The handshake used to be skipped under CAIRN_HEADLESS so
-     this probe could isolate "did the click reach win.close() at all"; with
-     it skipped, the one thing §1.6 needs -- that the ✕ ARMS `begin_close` --
-     was the only part of gap G-b that `close-handshake.test.mjs` could not
-     execute, and it had to be asserted from source instead (G-b/5).
-
-     So the guard is gone and the click now drives the whole path: ✕ ->
-     `win.close()` -> `begin_close` -> `nc://flush-and-close` -> the real
-     frontend's `flushAndClose()` -> `confirm_close(true)` -> `flush_prefs`
-     -> `AppCtx::quit` -> `app.exit(0)`. `reportClose` is called from the
-     QUIT CALLBACK (see `beginCloseReporter` above), so the line says the
-     close completed THROUGH the handshake rather than merely that a window
-     object went away.
-
-     `closed` stays as a fallback: if a future change destroys the window
-     without the handshake, that path reports `viaHandshake: false` and the
-     test fails with the reason rather than hanging. */
+     `closed` is the fallback, for a window destroyed without the handshake: it
+     reports `viaHandshake: false`, and the test fails with a reason instead of
+     hanging.  Not after an await: closing the only window quits the process, so a
+     line printed later never gets out.  `closed` comes before that quit, and
+     stdout is synchronous on a pipe on Linux. */
   win.once('closed', () => reportClose(false))
   await win.webContents.executeJavaScript(`document.querySelector('.win-close').click()`)
   await settle(3000)

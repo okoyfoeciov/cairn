@@ -1,8 +1,8 @@
 import { reportAfter } from './page.mjs'
 
- /* The fixed Memoir tab (user feature, 2026-09-15; a journal PAGE since
-    2026-09-17, not a note in the editor): second tab, no close button,
-    vault-root Memoir.md shown ONLY there, inside the page's own textarea.
+ /* The fixed Memoir tab, a journal PAGE and not a note in the editor: second
+    tab, no close button, vault-root Memoir.md shown ONLY there, inside the
+    page's own textarea.
     The probe clicks both tabs with real MouseEvents and samples the strip,
     the pane takeover and the painted tree rows at each stop.  What the DOM
     shim cannot prove and this can: the lazy create reaching disk, the
@@ -43,7 +43,7 @@ export function beforeLoad({ win }) {
           memoirVisible: (function () { var m = document.getElementById('memoir'); return m ? !m.hidden : null; })(),
           edHidden: (function () { var e = document.getElementById('ed'); return e ? getComputedStyle(e).display === 'none' : null; })(),
           mmEditor: !!document.getElementById('mm-editor'),
-          // FOCUS + SIZE (user rulings, 2026-09-17): selecting the tab
+          // FOCUS + SIZE (user rulings): selecting the tab
           // must land the caret in the text, and the verbs wear the tab
           // label's 13px.
           mmFocused: (function () { var e = document.getElementById('mm-editor'); return e ? document.activeElement === e : null; })(),
@@ -120,8 +120,8 @@ export function beforeLoad({ win }) {
              await wait(1000);
              // The fourth rule-5 exemption, as rendered: the panel ink
              // ring must carry a RUNNING animation, not the blanket
-             // ban's none.  (The toolbar button carries no spinner any
-             // more — user ruling 2026-09-18.)
+             // ban's none.  (The toolbar button carries no spinner, by
+             // ruling: sawSpinner.)
              if (spin === null) {
                var sp = document.querySelector('#memoir .mm-ink-ring');
                if (sp) spin = getComputedStyle(sp).animationName || '';
@@ -144,7 +144,7 @@ export function beforeLoad({ win }) {
            live = { saved: saved, issues: issues, reason: reason, spin: spin, sawSpinner: sawSpinner };
          }
        }
-       // THE TREE LEG (reported 2026-09-17): selecting a row from inside
+       // THE TREE LEG: selecting a row from inside
        // the page must leave it for the note viewer — not just the note
        // tab.  Every route funnels through openNoteAt, so this samples
        // the same takeover fields after a real row click.

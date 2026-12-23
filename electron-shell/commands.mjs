@@ -9,9 +9,8 @@
 import { hasUserActivation } from './confine.mjs'
 import { toEnvelope } from './native.mjs'
 
-/** A §1.5 condition raised by a SHELL command, in the envelope `native.mjs`
-    recognises -- so `ipc.ts` throws it in the page's world as the same plain
-    object a Rust one arrives as, and `asVaultError` reads its `kind`. */
+/** A §1.5 condition raised by a SHELL command, in the form `native.mjs`
+    recognises, so the page gets the same plain object as from the core. */
 export function vaultError(kind, fields) {
   return new Error('cairn.VaultError:' + JSON.stringify({ kind, ...fields }))
 }
@@ -104,28 +103,14 @@ export function createOpenExternal({ shell }) {
 }
 
 /**
- * §1.5 CROSSES AS A VALUE, NOT AS A THROW, and that is a fix rather than a
- * style choice.
+ * The handler of `cairn:invoke`.  A §1.5 condition crosses as a VALUE,
+ * `{ ok: false, error }`, never as a throw: `ipcMain.handle` keeps only the
+ * message and the stack of an Error, so `error.kind`, which the page's error
+ * handling reads, would be gone.  `src/ipc.ts` throws the object again in the
+ * page's own world.
  *
- * `ipcMain.handle` serialises a thrown Error by its `message` and `stack` and
- * by nothing else, so the step-4 scaffold's `throw new Error(JSON.stringify(
- * err.vaultError))` reached the renderer as
- * `Error invoking remote method 'cairn:invoke': Error: {"kind":"notFound",...}`
- * -- a string. `err.kind` was `undefined` at every call site that reads it
- * (`editor.ts:209`'s `asVaultError`, `inline-edit.ts:488`, `tabstrip.ts:215`),
- * so the whole of §1.5 was inert on this shell and every structured condition
- * degraded to the generic branch. Under Tauri `invoke` REJECTS WITH THE OBJECT,
- * which is what those call sites are written against.
- *
- * So the envelope is the value: `{ ok: true, value }` or
- * `{ ok: false, error }`, and `ipc-electron.mjs` throws the error object in the
- * page's own world, where it is a plain object exactly as Tauri's is.
- * `preload.cjs` forwards it untouched -- contextBridge clones plain data, and
- * an object thrown across it would not survive as one.
- *
- * A fault that is NOT a §1.5 condition still throws: an unknown command, a bad
- * argument type, `start()` not called, a panic in Rust. Those are programming
- * errors and must surface as such.
+ * Anything else still throws, because it is a programming error and must look
+ * like one: an unknown command, a bad argument type, a fault inside the core.
  */
 export function createInvoke(commands) {
   return async (e, command, args) => {

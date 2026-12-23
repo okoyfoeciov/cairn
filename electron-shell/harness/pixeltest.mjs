@@ -6,12 +6,8 @@ import { fileURLToPath } from 'node:url'
 /** electron-shell/, one level up. */
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)))
 
-/* CONTRACT §5.11's probe. Tauri compiles it in (`lib.rs:103`, `include_str!`)
-   and injects it with `initialization_script`; the Electron equivalent is an
-   `executeJavaScript` from the MAIN process, which -- unlike an inline script
-   in the page -- is not subject to the page's CSP.
-   Read at startup rather than per-injection so a mid-run edit of the file
-   cannot make two injections disagree. */
+/* CONTRACT §5.11's probe. Read once, so that an edit of the file in the middle of
+   a run cannot make two injections disagree. */
 const PROBE_JS = readFileSync(join(HERE, '..', 'tools', 'verify-geometry.js'), 'utf8')
 
 let probeInjected = false
@@ -22,10 +18,9 @@ let probeInjected = false
  * cannot be missing by the time it looks -- there is no timing assumption left
  * to be wrong about.
  *
- * It is also called on `dom-ready`, which is belt to that braces and costs one
- * assignment. If it somehow still lost, `chrome.ts:751` emits
- * `ok:false, error:'__verifyGeometry missing under --pixeltest'` -- a LOUD red,
- * never a silent green. That asymmetry is the whole design.
+ * It is also called on `dom-ready`, which costs one assignment.  Should it still
+ * come too late, `runGeometryProbe()` reports `ok:false` with
+ * '__verifyGeometry missing under --pixeltest': a LOUD red, never a silent green.
  */
 async function injectProbe(win) {
   if (probeInjected || !win || win.isDestroyed()) return
@@ -39,12 +34,9 @@ async function injectProbe(win) {
 export { injectProbe as beforeOpenVault }
 
 export function onEmit(event, payload) {
-  /* CONTRACT §5.11, "consume it" -- the exact contract `lib.rs:508-515` keeps,
-     through the exact frontend path: chrome.ts's `runGeometryProbe()` fires on
-     the first rAF after `nc://vault-opened` and hands the report to
-     `emitGeometryReport` (ipc.ts:369), which is one `emit('geometry-report')`.
-     Print it as ONE JSON line, then exit 0 iff `ok`. THAT EXIT CODE IS GATE G9,
-     and no other process needs to understand the event. */
+  /* CONTRACT §5.11.  chrome.ts's `runGeometryProbe()` hands its report over as this
+     event.  Print it as ONE JSON line, then exit 0 iff `ok`.  THAT EXIT CODE IS
+     GATE G9, and no other process needs to understand the event. */
   if (event === 'geometry-report') {
     console.log(JSON.stringify(payload))
     // `ok` already folds fail AND skip (§5.11 errata 2: the field is `skip`,

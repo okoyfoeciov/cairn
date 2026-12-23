@@ -13,8 +13,6 @@ export function beforeLoad({ win }) {
   })
 }
 
-// Harness hook, the same shape as the Tauri build's CAIRN_PIXELTEST_GEOM:
-// inert unless asked for, and it reports rather than asserting.
 export async function afterLoad({ win }) {
   await new Promise((r) => setTimeout(r, 1200))
   const probe = await win.webContents.executeJavaScript(`
@@ -32,9 +30,8 @@ export async function afterLoad({ win }) {
         codeMirrorMounted: !!cm,
         editorText: document.querySelector('.cm-content')?.textContent?.slice(0, 60) ?? null,
         vaultName: document.querySelector('.vault-name')?.textContent ?? null,
-        // §0.7 E9. Reported because the width was silently NEVER INJECTED on
-        // this shell until step 10, and the test that was supposed to notice
-        // was reading the Tauri source instead of this one.
+        // §0.7 E9. Both ends: what the preload handed over, and what the page made
+        // of it. A width that is never handed over is silent in the app.
         sidebarW: getComputedStyle(document.documentElement).getPropertyValue('--sidebar-w').trim(),
         sidebarWGlobal: window.__CAIRN_SIDEBAR_W__ ?? null,
         bodyChildCount: document.body.children.length,
@@ -45,10 +42,9 @@ export async function afterLoad({ win }) {
   console.log('BOOT_PROBE ' + JSON.stringify(probe))
   console.log('BOOT_CONSOLE ' + JSON.stringify(consoleLines.slice(0, 25)))
 
-  // Step 4's remaining two criteria: "types, autosaves". Drives the REAL UI
-  // -- a click on a real tree row, a real contenteditable insertion -- and
-  // then checks the bytes on disk, because an editor that shows the edit but
-  // never writes it is exactly the failure this has to catch.
+  // Typing and the autosave, through the REAL UI: a click on a real tree row, a
+  // real contenteditable insertion, and then the bytes on disk, because an editor
+  // that shows the edit but never writes it is the failure this has to catch.
   if (process.env.CAIRN_TYPE_PROBE === '1') {
     const opened = await win.webContents.executeJavaScript(`
       (async () => {
@@ -84,7 +80,7 @@ export async function afterLoad({ win }) {
     `)
     console.log('TYPE_PROBE_TYPED ' + JSON.stringify(typed))
 
-    // IDLE_MS is 800 (src/editor.ts:137); wait past it, then read the disk.
+    // Well past editor.ts's autosave delay (IDLE_MS).
     await new Promise((r) => setTimeout(r, 2000))
     const notePath = join(process.env.CAIRN_VAULT, 'Welcome.md')
     let onDisk = null

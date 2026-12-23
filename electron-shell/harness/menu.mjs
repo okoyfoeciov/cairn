@@ -46,10 +46,7 @@ export function beforeLoad({ win }) {
             /* placeMenu does its arithmetic on offsetHeight, which is an
                INTEGER, while the rect's height is not at a fractional scale --
                so top is exact against the first and bottom is within a device
-               pixel of the second. Obsidian measures the same way.
-               NO BACKTICKS IN HERE (S0.24.10): one ends this template literal
-               and the launch hangs with no output. This comment was written
-               with them once and shell-syntax.test.mjs caught it. */
+               pixel of the second. Obsidian measures the same way. */
             offset: { w: m.offsetWidth, h: m.offsetHeight },
             dpr: devicePixelRatio,
             viewport: { w: document.body.clientWidth, h: document.body.clientHeight },

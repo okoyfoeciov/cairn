@@ -40,9 +40,8 @@ const asked = ({ env }) =>
 
 const WINCTL_PROBE = process.env.CAIRN_WINCTL_PROBE === '1'
 const QUIT_PROBE = process.env.CAIRN_QUIT_PROBE === '1'
-/** Which harness is watching, if any. The two probes drive DIFFERENT gestures
- *  into the SAME function -- the ✕ and `app.quit()` -- which is exactly what
- *  §8.2 step 7's done-when asks to be shown. */
+/** Which probe is watching the close, if any.  They drive DIFFERENT gestures, the
+ *  ✕ and `app.quit()`, into the SAME handshake (§1.6). */
 const CLOSE_TAG = WINCTL_PROBE ? 'WINCTL_CLOSED' : QUIT_PROBE ? 'QUIT_CLOSED' : null
 let closeReported = false
 /** Called from the QUIT, so the line means the gesture completed THROUGH §1.6

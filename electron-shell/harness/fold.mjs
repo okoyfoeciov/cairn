@@ -84,7 +84,7 @@ export function beforeLoad({ win }) {
         before, otherChevDurBefore: otherBefore,
         otherChevDurDuringOpen: open.frames.length ? otherChevDur() : null,
         open, close, settled: sample(),
-        // 2026-09-15 -- the test derives its own expectations from THIS,
+        // The test derives its own expectations from THIS,
         // never a literal: --row-h is measured by chrome.ts's applyRowH()
         // and is not 27 on every font (§0.17).  FULL precision, not
         // rounded through num() -- the settled-row check below needs an

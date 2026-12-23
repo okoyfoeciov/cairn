@@ -1,17 +1,18 @@
 /**
- * electron-shell/app-main.mjs -- §8.2 step 5: the real frontend on Electron,
- * over the REAL Rust core, loaded as a Node-API addon.
+ * electron-shell/app-main.mjs -- the main process: the window, the core behind
+ * it, and everything the sandboxed page may not do for itself.
  *
- * IT WAS STEP 4 UNTIL THE ADDON LANDED, and the difference is the whole point
- * of step 5: `electron-shell/backend/` -- a second, JavaScript implementation
- * of the vault, TreeBlob v1 and the §2 note frame -- IS DELETED, with no
- * fallback. Every command below now reaches `app.rs` through
- * `electron-shell/native.mjs`, so there is exactly one implementation of §7's
- * data-loss rules in the process and it is the one `cargo test` covers.
+ * The order of the statements matters, at module top and inside `whenReady`: a
+ * path, the lock, a scheme or a switch that is set too late has no effect, and
+ * nothing says so.
  *
- * `CAIRN_ELECTRON_GEOM` overrides the geometry for a deliberate run;
- * `CAIRN_VAULT` points at a vault; `CAIRN_HEADLESS=1` renders fully offscreen
- * so nothing reaches the display at all.
+ * For a test or a development run:
+ *   CAIRN_VAULT=dir          opens that vault, with a state folder of its own
+ *   CAIRN_STATE_DIR=dir      keeps state.json and Chromium's profile there
+ *   CAIRN_HEADLESS=1         draws offscreen, so nothing reaches the display
+ *   CAIRN_ELECTRON_GEOM=WxH  the window's size
+ *   CAIRN_DIAG=1             prints every event, both ways, but never a draft
+ * harness/index.mjs lists the variables that start a test probe.
  */
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, screen, session, shell } from 'electron'
@@ -43,9 +44,9 @@ const addon = loadAddon()
 // Electron picks Wayland on a Wayland session, XWayland's DISPLAY or not
 // (measured: no X11 window exists unless X11 is forced).
 
-// The macOS app-menu title still reads "Electron": that name comes from the
-// bundle's Info.plist, and this runs unpackaged. setName fixes the About panel
-// and the userData path; the menu bar itself only changes at packaging (step 10).
+// Before anything asks for a path: `userData` is made from this name.  The About
+// panel shows it too; the macOS menu bar takes its title from the bundle's
+// Info.plist instead, so an unpackaged run still says "Electron" there.
 app.setName('Cairn')
 
 let win = null
@@ -58,32 +59,17 @@ const HARNESS = Object.keys(process.env).filter((k) => /^CAIRN_(PIXELTEST|CAPTUR
 let harness = null
 
 /**
- * `state.json`'s directory (§7.6), resolved by the SHELL and handed to the
- * addon -- never derived in Rust.
+ * A folder of this run's own, or null for the user's app.
  *
- * §9 E1 makes the bundle identifier the thing that decides this path, and
- * since step 10 deleted `tauri.conf.json` its single source of truth is
- * `package.json` -- which `tools/package-electron.mjs` also reads, so the
- * bundle and the state file cannot drift apart. It is read rather than
- * respelled: two spellings of `com.cairn.app` is exactly the drift E1 spent a
- * ruling closing. It is NOT `app.getPath('userData')`, which would be
- * `<appData>/Cairn` and would silently strand the state the Tauri build wrote.
- *
- * A HARNESS RUN IS HERMETIC (spike-M D1). Under `--pixeltest` the shell SEEDS
- * `expanded` and `lastNote` through command 17 -- the Tauri runner seeds a
- * state file instead -- and with the real path that would rewrite the user's
- * own expansion set every time the gate ran. So a gate run gets a fresh temp
- * directory and nothing it writes outlives it. `CAIRN_STATE_DIR` overrides
- * either, for a harness that wants to pin the file.
+ * A gate run stores an open note and expanded folders, and a CAIRN_VAULT launch
+ * is a development or fixture run (F59): neither may share the lock, the
+ * Chromium profile or the state.json of the app the user works in.  A plain
+ * launch does, because on macOS a launch from the checkout IS that app.
  */
 const HERMETIC_DIR = process.env.CAIRN_STATE_DIR
   ? process.env.CAIRN_STATE_DIR
   : PIXELTEST
     ? mkdtempSync(join(tmpdir(), 'cairn-pixeltest-'))
-    // F59: a launch with CAIRN_VAULT set is a dev/fixture run, never the
-    // user's real profile — it becomes hermetic rather than sharing the
-    // installed app's lock, Chromium profile and state.json. A plain launch
-    // is unchanged (on macOS the dev launch IS the user's real app).
     : process.env.CAIRN_VAULT
       ? mkdtempSync(join(tmpdir(), 'cairn-dev-'))
       : null
@@ -94,21 +80,9 @@ if (HERMETIC_OWNED) {
   })
 }
 
-/**
- * A HERMETIC RUN GETS ITS OWN `userData`, AND THAT IS THREE THINGS AT ONCE.
- *
- *   1. Chromium's profile (cache, GPU shader cache, Local Storage) stops
- *      landing in the real one. Harness runs were creating `~/.config/Cairn`
- *      beside the user's own directory and nobody had noticed.
- *   2. Electron keys the SINGLE-INSTANCE LOCK on `userData`, so a test or a
- *      gate run can never be refused because the user has Cairn open -- and,
- *      the other way round, cannot steal the lock from it. Without this the
- *      lock below would make `npm test` fail depending on what else is running,
- *      which is the worst kind of flake.
- *   3. `state.json` goes with it, which is what it was already doing.
- *
- * It has to be set before `whenReady`.
- */
+/* Before the lock and before `ready`.  Electron keys the single-instance lock on
+   `userData`: without one of its own a test run would be refused whenever the
+   user has Cairn open, or take the lock from it. */
 if (HERMETIC_DIR) app.setPath('userData', HERMETIC_DIR)
 
 /* §0.60 E113: the page is served from app://cairn, so it cannot read files
@@ -116,6 +90,10 @@ if (HERMETIC_DIR) app.setPath('userData', HERMETIC_DIR)
    A scheme's privileges can only be registered before `ready`, and once. */
 protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: APP_PRIVILEGES }])
 
+/** `state.json` (§7.6): the shell says where it is, the core only uses it.  Its
+ *  folder is the bundle identifier (§9 E1), not `userData`, which is
+ *  `<appData>/Cairn`.  The name written here must stay the one in package.json:
+ *  the packaged app's own package.json has none, so there this one counts. */
 function prefsPath() {
   if (HERMETIC_DIR) return join(HERMETIC_DIR, 'state.json')
   let identifier = 'com.cairn.app'
@@ -123,38 +101,28 @@ function prefsPath() {
     identifier =
       JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).identifier ?? identifier
   } catch {
-    // A packaged app has its own package.json one level up from `electron-shell/`,
-    // so this resolves in both layouts; the literal above is §9 E1's value and
-    // is the same string either way.
+    // No package.json to read: the name above stands.
   }
   return join(app.getPath('appData'), identifier, 'state.json')
 }
 
-/**
- * §8.2 step 7. ONE INSTANCE, and it is Obsidian's own answer: `main.js` calls
- * `app.requestSingleInstanceLock()` and gives up if it does not get it.
- *
- * IT IS NOT COSMETIC HERE. Two Cairns on one vault means two `VaultWatcher`s,
- * two arenas, and -- the part that loses data -- two writers of one
- * `state.json`, which §7.6 has no multi-writer story for: last flush wins, so
- * the instance you quit second silently overwrites the expansion set, the
- * window geometry and `last_note` of the one you quit first.
- *
- * `app.exit(0)`, not `app.quit()`: this process has no window and nothing to
- * flush, and `quit()` would run the §1.6 machinery for a vault it never opened.
- */
+/* One instance, as in Obsidian.  Two would be two writers of one `state.json`,
+   which has no rule for that (§7.6): the one that quits last would silently
+   replace the expanded folders and the last note of the other.
+
+   `app.exit`, not `app.quit`: there is no window here and nothing to flush, and a
+   quit would run §1.6's handshake for a vault this process never opened. */
 const GOT_LOCK = app.requestSingleInstanceLock()
 if (!GOT_LOCK) {
   console.log('cairn: another instance already holds the lock; handing over to it')
   app.exit(0)
 }
 
-/* DEV RELOAD.  `npm run electron:app` rebuilds `app/` and then starts Electron.
- * If a window is already open, the single-instance lock sends the new process
- * home -- and the old window keeps running the OLD JavaScript, so every test
- * after a fix looks exactly like the bug.  Record the bundle's stamp at load;
- * when a second launch arrives and the files are newer, reload this window.
- * Packaged builds keep Obsidian's plain "show me the one I have" behaviour. */
+/* Development only.  `npm run electron:app` rebuilds `app/` and starts Electron.
+   With a window already open the lock hands that start over to it, and the window
+   goes on running the OLD JavaScript: a fix then looks exactly like the bug.  So a
+   second launch that finds a newer bundle reloads the window.  A packaged app only
+   shows the window it has. */
 const BUNDLE_FILES = [join(HERE, 'app', 'app.js'), join(HERE, 'app', 'index.html')]
 function bundleStamp() {
   let stamp = 0
@@ -181,10 +149,8 @@ app.on('second-instance', () => {
   if (!app.isPackaged) {
     const next = bundleStamp()
     if (next !== 0 && next !== loadedBundleStamp && !reloadRequested) {
-      // RELOAD THROUGH THE FLUSH HANDSHAKE.  The old code called
-      // `webContents.reload()` here; that bypasses §1.6 and can drop unsaved
-      // note/journal text.  Ask the page to flush first, and reload only on an
-      // explicit `reload-ready {ok:true}`.
+      // The page flushes first and answers `reload-ready`: a bare reload skips
+      // §1.6 and can drop unsaved text.
       clearReloadRequest()
       reloadRequested = true
       console.log('cairn: rebuilt frontend detected; asking the window to flush before reload')
@@ -201,47 +167,22 @@ app.on('second-instance', () => {
   win.focus()
 })
 
-/* NO SCALE-FACTOR SWITCH HERE, DELIBERATELY.
- * An earlier revision appended `--force-device-scale-factor=1` so the gate
- * could reach a green run at 125%.  It did not work -- on Wayland the scale
- * arrives via `wp_fractional_scale` and a client switch does not override it
- * (measured 3 runs per arm: 1.25/1.25/1.25 with, 1.25/1.25/1.25 without) -- and
- * asking the USER to change their desktop scale so a test passes is the wrong
- * shape of fix anyway.  The probe now states its comparison on the device grid,
- * so the gate runs at any scale and this switch has nothing left to do.
- * See CONTRACT §0.19.2. */
+/* No switch sets the scale factor: a Wayland compositor overrides it (measured),
+   and gate G9 compares on the device grid, so it runs at any scale (CONTRACT
+   §0.19.2). */
 
 const send = (event, payload) => {
-  /* `CAIRN_DIAG=1` logs BOTH DIRECTIONS. It used to log only `cairn:emit` --
-     page -> shell -- which left §1.4's whole event table, the shell -> page
-     direction, invisible from outside the process. That is the direction the
-     watcher, the vault open and the flush handshake all travel, so a harness
-     could see the app being asked things and never see what it answered.
-     Found while writing `shipped-binary.test.mjs`, which needed exactly this. */
+  // The other direction, page to shell, is printed at `cairn:emit`.
   if (process.env.CAIRN_DIAG === '1') {
     console.log('[event]', event, JSON.stringify(payload ?? null))
   }
   if (win && !win.isDestroyed()) win.webContents.send('cairn:event:' + event, payload)
 }
 
-/**
- * THE `announce()` WRAPPER IS GONE, and its deletion is a result rather than a
- * tidy-up. It existed because the step-4 scaffold had no watcher: its own
- * comment said "in the real app, the Rust WATCHER emits", and without it a
- * rename moved the file on disk while the tree kept the old path. The real
- * watcher is now running -- `app::repair_and_emit` raises `nc://tree-changed`
- * from inside every mutation, through `AppCtx`, before the command returns,
- * and `watcher.rs` raises it for changes made outside the app. Wrapping the
- * commands again would rebuild the tree twice per mutation.
- *
- * `nc://note-external-change` arrives for the first time on this shell for the
- * same reason: the scaffold could not see an external edit at all.
- */
-
 /* ── the commands (§1.3) ───────────────────────────────────────────────────
-      Most are `native.mjs`'s and reach `app.rs` directly. The ones below are
-      the shell's own: there is no window in Rust to show, and the picker, the
-      OS's url handler and the clipboard are Electron's. ────────────────────── */
+   Most are the core's (native.mjs).  The ones here are the shell's own, because
+   the window, the pickers, the clipboard and the OS's url handler are
+   Electron's. ──────────────────────────────────────────────────────────────── */
 
 /* §0.60 E113: the roots the user chose, which are the only ones command 2 opens
    for the renderer. `recentVaults` is asked only at check time, after
@@ -256,13 +197,10 @@ const COMMANDS = {
 
   pick_vault: createPickVault({ dialog, getWindow: () => win, vaultGate }),
 
-  /** Command 29 (§0.55 E108). The file picker is the MAIN process's, for
-      command 1's security reason: the renderer never chooses a filesystem path
-      outside the vault. A file reaches the vault only through a dialog the
-      USER answers in the main process, the page cannot load `file:` at all,
-      and `open_vault` takes only a root the user chose (§0.60 E113).  The
-      addon then MOVES the chosen EPUB into `parent`, which is the folder row
-      (or vault root) the menu was opened on. */
+  /** Command 29 (§0.55 E108).  The picker is the main process's for command 1's
+      reason: the page never names a path outside the vault, so a file gets in only
+      through a dialog the USER answers.  The core then MOVES the chosen EPUB into
+      `parent`, the folder the menu was opened on, '' for the vault itself. */
   async import_epub({ parent }) {
     const r = await dialog.showOpenDialog(win, {
       title: 'Import an EPUB file',
@@ -280,23 +218,11 @@ const COMMANDS = {
   /** Command 22 (§0.38 E85, §0.62 E115). */
   open_external: createOpenExternal({ shell }),
 
-  /** Command 23 (S0.46 E94). Put text on the system clipboard.
-      Shell-implemented, like commands 1 and 22.
-
-      NOT `navigator.clipboard.writeText`, AND THAT IS MEASURED RATHER THAN
-      PREFERRED. In this shell's renderer the Async Clipboard
-      API exists and REJECTS -- "Document is not focused." Every windowed run
-      this repo takes is of an unfocused window (S0.23 E45), and for a
-      credential a copy that silently fails is the worst outcome there is: the
-      user pastes whatever was in the clipboard before and blames the site.
-      Electron's own `clipboard` has no focus requirement.
-
-      THE CAP IS NOT SECURITY, IT IS A SANITY BOUND. A one-time code is six to
-      ten characters; nothing legitimate reaching this command is large, and an
-      unbounded main-process write on renderer-supplied input is the kind of
-      thing that should have a number on it. There is no allowlist because
-      there is nothing to allow: unlike command 22, this hands the string to no
-      OS handler and launches nothing. */
+  /** Command 23 (§0.46 E94).  Puts text on the system clipboard.  Not
+      `navigator.clipboard`: it rejects while the document has no focus (measured),
+      and after a copy that failed the user pastes whatever was there before.
+      The cap is a sanity bound on what the page may send, not a security rule:
+      nothing is launched with this text. */
   copy_text: async (args) => {
     const text = typeof args.text === 'string' ? args.text : ''
     if (!text) throw vaultError('invalidPath', { path: '', reason: 'Nothing to copy.' })
@@ -306,33 +232,20 @@ const COMMANDS = {
     clipboard.writeText(text)
   },
 
-  /** Command 26 (note/memoir context menu, 2026-10-03). Read text from the
-      system clipboard. Shell-implemented, like commands 22 and 23.
-
-      THE RENDERER CANNOT READ THE CLIPBOARD ITSELF: that needs the
-      `clipboard-read` permission, which the page is never granted.
-      Electron's own `clipboard` has no such requirement, so the read lives
-      here beside the write. No cap: the bytes originate from the user's own
-      copy gesture, not from renderer input, and truncating a paste would lose
-      data the user explicitly asked to insert. Non-text clipboard content
-      (images, files) reads back as `''`, which correctly hides the Paste row. */
+  /** Command 26.  Reads text from the system clipboard, here beside the write.
+      No cap: this is what the user copied, and a shortened paste would lose data.
+      Anything that is not text reads as `''`, which hides the Paste row. */
   read_text: async () => clipboard.readText(),
 
-  /** Command 27 (§0.54 E107). Put an IMAGE on the system clipboard, for the
-      note viewer's Copy image. Shell-implemented for command 23's
-      measured reason: the renderer's `navigator.clipboard.write` rejects
-      "Document is not focused" in an unfocused window, and Electron's own
-      `clipboard` has no focus requirement. Obsidian writes images the same way
-      (`nativeImage` + `clipboard.writeImage`, app.js 1.13.7).
+  /** Command 27 (§0.54 E107).  Puts an image on the system clipboard, for the note
+      viewer's Copy image; the page cannot, for command 23's reason.
 
-      BASE64 PNG OR JPEG ONLY: those are what `nativeImage` decodes (GIF, WEBP,
-      BMP and SVG come back empty, measured), so the renderer redraws anything
-      else as PNG first. A data URL that still decodes to nothing is refused
-      rather than written as an empty image; `createFromDataURL` trusts the
-      label, so the renderer redraws a refused pass-through once. The cap is a
-      sanity bound like command 23's, far above what a note can carry: a note
-      is at most 8 MiB (M27), so only a redraw is larger, and a PNG redraw of
-      a photo-like WEBP runs to tens of MiB (24 MP: ~57 MiB, measured). */
+      PNG and JPEG only.  `nativeImage` turns GIF, WEBP, BMP and SVG into an empty
+      image (measured), so the page redraws those as PNG first.  It trusts the
+      URL's label, so an image that comes out empty is refused here, and the page
+      then redraws that one too.  The cap is far above what a note can carry: a
+      note is at most 8 MiB, and a PNG redraw of a 24 MP photo is about 57 MiB
+      (measured). */
   copy_image: async (args) => {
     const url = typeof args.data_url === 'string' ? args.data_url : ''
     if (!/^data:image\/(?:png|jpeg);base64,/.test(url)) {
@@ -353,15 +266,10 @@ const COMMANDS = {
     engine (`extension_misc::kPdfExtensionId`). */
 const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
 
-/* `open_vault` is the one native command the shell wraps, for two reasons.
-   §0.60 E113: a path the user did not choose is refused HERE, before the addon,
-   so it never reaches `touch_vault` and `state.json`; only the main process
-   knows what the user picked, and the binding layer holds no logic.
-   §5.11's ordering: the probe MUST exist before `nc://vault-opened` reaches the
-   page, because `chrome.ts`'s `runGeometryProbe()` fires on the first rAF after
-   it. The addon emits that event itself, from inside `open_vault_blocking`, so
-   the injection is hoisted to BEFORE the call rather than squeezed between the
-   walk and the event -- there is no longer a gap to squeeze into. */
+/* §0.60 E113: a folder the user did not choose is refused here, before the core
+   would write it to state.json; only this process knows what was picked.
+   `beforeOpen` is for gate G9 (§5.11): its probe must be in the page before
+   `nc://vault-opened` is, and the core sends that event from inside the call. */
 COMMANDS.open_vault = createOpenVault({
   vaultGate,
   openVault: COMMANDS.open_vault,
@@ -383,18 +291,12 @@ let pageDown = false
 const SAVE_WAIT_MS = 2_000
 
 /**
- * §0.5 E7's three window controls, the Electron half. `lib.rs:353-367` is the
- * reference and this matches it action for action.
+ * The three window buttons (§0.5 E7).  An unknown action is ignored, never
+ * defaulted: the page sends only these three, so another one means the two ends
+ * no longer match, and that must not close the window by guesswork.
  *
- * AN UNKNOWN ACTION IS IGNORED, NOT DEFAULTED -- lib.rs:348-350's reasoning,
- * unchanged: the only emitter is `ipc.ts:421`'s three-string union, so an
- * unknown value means the two ends have drifted, and guessing `close` on drift
- * is unthinkable.
- *
- * `close` is `win.close()`, NOT `destroy()` and NOT `app.quit()`. It raises the
- * `close` event below, which is §1.6's flush handshake -- so the ✕ takes the
- * same path the WM's own close does and a rejecting flush still cancels it.
- * Exported shape kept deliberately dumb: no state, no async, no return.
+ * `close` raises the window's `close` event below, so the ✕ takes the same path
+ * as the window manager's own close and a flush that fails still cancels it.
  */
 function handleWindowControl(payload) {
   if (!win || win.isDestroyed()) return
@@ -415,25 +317,13 @@ function handleWindowControl(payload) {
 }
 
 /**
- * `nc://window-state`, the middle glyph's only source of truth (chrome.ts:551).
+ * `nc://window-state`, the only thing the middle button's glyph follows.  It
+ * cannot follow the click: the WM can maximize on its own, a double-click on the
+ * drag region never reaches the page, and a tiling WM may refuse.  The payload is
+ * the state, never the transition, so the next event repairs a lost one.
  *
- * WHY THE GLYPH CANNOT FOLLOW THE CLICK, restated from lib.rs:370-374 because
- * it is the whole reason this event exists: the WM can maximize on its own, a
- * double-click on the drag region never reaches the frontend, and a tiling WM
- * may refuse the request outright. So the SHELL owns the state and says so.
- *
- * THE PAYLOAD CARRIES THE STATE, NEVER THE TRANSITION, so a dropped event
- * self-heals on the next one (lib.rs:379-380).
- *
- * ONE DELIBERATE IMPROVEMENT ON THE RUST ARM, and it is named as one. tao
- * raises no `Maximized` event -- `Resized` is the only signal -- so lib.rs
- * re-reads and re-publishes on EVERY frame of a resize drag (lib.rs:625-631,
- * which accepts that cost explicitly). Electron raises `maximize` and
- * `unmaximize` directly, and `resize` is kept as the catch-all for a WM that
- * changes the state without them. `lastMaximized` then suppresses the
- * unchanged repeats, so a resize drag emits ZERO events instead of one per
- * frame. `force` exists for the first publish, where there is no previous
- * value to differ from.
+ * `lastMaximized` drops the repeats, or a resize drag would send one per frame.
+ * `force` is for the first publish, which has no earlier value to differ from.
  */
 let lastMaximized = null
 
@@ -452,13 +342,8 @@ ipcMain.on('cairn:emit', (_e, event, payload) => {
     return
   }
   if (event === 'frontend-ready' && win && !win.isDestroyed() && !HEADLESS) win.showInactive()
-  // THE FIRST PUBLISH RIDES ON `frontend-ready`, not on window creation.
-  // lib.rs:381 emits during `setup()`, before the webview exists, so its first
-  // event is delivered to nobody and the glyph is correct only from the first
-  // resize onward -- survivable there because the payload is state, not a
-  // transition. Here the frontend ANNOUNCES itself, so the one moment its
-  // `onWindowState` subscription is guaranteed attached is this one. A window
-  // mapped already maximized therefore draws the restore glyph on frame one.
+  // The first publish waits until the page says it is listening: sent any earlier
+  // it reaches nobody, and a window that starts maximized shows the wrong glyph.
   if (event === 'frontend-ready') emitWindowState(true)
   if (event === 'frontend-ready') pageDown = false
   if (event === 'window-control') handleWindowControl(payload)
@@ -492,22 +377,15 @@ app.commandLine.appendSwitch('disable-features', withFeaturesOff(app.commandLine
 const CLIP_ORIGIN = clipOrigin(process.env.CAIRN_MW_ORIGIN)
 if (CLIP_ORIGIN === null) console.error('CAIRN_MW_ORIGIN refused: not a loopback http origin; no pronunciation clip is fetched')
 
-/**
- * §8.2 step 5. Build the process's `AppState`, install the §1.4 event sink and
- * load `state.json`. FIRST, and before `whenReady`: `ipcMain.handle` is already
- * registered by this point and a command that arrived before `start()` would
- * get "start() has not been called" rather than a vault.
- *
- * The event sink is `send`, which drops anything raised before the window
- * exists. That is the Tauri behaviour too (`lib.rs:381` emits during `setup()`,
- * before the webview exists, and says why it is survivable: §1.4's payloads
- * carry STATE, never a transition, so a dropped event self-heals on the next).
- *
- * `onQuit` is `AppCtx::quit`, which only §1.6's `confirm_close` and its watchdog
- * reach. `app.exit`, not `app.quit`: the flush has already happened by then and
- * a second pass through the `close` handler would re-arm the handshake.
- */
+/* Starts the core.  Before `whenReady`: the page's commands are already answered
+   above, and one that came first would find no core.
 
+   Events go to `send`, which drops them while there is no window.  That is safe,
+   because they carry state and never a transition.
+
+   The second function is the core's quit; only §1.6's `confirm_close` and its
+   watchdog reach it.  `app.exit`, not `app.quit`: the flush is over by then, and a
+   quit would run the `close` handler and arm the handshake again. */
 addon.start(
   (event, payload) => {
     // §0.60 E113: every root the core opened in this process stays openable.
@@ -615,10 +493,9 @@ app.whenReady().then(async () => {
   const saved = PIXELTEST ? { sidebarW: null, explainH: null } : savedSizes(prefsPath())
 
   win = new BrowserWindow({
-    // §5.11 wants a DETERMINISTIC window: centred and unresizable, never
-    // cornered. `lib.rs:216-224` does the same and says why -- if the window
-    // cannot be made at the gate size, the probe's first row FAILS with the
-    // actual size; the flag never silently clamps.
+    // §5.11: the gate's window has a fixed place and size.  When it cannot be made
+    // that big the probe's first row fails with the real size: nothing is clamped
+    // in silence.
     ...(PIXELTEST
       ? { center: true, resizable: false, useContentSize: true }
       : { x: display.workArea.x + display.workArea.width - width - 20, y: display.workArea.y + 20 }),
@@ -627,31 +504,10 @@ app.whenReady().then(async () => {
     show: false,
     title: 'Cairn',
     backgroundColor: '#182028',
-    /* CONTRACT §5.6, measured: macOS gets `decorations: true` + `titleBarStyle:
-       Overlay` + `hiddenTitle: true` -- the native bar's CHROME stays (traffic
-       lights, resize, shadow) but its caption and strip do not, and Cairn's own
-       `.titlebar` occupies the top 39px with 88px reserved for the lights.
-       `.titlebar` is CROSS-PLATFORM markup; only `.window-controls` is
-       Linux-only (§0.5 E7). Electron's equivalent of Overlay+hiddenTitle is
-       titleBarStyle 'hidden', which keeps the frame and drops the caption.
-
-       THESE THREE VALUES ARE READ OFF OBSIDIAN ITSELF, not derived. Obsidian
-       is an Electron app, so its own BrowserWindow options are the ground
-       truth for the pinned engine, and `main.js` in obsidian-1.13.7.asar has:
-
-           let Ae = D.frame === "native"        // false unless the user opts in
-           let Ue = Ae ? "default" : "hidden"
-           { trafficLightPosition: { x: 19, y: 12 }, frame: Ae, titleBarStyle: Ue }
-
-       So: frame false, titleBarStyle 'hidden', lights at 19/12. An earlier
-       revision of this block derived 20/11.5 by mapping §5.6's y=17.5 out of
-       tao's coordinate space, and it was 1px right and 0.5px high -- visible
-       side by side. §5.6's numbers are correct FOR TAO; they are not
-       Electron's, and the reference app settles it without a pixel ruler.
-
-       (§5.6's own history is the warning: two prior derivations, spec-07's
-       y=12 and spec-01's y=19, were both wrong. This is the third derivation
-       to fail and the first measurement to succeed.) */
+    /* Obsidian's own three values, read from its main.js (1.13.7; §0.17 E21).
+       On macOS the lights, the shadow and the resize edges stay and the caption
+       goes, and Cairn's `.titlebar` leaves room for the lights in the top strip
+       (§5.6).  Elsewhere no native button is left: the page draws them (§0.5 E7). */
     frame: false,
     titleBarStyle: 'hidden',
     trafficLightPosition: { x: 19, y: 12 },
@@ -671,17 +527,18 @@ app.whenReady().then(async () => {
     },
   })
 
-  /* NOTHING NAVIGATES THIS WINDOW AND NOTHING OPENS ANOTHER ONE.  The page is
-     the whole app: a page loaded HERE would run the preload and get
-     `window.cairn`.  A window the page opens gets no preload (measured), but
-     it would be a stray app window on a URL a book chose.  Links are handled
-     in the page (chapter links scroll, http/https/mailto go through
-     `open_external`), so a link that escapes its `preventDefault` (a middle
-     click on a book link, a target=_blank answer link, a script's
-     `window.open` or `location`) must do nothing.  Measured on this engine: `loadURL` and `webContents.reload()`
-     raise no `will-navigate`, so the dev reload and the crash reload still
-     work.  The page's own `location.reload()` does raise it, and is refused
-     like Ctrl+R (F27): it would skip §1.6's flush.  electron-shell/explain.test.mjs. */
+  /* Nothing navigates this window and nothing opens another one.  The page is the
+     whole app: a page loaded HERE would run the preload and get `window.cairn`.  A
+     window the page opens gets no preload (measured), but it would be a stray app
+     window on a URL a book chose.  Links are handled in the page (chapter links
+     scroll, http/https/mailto go through `open_external`), so one that escapes its
+     `preventDefault` (a middle click on a book link, a target=_blank answer link, a
+     script's `window.open` or `location`) must do nothing.
+
+     Measured on this engine: `loadURL` and `webContents.reload()` raise no
+     `will-navigate`, so the dev reload and the crash reload still work.  The page's
+     own `location.reload()` does raise it, and is refused like Ctrl+R (F27): it
+     would skip §1.6's flush. */
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   // §0.61 E114: WebRTC's UDP ignores the session proxy (measured); its TCP goes to the dead one.
@@ -708,19 +565,11 @@ app.whenReady().then(async () => {
     await addon.openVault(process.env.CAIRN_VAULT).catch((e) => {
       console.error('failed to open CAIRN_VAULT:', e.message)
     })
-    /* §5.11's fixture, seeded through command 17 rather than through a state
-       file. `run-g9.sh` writes a seeded `state.json` for the Tauri binary and
-       lets the ordinary startup path read it; this shell opens the vault
-       explicitly, so the seed has to go in after the open -- `save_ui_state`
-       keys `expanded` and `scroll_top` BY VAULT ROOT and there is no root to
-       key them to until then.
-       Why it is needed at all: eleven G9 checks live on tree rows at depth 1, 2
-       and 3, and a vault opens fully COLLAPSED -- those rows have no DOM,
-       they SKIP, and a SKIP fails the run (chrome.ts:741). Without this the
-       gate can never reach a verdict.
-       It writes to a REAL state.json now, which is why `prefsPath()` hands a
-       `--pixeltest` run a fresh temp directory: a gate run must not rewrite the
-       expansion set of the person running it (spike-M D1). */
+    /* What a fixture run shows first, in the state of its own folder.  It goes in
+       after the open, because the core keeps `expanded` per vault.  Gate G9 needs
+       it: a vault opens with every folder closed, a row that is not drawn is
+       SKIPPED, and one skip fails the run (§5.11).  Not in harness/: the packaged
+       app is driven with these too (cdp-drive.mjs), and ships no such probe. */
     if (process.env.CAIRN_PIXELTEST_EXPANDED !== undefined) {
       addon.saveUiState({
         expanded: process.env.CAIRN_PIXELTEST_EXPANDED.split(',').filter(Boolean),
@@ -746,15 +595,14 @@ app.whenReady().then(async () => {
     })
   }
 
-  // F27, belt and braces: the reload roles are gone from the menu, and the
-  // keystroke never reaches the page even if a future rebuild re-adds them.
+  // F27, the second guard: the menu has no reload item, and if one ever comes back
+  // the key still does nothing.  A reload skips §1.6's flush.
   win.webContents.on('before-input-event', (e, input) => {
     if ((input.control || input.meta) && (input.key === 'r' || input.key === 'R')) e.preventDefault()
   })
 
-  /* F31: a dead renderer used to leave a blank, uncontrollable window whose
-     only exit cost the 2 s watchdog. The Rust core still holds the open vault,
-     so a crashed page reloads and re-serves it at once; a hang is logged. */
+  /* F31: the core still holds the open vault, so a crashed page is loaded again and
+     served at once, instead of leaving a blank window.  A hang is only logged. */
   win.webContents.on('render-process-gone', (_e, details) => {
     const reason = details ? details.reason : 'unknown'
     console.error('cairn: render-process-gone reason=' + reason)
@@ -781,18 +629,12 @@ app.whenReady().then(async () => {
     console.error('cairn: renderer unresponsive')
   })
 
-  /* §1.6, now THE REAL HANDSHAKE and not a re-implementation of it.
-     `app::begin_close` emits `nc://flush-and-close`, arms the 2,000 ms watchdog
-     (`CLOSE_DEADLINE_MS`, not the scaffold's 4,000) and answers whether the
-     close must be prevented; `confirm_close` flushes `state.json`, sets
-     `close_ok` and calls `AppCtx::quit`, which is `app.exit(0)` above. So a
-     REJECTING FLUSH CANCELS THE CLOSE (B11/B18/M55) through the same code the
-     Tauri build runs, and the watchdog's discard is logged by the same line.
-
-     The window is not destroyed here. `close_ok` makes the second `begin_close`
-     return false, so the ✕ that follows `app.exit` takes the ordinary path --
-     which is exactly how `lib.rs` behaves, and it means there is one place
-     that decides the process may go away. */
+  /* §1.6's handshake, and the core decides.  It holds the close back, sends
+     `nc://flush-and-close` and starts its watchdog (2 s without a write).  The page
+     flushes and answers with `confirm_close`: that writes state.json and quits
+     through `addon.start`'s second function, or, when the flush failed, cancels the
+     close.  Nothing here destroys the window, so one place alone decides that the
+     app may go away. */
   win.on('close', (e) => {
     // A dead page cannot answer the handshake, and its watchdog would discard
     // the text held for the next one. The user closes again a moment later.
@@ -803,55 +645,19 @@ app.whenReady().then(async () => {
     if (addon.beginClose()) e.preventDefault()
   })
 
-  /* §0.5 E7. `maximize`/`unmaximize` are the direct signals tao never had;
-     `resize` is the catch-all for a WM that changes the state without raising
-     them. `emitWindowState` dedupes, so the resize arm costs one
-     `isMaximized()` per event and sends nothing while the answer is unchanged. */
+  // §0.5 E7.  `resize` is for a WM that changes the state without the other two.
   for (const ev of ['maximize', 'unmaximize', 'resize']) win.on(ev, () => emitWindowState())
 
-  /* `win.focus()` IS NOT REDUNDANT AFTER `show()`, and it is not etiquette.
-   * MEASURED 2026-09-09 on this Debian/GNOME session: a gate run launched from
-   * a terminal maps the window and leaves it UNFOCUSED — `document.hasFocus()`
-   * reads false in the page while `document.activeElement` is already
-   * `.cm-content`. The WM's focus-stealing prevention keeps the focus on the
-   * shell that spawned it, and `show()` alone does not take it back. That was
-   * invisible until §5.4.4's live preview gated its reveal on `view.hasFocus`
-   * (which is `ownerDocument.hasFocus() && activeElement == contentDOM`), at
-   * which point gate G9's `heading.marker.shown` row went red measuring a state
-   * no user can be in. With this line: docFocus=true, viewFocus=true, 133/133.
-   * CLAUDE.md §3's window-etiquette ruling was LIFTED by the user on
-   * 2026-09-08, so a window that takes the focus it is entitled to is no longer
-   * something this file has to apologise for.
-   *
-   * ALL THREE CALLS ARE NEEDED, and that was measured too, not assumed:
-   * `show()` alone leaves docFocus false, `show() + focus()` ALSO leaves it
-   * false (G9 red, marker count 0), and only `show() + focus() +
-   * webContents.focus()` reaches docFocus=true / viewFocus=true / 133-133.
-   * On Linux `webContents.focus()` activates the native view, which is the
-   * part `BrowserWindow.focus()` does not do under this WM. Do not "simplify"
-   * this line back to `win.show()`: the receipt for each step is above. */
-  /* MAXIMIZED ON LAUNCH -- a user ruling, 2026-09-10: "Make the app start
-   * maximized on first launch. I don't want to manually click the Maximize
-   * button." It is not Obsidian's default (its `fe()` in main.js opens at
-   * `min(1024, workArea.width) x min(800, workArea.height - 1)` and only
-   * maximizes when its own persisted `isMaximized` says so), so this is a
-   * DECISION and not a derivation -- but the CALL SITE is Obsidian's own:
-   * `a.isMaximized && p.maximize(), ... p.show()`, i.e. maximize the hidden
-   * window, then show it, so it is never painted at the small size first.
-   *
-   * NOT under `--pixeltest`, and not headless. §5.11 wants a DETERMINISTIC
-   * window and G9 asserts `inner=1920x964`; a maximized gate window would
-   * measure the display and fail every geometry row for a reason that has
-   * nothing to do with the layout. Every windowed test in `electron-shell/`
-   * runs with CAIRN_HEADLESS=1 and is therefore untouched by this.
-   *
-   * `emitWindowState` needs no help: `win.maximize()` raises `maximize`, and
-   * `frontend-ready` republishes with `force`, so the title-bar glyph is the
-   * RESTORE glyph on frame one (§0.5 E7). */
+  /* Maximized on launch, which is Cairn's choice and not Obsidian's default; but
+     like Obsidian, before it is shown, so the small window is never painted.  Not
+     under --pixeltest: gate G9 asserts the window's own size (§5.11). */
   const startMaximized = !PIXELTEST && !HEADLESS
   if (!HEADLESS) {
     win.once('ready-to-show', () => {
       if (startMaximized) win.maximize()
+      // All three, on GNOME: with the first alone, or the first two, the WM leaves
+      // the page without focus (measured).  Live preview then reveals no marker, and
+      // gate G9 fails on a state no user can be in (CONTRACT §0.23.3).
       win.show()
       win.focus()
       win.webContents.focus()

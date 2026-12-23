@@ -1,6 +1,6 @@
 import { app } from 'electron'
 
-/* 2026-09-15 -- THE TREE'S CURSOR RING AND ITS OVERFLOW INSET, driven through
+/* THE TREE'S CURSOR RING AND ITS OVERFLOW INSET, driven through
    the engine's REAL input pipeline, for tree-ring.test.mjs.  It REPORTS and
    exits; every assertion lives in the test.
 

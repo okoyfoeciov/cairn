@@ -38,12 +38,10 @@ export async function afterLoad({ win }) {
         checked: box ? box.checked : null,
         /* app.css:14147 -- a TICKED task line is struck through and muted.
            Read as COMPUTED style off the real line, never as the presence of
-           a rule: this project has now shipped four declarations that were
-           correct, present and outranked (S0.45 E93's caret is the clearest),
-           and both of these tokens sat in tokens.css with nothing consuming
-           them.  Every task line in the fixture is reported with its own
-           state, so an OPEN line that started getting struck arrives here as
-           a wrong row rather than as silence.
+           a rule: a declaration can be correct, present and outranked (S0.45
+           E93's caret was).  Every task line in the fixture is reported with
+           its own state, so an OPEN line that started getting struck arrives
+           here as a wrong row rather than as silence.
            NO BACKTICKS IN HERE (S0.24.10). */
         taskLines: Array.from(document.querySelectorAll('.cm-content .nc-li')).filter(
           (e) => e.querySelector('.nc-task')
@@ -111,17 +109,10 @@ export async function afterLoad({ win }) {
           return { li: e.classList.contains('nc-li'), text: e.textContent.slice(0, 20),
                    textIndent: c4.textIndent, paddingInlineStart: c4.paddingInlineStart }
         }),
-        /* S0.30 E73 -- the space ABOVE a heading, which Cairn had none of.
-           Reported as computed padding AND as box tops, because the ruling is
-           about a BOX: the user compared ink bands, which is the right way to
-           see it and the wrong way to assert it (an ink band also moves when a
-           font falls back). */
         /* S0.31.6 E76 -- the bullet's own box and its dot. text-indent
            INHERITS, and E75's negative indent on the line collapsed this
            inline-flex span to its padding until the companion rule landed.
-           NO BACKTICKS IN HERE (S0.24.10); this is the THIRD time in one
-           session that a quoted identifier in one of these comments ended the
-           template literal and turned every launch into a silent 120s hang. */
+           NO BACKTICKS IN HERE (S0.24.10). */
         bullet: (() => {
           const b = document.querySelector('.cm-content .cm-line .nc-bullet')
           if (!b) return null
@@ -135,6 +126,9 @@ export async function afterLoad({ win }) {
                    textIndent: getComputedStyle(b).textIndent,
                    lineTextIndent: getComputedStyle(line).textIndent }
         })(),
+        /* S0.30 E73 -- the space ABOVE a heading.  Computed padding AND box
+           tops, because the ruling is about a BOX: a band of ink also moves
+           when a font falls back. */
         headings: Array.from(document.querySelectorAll('.cm-content .cm-line.nc-h')).map((el) => {
           const cs = getComputedStyle(el)
           const r = el.getBoundingClientRect()
@@ -281,14 +275,11 @@ export async function afterLoad({ win }) {
    * and every click below it resolves to a position further down the
    * document than the pixel the user pointed at.
    *
-   * Reported by the user 2026-09-10 ("I clicked, the caret jumps down 2
-   * lines"), and the 2 lines were arithmetic: the inline title's 12.944px
-   * plus the Properties block's 2rem, both `margin-block-end`, both
-   * transcribed from Obsidian -- which pays no price for them because its
-   * `.inline-title` and `.metadata-container` are siblings of
-   * `.cm-contentContainer` inside `.cm-sizer` and CM6 never measures them.
-   * Cairn draws both as block widgets INSIDE `.cm-content` (§5.4.2 X18), so
-   * every heading margin cost another 9-10px on top.
+   * Obsidian pays no price for the margins of its `.inline-title` and
+   * `.metadata-container`: they are siblings of `.cm-contentContainer` inside
+   * `.cm-sizer`, and CM6 never measures them.  Cairn draws both as block
+   * widgets INSIDE `.cm-content` (§5.4.2 X18), where the two margins alone
+   * put the caret two lines below the click.
    *
    * The comparison is CM6's answer against the ENGINE's own hit test at the
    * same point.  `caretRangeFromPoint` knows nothing about height maps: it
@@ -429,17 +420,13 @@ export async function afterLoad({ win }) {
   /* Phases four onward: §5.4.5's EDITING, which writes to the note.  Every
      one reports the whole document, because the assertion that matters is not
      "the value changed" but "NOTHING ELSE DID" -- a one-line writer is only a
-     one-line writer if the other lines are byte-identical afterwards.
-     The CM6 view is reached by the same walk `verify-geometry.js` falls back
-     to (`.cm-content.cmView.rootView.view`), so no `__PIXELTEST__` hook is
-     needed. */
+     one-line writer if the other lines are byte-identical afterwards. */
   const edit = await win.webContents.executeJavaScript(`
     (async () => {
       const step = (ms) => new Promise((r) => setTimeout(r, ms))
-      // window.__CM_VIEW__ is the ONLY route to the view.  CM6 6.43 attaches
-      // no cmView property to any DOM node, so the walk verify-geometry.js
-      // advertised as a fallback could never have run; this probe therefore
-      // requires CAIRN_PIXELTEST=1, which is what installs the hook.
+      // The seam that preload.cjs opens under CAIRN_LP_PROBE.  Not under
+      // CAIRN_PIXELTEST: that one also starts the geometry probe, whose report
+      // ends the run.
       // (NO BACKTICKS IN HERE -- this comment is inside a template literal.)
       const view = () => window.__CM_VIEW__ || null
       const doc = () => { const v = view(); return v ? v.state.doc.toString() : null }
