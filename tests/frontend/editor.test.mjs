@@ -40,6 +40,7 @@ before(async () => {
      keymap. */
   const bundle = await buildBundle(`
     export * from './src/editor.ts'
+    export { utf8Length } from './src/inline-edit.ts'
     export { runScopeHandlers } from '@codemirror/view'
   `, { plugins: [viewShim] })
 
@@ -283,10 +284,9 @@ test('validateName: control characters U+0000..U+001F are rejected', () => {
   }
 })
 
-test('validateName: the /g regex is stateful — repeated calls must not alternate', () => {
-  // BAD_CHARS carries /g and therefore a shared `lastIndex`.  A missing reset
-  // makes every SECOND call on the same bad name return null, which would let
-  // an illegal name straight through to `rename_entry`.
+test('validateName: repeated calls on the same bad name must not alternate', () => {
+  // A /g regex keeps `lastIndex` between calls: with a missing reset every
+  // SECOND call returns null and lets an illegal name through to `rename_entry`.
   for (let i = 0; i < 4; i += 1) {
     assert.equal(ED.validateName('a:b'), 'Name contains an illegal character', `call ${i}`)
   }
@@ -1074,6 +1074,22 @@ test('the byte count agrees with TextEncoder across a randomised code-point swee
     ipc.files[path] = s
     const r = await ED.openNote(path)
     assert.equal(r.bytes, enc.encode(s).length, `round ${round}`)
+  }
+})
+
+test('utf8Length agrees with TextEncoder on any string of UTF-16 units', () => {
+  const enc = new TextEncoder()
+  let seed = 0x1d872b41
+  const rand = (n) => {
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5
+    return (seed >>> 0) % n
+  }
+  // Surrogates on their own, in the wrong order and in pairs, among the rest.
+  const unit = [() => 0x20 + rand(0x60), () => 0x80 + rand(0x780), () => 0x3000 + rand(0x100),
+    () => 0xd800 + rand(0x400), () => 0xdc00 + rand(0x400)]
+  for (let round = 0; round < 3000; round += 1) {
+    const s = String.fromCharCode(...Array.from({ length: rand(12) }, () => unit[rand(5)]()))
+    assert.equal(ED.utf8Length(s), enc.encode(s).length, JSON.stringify(s))
   }
 })
 

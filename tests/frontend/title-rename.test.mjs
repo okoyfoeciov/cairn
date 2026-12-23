@@ -237,3 +237,23 @@ test('a refused rename keeps the field open with its message, and can be tried a
   assert.deepEqual(ipc.log, ['rename a.md -> taken.md', 'rename a.md -> free.md'])
   assert.equal(ED.currentPath(), 'free.md')
 })
+
+test('a refused character never lands in the title, and the field flashes', async () => {
+  const ipc = makeIpc({ 'a.md': 'x' })
+  await open(ipc, 'a.md')
+  const { input } = clickTitle()
+  const insert = (data) => {
+    let kept = true
+    input.dispatch('beforeinput', { data, preventDefault() { kept = false } })
+    return kept
+  }
+  assert.equal(insert('b'), true, "a legal character is the platform's to insert")
+  assert.equal(input.classList.contains('bad'), false)
+
+  input.value = 'a'
+  assert.equal(insert('My: \tNotes?'), false)
+  assert.equal(input.value, 'aMy Notes', 'the rest of the paste is kept')
+  assert.equal(input.classList.contains('bad'), true)
+  await new Promise((r) => setTimeout(r, 260))
+  assert.equal(input.classList.contains('bad'), false, 'the flash lasts 200 ms')
+})

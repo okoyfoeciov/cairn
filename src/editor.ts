@@ -63,7 +63,7 @@ import {
 import { tables } from './tables'
 import { totp } from './totp'
 import { findMatches } from './find'
-import { displayName, parentOf } from './inline-edit'
+import { displayName, flashBad, parentOf, sanitizeNameInput, utf8Length } from './inline-edit'
 import { isSecretText, renderSecrets } from './secrets'
 /* §5.4.5.  It is TWO extensions behind one name — a `StateField` that replaces
    the frontmatter range with the Properties block, and a `transactionFilter`
@@ -191,7 +191,6 @@ const IDLE_MS = 800     // §7.2 — quiet period after the last keystroke
 const MAX_MS = 5000     // §7.2 — ceiling, from the FIRST unsaved keystroke
 const SCROLL_QUIET_MS = 120   // §5.12.6 — how long after a scroll event a frame is "in flight"
 const CURSOR_LRU_MAX = 20     // spec-03 §9.6
-const BAD_FLASH_MS = 200      // §7.3 case 11
 
 interface OpenNote {
   path: string
@@ -243,33 +242,6 @@ const findListeners = new Set<() => void>()
 
 function fail(kind: string, message?: string): VaultErrorLike {
   return message === undefined ? { kind } : { kind, message }
-}
-
-/**
- * UTF-8 byte length, allocation-free.
- *
- * `text.length` is UTF-16 CODE UNITS, which equals the byte count only for
- * ASCII.  A CJK note is 3x, an emoji 4x — and `bytes` is what `OpenResult`
- * publishes and what §1.5's `tooLarge` message is rendered from, so counting it
- * in the wrong unit understates a Japanese note by two thirds.  This project
- * has already been bitten once by a CJK inflation claim; do not replace this
- * with `.length`, and do not replace it with `new TextEncoder().encode(text)
- * .length` either — that allocates a second copy of the whole document on every
- * flush, in an app whose premise is that megabytes are counted.
- */
-function utf8Len(s: string): number {
-  let n = 0
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i)
-    if (c < 0x80) n += 1
-    else if (c < 0x800) n += 2
-    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
-      const d = s.charCodeAt(i + 1)
-      // A well-formed pair is 4 bytes; a lone surrogate encodes as U+FFFD, 3.
-      if (d >= 0xdc00 && d <= 0xdfff) { n += 4; i++ } else n += 3
-    } else n += 3
-  }
-  return n
 }
 
 function asVaultError(e: unknown): VaultErrorLike {
@@ -1188,7 +1160,7 @@ export async function openNote(path: string): Promise<OpenResult> {
     path,
     baseMtimeMs: read.mtimeMs,
     flags: read.flags,
-    bytes: read.bytes ?? utf8Len(read.text),
+    bytes: read.bytes ?? utf8Length(read.text),
   }
   docGen++
   applyDoc(v, path, next)
@@ -1214,7 +1186,7 @@ export function restoreDraft(d: DraftBody): boolean {
   } catch {
     return false
   }
-  open = { path: d.path, baseMtimeMs: d.baseMtimeMs, flags: d.flags, bytes: utf8Len(d.text) }
+  open = { path: d.path, baseMtimeMs: d.baseMtimeMs, flags: d.flags, bytes: utf8Length(d.text) }
   docGen++
   applyDoc(v, d.path, next)
   setDirty(true)
@@ -1436,7 +1408,7 @@ export async function noteExternalChange(path: string, mtimeMs?: number, size?: 
   }
   open.baseMtimeMs = read.mtimeMs
   open.flags = read.flags
-  open.bytes = read.bytes ?? utf8Len(read.text)
+  open.bytes = read.bytes ?? utf8Length(read.text)
   docGen++
   applyDoc(view, path, next)
   setDirty(false)
@@ -1747,7 +1719,7 @@ async function write(
     const receipt = await t.writeNote(note.path, text, note.flags, base, false)
     if (open === note) {
       note.baseMtimeMs = receipt.mtimeMs
-      note.bytes = utf8Len(text)
+      note.bytes = utf8Length(text)
       if (docGen === gen) setDirty(false)
       else {
         touchDraft()
@@ -1832,7 +1804,7 @@ export async function reloadFromDisk(): Promise<void> {
   }
   open.baseMtimeMs = read.mtimeMs
   open.flags = read.flags
-  open.bytes = read.bytes ?? utf8Len(read.text)
+  open.bytes = read.bytes ?? utf8Length(read.text)
   docGen++
   cursors.delete(path)
   applyDoc(view, path, next)
@@ -1860,7 +1832,7 @@ async function doSaveAs(newPath: string): Promise<void> {
   rekeyCursor(note.path, newPath)
   note.path = newPath
   note.baseMtimeMs = receipt.mtimeMs
-  note.bytes = utf8Len(text)
+  note.bytes = utf8Length(text)
   v.dispatch({ effects: setTitle.of(displayName(newPath)) })
   hooks.onPathChanged?.(newPath)
   setDirty(false)
@@ -1941,28 +1913,20 @@ export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kin
  * 7.  The inline title's rename editor (§5.4.2, §7.3 case 11).
  * ========================================================================= */
 
-/** §7.3 case 11's character-level rules — the half a `beforeinput` can enforce:
- *  the nine reserved characters plus U+0000..U+001F.  The name-level rules run
- *  at commit, below, and Rust's `validate_name` is the authority for both. */
-const BAD_CHARS = /[\\/:*?"<>|\u0000-\u001F]/g
-
 const DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i
 
+/** §7.3 case 11's name-level rules, in the title's own words.  The character
+ *  rules are `inline-edit.ts`'s, shared with the tree, and Rust's
+ *  `validate_name` is the authority for both. */
 export function validateName(name: string): string | null {
   if (name.trim() === '') return 'Name cannot be empty'
-  BAD_CHARS.lastIndex = 0
-  if (BAD_CHARS.test(name)) { BAD_CHARS.lastIndex = 0; return 'Name contains an illegal character' }
+  if (sanitizeNameInput(name) !== name) return 'Name contains an illegal character'
   if (name === '.' || name === '..') return 'Name cannot be "." or ".."'
   if (name !== name.trim()) return 'Name cannot start or end with a space'
   if (name.endsWith('.')) return 'Name cannot end with a dot'
   if (DEVICE_RE.test(name)) return 'Name is reserved on Windows'
   if (new TextEncoder().encode(name).length > 255) return 'Name is too long'
   return null
-}
-
-function flashBad(input: HTMLInputElement): void {
-  input.classList.add('bad')
-  setTimeout(() => input.classList.remove('bad'), BAD_FLASH_MS)
 }
 
 /**
@@ -2033,8 +1997,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   input.addEventListener('beforeinput', (e) => {
     const data = (e as InputEvent).data
     if (data === null || data === undefined) return
-    BAD_CHARS.lastIndex = 0
-    const cleaned = data.replace(BAD_CHARS, '')
+    const cleaned = sanitizeNameInput(data)
     if (cleaned === data) return
     e.preventDefault()
     flashBad(input)

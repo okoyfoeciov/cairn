@@ -5,13 +5,13 @@
  * (no third scroller).
  *
  * THE SHARED rename/create inline editor.  There is ONE filter and ONE flash in
- * the app, not two that drift.  Four callers:
+ * the app, not two that drift.  Three callers of the editor:
  *   1. new note      (the tab strip's `+`, Mod-N, the row menus)
  *   2. new folder    (the row menus — the ONLY route since §0.12 E14)
  *   3. rename        (the row menus)
- *   4. the inline title's click-to-rename (§5.4.2, owner 03) — which supplies
- *      its OWN <input class="nc-title-edit"> and calls attachNameEditor() on it,
- *      so the title keeps its H1 metrics and still shares this filter.
+ * The inline title's click-to-rename (§5.4.2, `editor.ts`) shares the filter and
+ * the flash only: it keeps its own <input class="nc-title-edit"> for its H1
+ * metrics and its inline message, and its own `validateName` for the wording.
  *
  * THE RULE THAT MAKES IT SHARED: keystrokes are filtered by a `beforeinput`
  * handler so REJECTED CHARACTERS NEVER LAND, and the field flashes `.bad` in
@@ -67,12 +67,21 @@ export function sanitizeNameInput(data: string): string {
   return out
 }
 
-/** UTF-8 byte length, because path.rs measures `name.len()` in bytes. */
+/** UTF-8 byte length, because path.rs measures `name.len()` in bytes.  It also
+ *  runs over a whole note on every save (`editor.ts`), so it allocates nothing:
+ *  not `TextEncoder`, which copies the document, and never `.length`, which
+ *  counts UTF-16 units and understates a CJK note by two thirds. */
 export function utf8Length(s: string): number {
   let n = 0
-  for (const ch of s) {
-    const cp = ch.codePointAt(0) ?? 0
-    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1)
+      // A well-formed pair is 4 bytes; a lone surrogate encodes as U+FFFD, 3.
+      if (d >= 0xdc00 && d <= 0xdfff) { n += 4; i++ } else n += 3
+    } else n += 3
   }
   return n
 }
