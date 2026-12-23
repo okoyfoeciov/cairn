@@ -27,10 +27,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { stripCssComments } from './_source.mjs'
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
-const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, ' ')
-const SHEET = noComments(readFileSync(join(ROOT, 'src', 'styles', 'memoir.css'), 'utf8'))
+const SHEET = stripCssComments(readFileSync(join(ROOT, 'src', 'styles', 'memoir.css'), 'utf8'))
 
 /** Blocks of a comment-free sheet, in source order, as {prelude, body, media};
  *  `@media` is flattened so its rules carry their condition. */

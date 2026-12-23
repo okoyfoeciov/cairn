@@ -20,10 +20,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { stripCssComments } from './_source.mjs'
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8')
-const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, ' ')
 
 // Importing build-app.mjs must build nothing; prove it while importing it.
 const BUILT = join(ROOT, 'electron-shell', 'app', 'index.html')
@@ -31,7 +31,7 @@ const builtBefore = existsSync(BUILT) ? statSync(BUILT).mtimeMs : null
 const BUILD = await import(join(ROOT, 'electron-shell', 'build-app.mjs'))
 const builtAfter = existsSync(BUILT) ? statSync(BUILT).mtimeMs : null
 
-const SHEET = noComments(read('src/styles/explain.css'))
+const SHEET = stripCssComments(read('src/styles/explain.css'))
 
 /** Blocks of a comment-free sheet, in source order, as {prelude, body, media};
  *  `@media` is flattened so its rules carry their condition. */
@@ -299,7 +299,7 @@ test('reduced motion wins: its overrides come after the exemption in source orde
 test('base.css: the blanket ban is unchanged and its exemption list names explain.css', () => {
   const base = read('src/styles/base.css')
   assert.match(
-    noComments(base),
+    stripCssComments(base),
     /\*,\s*\*::before,\s*\*::after\s*\{\s*transition:\s*none\s*!important;\s*animation:\s*none\s*!important;\s*\}/
   )
   assert.match(base, /THERE ARE FIVE EXEMPTIONS AND NOTHING ELSE/)
@@ -486,7 +486,7 @@ test('build-app\'s stylesheet pass inlines both Lora faces, byte-identical (E34:
 /* ── reader.css (E109 ruling 7) ───────────────────────────────────────────── */
 
 test('reader.css: book text is not selectable, and a pickable word shows a pointer', () => {
-  const reader = noComments(read('src/styles/reader.css'))
+  const reader = stripCssComments(read('src/styles/reader.css'))
   assert.equal(/user-select:\s*text/.test(reader), false, 'the reading band still opts into selection')
   const content = /\.ep-content\s*\{([^}]*)\}/.exec(reader)
   assert.ok(content, 'reader.css has no .ep-content rule')

@@ -5,8 +5,8 @@
  * `electron-shell/confine.mjs` imports no `electron`, so every rule in it runs
  * here with no window and no display.  The pieces that live in app-main.mjs
  * (`aiOrigins`, `pickVaultCommand`, `gatedOpenVault`) are lifted out of the file
- * and run against fakes, because the module cannot be imported without
- * Electron: explain-persist.test.mjs's technique, copied rather than shared.
+ * (`_source.mjs`) and run against fakes, because the module cannot be imported
+ * without Electron.
  * `electron-shell/confinement.test.mjs` is the real-engine half.
  */
 
@@ -25,44 +25,13 @@ import {
 // own test rather than the whole file.
 import * as confine from '../../electron-shell/confine.mjs'
 import { createServer } from 'node:http'
+import { braceBlock, declLine, functionSource } from './_source.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const appMain = readFileSync(join(ROOT, 'electron-shell', 'app-main.mjs'), 'utf8')
 
-/** The source from `at` to the brace that closes the first `{` after it,
- *  braces matched while skipping strings, template literals and comments. */
-function braceBlock(src, at, what) {
-  let i = src.indexOf('{', at)
-  let depth = 0
-  for (; i < src.length; i += 1) {
-    const c = src[i]
-    if (c === '"' || c === "'" || c === '`') {
-      i += 1
-      while (i < src.length && src[i] !== c) { if (src[i] === '\\') i += 1; i += 1 }
-      continue
-    }
-    if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i += 1; continue }
-    if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i) + 1; continue }
-    if (c === '{') depth += 1
-    else if (c === '}' && (depth -= 1) === 0) return src.slice(at, i + 1)
-  }
-  throw new Error(`unbalanced braces in ${what}`)
-}
-
-/** The source of `[async ]function <name>(…) {…}`. */
-function functionSource(src, name) {
-  let at = src.indexOf(`function ${name}(`)
-  assert.ok(at >= 0, `app-main.mjs no longer defines ${name}()`)
-  if (src.slice(at - 6, at) === 'async ') at -= 6
-  return braceBlock(src, at, `${name}()`)
-}
-
-/** One top-level `const|let <name> = …` line. */
-function declLine(src, kind, name) {
-  const m = src.match(new RegExp(`^${kind} ${name} = .*$`, 'm'))
-  assert.ok(m, `app-main.mjs no longer declares ${kind} ${name}`)
-  return m[0]
-}
+const appFn = (name) => functionSource(appMain, name, 'app-main.mjs')
+const appDecl = (kind, name) => declLine(appMain, kind, name, 'app-main.mjs')
 
 /* ── the bundle tree U1/U2 resolve against ────────────────────────────────── */
 
@@ -217,11 +186,11 @@ test('U4 E113 aiPatterns — the three page routes per origin, the port always w
 /** U5: aiOrigins and the E109 helpers it uses, lifted and bound to `env`. */
 function liftAiOrigins(env) {
   const body = [
-    declLine(appMain, 'const', 'AI_BASE_HOSTS'),
-    declLine(appMain, 'const', 'AI_BASE_REFUSED'),
-    functionSource(appMain, 'loopbackAiBase'),
-    declLine(appMain, 'const', 'AI_DEFAULT'),
-    functionSource(appMain, 'aiOrigins'),
+    appDecl('const', 'AI_BASE_HOSTS'),
+    appDecl('const', 'AI_BASE_REFUSED'),
+    appFn('loopbackAiBase'),
+    appDecl('const', 'AI_DEFAULT'),
+    appFn('aiOrigins'),
     'return aiOrigins',
   ].join('\n')
   // eslint-disable-next-line no-new-func
@@ -271,11 +240,11 @@ function liftVaultCommands({ dialogResult, gate }) {
   const log = []
   const errors = []
   const body = [
-    declLine(appMain, 'const', 'VAULT_NOT_CHOSEN'),
-    declLine(appMain, 'let', 'gateRefusalLogged'),
-    functionSource(appMain, 'vaultError'),
-    functionSource(appMain, 'pickVaultCommand'),
-    functionSource(appMain, 'gatedOpenVault'),
+    appDecl('const', 'VAULT_NOT_CHOSEN'),
+    appDecl('let', 'gateRefusalLogged'),
+    appFn('vaultError'),
+    appFn('pickVaultCommand'),
+    appFn('gatedOpenVault'),
     'return { pickVaultCommand, gatedOpenVault, VAULT_NOT_CHOSEN }',
   ].join('\n')
   const win = { fake: 'win' }
@@ -996,11 +965,11 @@ function liftOpenExternal(activated) {
   const asked = []
   const errors = []
   const body = [
-    declLine(appMain, 'const', 'NO_GESTURE'),
-    declLine(appMain, 'const', 'OPENABLE_SCHEMES'),
-    declLine(appMain, 'let', 'gestureRefusalLogged'),
-    functionSource(appMain, 'vaultError'),
-    functionSource(appMain, 'openExternalCommand'),
+    appDecl('const', 'NO_GESTURE'),
+    appDecl('const', 'OPENABLE_SCHEMES'),
+    appDecl('let', 'gestureRefusalLogged'),
+    appFn('vaultError'),
+    appFn('openExternalCommand'),
     'return openExternalCommand',
   ].join('\n')
   const shell = { openExternal: async (u) => { opened.push(u) } }
@@ -1041,7 +1010,7 @@ test('U18 open_external — the scheme allowlist first, then a real gesture, the
 
 /** The `cairn:invoke` dispatcher, lifted. */
 function liftInvoke(COMMANDS) {
-  const body = [functionSource(appMain, 'invokeCommand'), 'return invokeCommand'].join('\n')
+  const body = [appFn('invokeCommand'), 'return invokeCommand'].join('\n')
   const toEnvelope = async (work) => ({ ok: true, value: await work() })
   // eslint-disable-next-line no-new-func
   return new Function('COMMANDS', 'toEnvelope', body)(COMMANDS, toEnvelope)

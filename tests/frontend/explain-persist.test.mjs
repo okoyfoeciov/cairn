@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
+import { declLine, functionSource } from './_source.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const read = (p) => readFileSync(join(ROOT, p), 'utf8')
@@ -27,46 +28,20 @@ const preloadSrc = read('electron-shell/preload.cjs')
 const prefsRs = read('core/src/prefs.rs')
 const globalsDts = read('src/globals.d.ts')
 
-/** The source of `function <name>(…) {…}` in `src`, braces matched while
- *  skipping strings, template literals and comments. */
-function functionSource(src, name) {
-  const at = src.indexOf(`function ${name}(`)
-  assert.ok(at >= 0, `app-main.mjs no longer defines ${name}()`)
-  let i = src.indexOf('{', at)
-  let depth = 0
-  for (; i < src.length; i += 1) {
-    const c = src[i]
-    if (c === '"' || c === "'" || c === '`') {
-      i += 1
-      while (i < src.length && src[i] !== c) { if (src[i] === '\\') i += 1; i += 1 }
-      continue
-    }
-    if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i += 1; continue }
-    if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i) + 1; continue }
-    if (c === '{') depth += 1
-    else if (c === '}' && (depth -= 1) === 0) return src.slice(at, i + 1)
-  }
-  throw new Error(`unbalanced braces in ${name}()`)
-}
-
-/** One top-level `const <name> = …` line. */
-function constLine(src, name) {
-  const m = src.match(new RegExp(`^const ${name} = .*$`, 'm'))
-  assert.ok(m, `app-main.mjs no longer declares ${name}`)
-  return m[0]
-}
+const appFn = (name) => functionSource(appMain, name, 'app-main.mjs')
+const appConst = (name) => declLine(appMain, 'const', name, 'app-main.mjs')
 
 /** The E109 helpers from app-main.mjs, bound to fakes for everything the
  *  module scope would have supplied. */
 function shellHelpers({ pixeltest = false, file, env = {} } = {}) {
   const errors = []
   const body = [
-    constLine(appMain, 'EXPLAIN_H_BAND'),
-    functionSource(appMain, 'persistedExplainH'),
-    constLine(appMain, 'AI_BASE_HOSTS'),
-    constLine(appMain, 'AI_BASE_REFUSED'),
-    functionSource(appMain, 'loopbackAiBase'),
-    functionSource(appMain, 'explainArguments'),
+    appConst('EXPLAIN_H_BAND'),
+    appFn('persistedExplainH'),
+    appConst('AI_BASE_HOSTS'),
+    appConst('AI_BASE_REFUSED'),
+    appFn('loopbackAiBase'),
+    appFn('explainArguments'),
     'return { EXPLAIN_H_BAND, persistedExplainH, loopbackAiBase, explainArguments }',
   ].join('\n')
   const readFileSync = (p, enc) => {
