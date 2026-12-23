@@ -1,25 +1,14 @@
 /**
- * electron-shell/native.test.mjs -- proves the REAL Rust encoders against the
- * REAL JavaScript decoders, over the Node-API addon.
+ * electron-shell/native.test.mjs -- the core's REAL encoders against the page's
+ * REAL decoders, through the command map of native.mjs.
  *
- * IT REPLACES `wire.test.mjs`, WHICH IS DELETED WITH ITS SUBJECT. That file
- * guarded `electron-shell/backend/wire.mjs` -- a JavaScript re-implementation
- * of TreeBlob v1 and the §2 note frame, written for step 4 and deleted at step
- * 5 -- by encoding with the copy and decoding with the originals. The test was
- * the right shape; its subject was scaffolding.
- *
- * What it does now is strictly stronger, because BOTH SIDES ARE SHIPPED CODE:
- * `tree.rs` and `note_frame.rs` encode, and `src/treeblob.ts`'s `adopt()` --
+ * BOTH SIDES ARE SHIPPED CODE. The core encodes; `src/treeblob.ts`'s `adopt()` --
  * with its full `validate()` pass: invariant P, the depth chain, reserved kind
- * bits, name-offset monotonicity -- and `src/note_frame.js`'s `decodeNote`,
- * with its four drift guards, decode. Nothing here is a fixture of a fixture.
- *
- * The ordering cases are still the ones ported from
- * `core/tests/vault_ops.rs:1211`, but they now reach `tree.rs`'s own
- * `nat_cmp` through the filesystem and the wire rather than a JS port of it.
+ * bits, name-offset monotonicity -- and `src/note_frame.js`'s `decodeNote`, with
+ * its four drift guards, decode. Nothing here is a fixture of a fixture.
  *
  * Run: node --test electron-shell/native.test.mjs
- * (`electron-shell/cairn.node` must exist: npm run electron:native)
+ * (`electron-shell/core` must be built: node electron-shell/build-core.mjs)
  */
 
 import assert from 'node:assert/strict'
@@ -34,32 +23,14 @@ import { loadAddon, nativeCommands, toEnvelope } from './native.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
-/* The real TypeScript decoder, transpiled on the fly. Same arrangement
-   `wire.test.mjs` used, and the same cleanup: registered on `exit` so a FAILING
-   run cleans up too -- which is exactly the run that used to leak. */
+/* The page's own decoder, transpiled on the fly. The cleanup is registered on
+   `exit`, so that a FAILING run cleans up too. */
 const outDir = mkdtempSync(join(tmpdir(), 'cairn-native-test-'))
-/* THE WORK DIRECTORY IS SPELLED THE WAY THE CORE SPELLS IT, OR §0.30 E70's
-   TEST CANNOT PASS ON A MAC. `core/src/prefs.rs:33-53` is the rule: every
-   vault key -- `vault`, each `recents` entry, each key of `vaults` -- is the
-   string `fsops::canonical_root()` produced at open (`fs::canonicalize`,
-   fsops.rs:153, called from `app::open_vault_blocking`), and `PrefsStore`
-   canonicalises nothing, so "IF YOU ADD A CALLER, CANONICALISE BEFORE YOU
-   CALL". A test that compares roots is such a caller.
-
-   On macOS `os.tmpdir()` is `$TMPDIR` = `/var/folders/…/T/`, and `/var` is a
-   symlink to `private/var`, so one directory has two spellings. Measured
-   2026-09-13 (Apple M2, macOS 26.6.2, node v26.8.1): `recent_vaults` reported
-   `/private/var/folders/…/vault` while `VAULT` was `/var/folders/…/vault`, and
-   the E70 test failed at its FIRST line -- "the open vault is not in recents"
-   -- which hid that `other` below had the same raw spelling and would have
-   failed its own recents check too. On Debian `/tmp` is a real directory, so
-   `realpathSync` is the identity there and every path in this file is the
-   string it always was. It has never been recorded green on macOS before
-   this: CLAUDE.md §2's macOS block says `native 21`, which predates E70.
-
-   Fixed HERE, once, and not at the comparison, because every path this file
-   builds -- `VAULT`, `other`, `sortvault`, `dirfirst` -- is `join(work, …)`.
-   The core is not changed: it is behaving exactly as prefs.rs documents. */
+/* THE WORK DIRECTORY IS SPELLED THE WAY THE CORE SPELLS IT, or the recents tests
+   cannot pass on a Mac.  The core keys everything it remembers by a vault's
+   canonical root, and there `os.tmpdir()` is under `/var`, a link to
+   `/private/var`: one folder, two spellings.  Done here and not where two roots
+   are compared, because every path in this file starts from `work`. */
 const work = realpathSync(mkdtempSync(join(tmpdir(), 'cairn-native-vault-')))
 process.on('exit', () => {
   for (const d of [outDir, work]) {
@@ -98,8 +69,6 @@ const events = []
        Alpha           file (Alpha.md)
        Beta            file (Beta.md)
      README            file (README.md)
-   The same shape `wire.test.mjs`'s SAMPLE hand-built, now built on disk and
-   walked by `scan.rs`.
    ───────────────────────────────────────────────────────────────────────── */
 const VAULT = join(work, 'vault')
 
@@ -122,17 +91,14 @@ before(() => {
 })
 
 after(() => {
-  // `AppState` holds a watcher thread per open vault; dropping the vault stops
-  // it. There is no `close_vault` command, so the process simply exits -- which
+  // There is no command that closes a vault, so the process simply exits, which
   // is what the app does too. (§1.3's `forget_vault` closes nothing: it edits
   // a list.)
 })
 
-// ASYNC ADDON: tree_snapshot runs off the event loop (spawn_blocking), so every
-// snapshot awaits.
 const snapshot = async () => adopt(await cmd.tree_snapshot())
 
-test('the addon opens a real vault and the walk is scan.rs’s', async () => {
+test('the core opens a real vault and walks it', async () => {
   const info = await cmd.open_vault({ path: VAULT })
   assert.equal(info.nNotes, 3)
   assert.equal(info.nDirs, 1)
@@ -169,13 +135,13 @@ test('TreeBlob v1: the encoded length is exactly 36 + 14N + M', async () => {
 })
 
 /* ── K4: the assumption `native.mjs`'s `asArrayBuffer` rests on ───────────── */
-test('K4: the addon’s Buffer owns its whole ArrayBuffer, so handing it on costs nothing', async () => {
+test('K4: the core’s Buffer owns its whole ArrayBuffer, so handing it on costs nothing', async () => {
   const buf = await addon.treeSnapshot()
   assert.equal(buf.byteOffset, 0, 'not a slice of node’s 8 KiB pool')
   assert.equal(
     buf.byteLength,
     buf.buffer.byteLength,
-    'napi-rs’s napi_no_external_buffers_allowed fallback allocates exactly'
+    'a view on something larger: the page would get the rest too'
   )
 })
 
@@ -249,10 +215,6 @@ test('guard 1: a DROPPED baseMtimeMs is refused, and it is NOT a §1.5 condition
   writeFileSync(join(VAULT, NOTE), 'original\n')
   await cmd.rescan_all()
 
-  // IT THROWS SYNCHRONOUSLY, BEFORE THE PROMISE EXISTS, and that is stronger
-  // than a rejection: argument conversion happens on the JS thread before napi
-  // builds the future, so there is no async path on which the refusal could be
-  // dropped and no unhandled rejection to swallow it.
   let err = null
   try {
     const p = cmd.write_note({ path: NOTE, text: enc('clobbered\n'), flags: 0, create: false })
@@ -262,8 +224,7 @@ test('guard 1: a DROPPED baseMtimeMs is refused, and it is NOT a §1.5 condition
   }
   assert.ok(err, 'a missing baseMtimeMs must not write')
   assert.equal(err.code, 'InvalidArg')
-  // napi's wording from the Rust addon, or the TypeScript core's own.
-  assert.match(err.message, /none of these types|expected a timestamp/)
+  assert.match(err.message, /expected a timestamp/)
   // AND IT MUST NOT WEAR §1.5's CLOTHES. A dropped field is a caller bug, not a
   // vault condition the UI should draw a conflict bar for -- so `toEnvelope`
   // must RE-THROW it rather than turning it into `{ok:false}`.
@@ -298,7 +259,7 @@ test('guard 3: an EXPLICIT null is §7.2’s force-overwrite and DOES write', as
 })
 
 /* ── §1.5, which the step-4 scaffold could not carry at all ──────────────── */
-test('a VaultError crosses the addon as its structured payload, not as a string', async () => {
+test('a VaultError crosses the seam as its structured payload, not as a string', async () => {
   const env = await toEnvelope(() => cmd.read_note({ path: 'nope.md' }))
   assert.equal(env.ok, false)
   assert.deepEqual(env.error, { kind: 'notFound', path: 'nope.md' })
@@ -312,10 +273,8 @@ test('every §1.5 field survives, not just `kind`', async () => {
 })
 
 test('§0.30 E70 — command 21 round-trips, and REFUSES the open vault', async () => {
-  // Through the real addon and the real `nativeCommands` map, not through
-  // `app::forget_vault` directly: the thing this file exists to prove is that
-  // the seam carries what the core returns, and a §1.5 error is the half of
-  // that seam nothing else here exercises for a SYNC command.
+  // Through the real `nativeCommands` map, because what this file proves is that
+  // the seam carries what the core returns, a §1.5 error included.
   const before = await cmd.recent_vaults()
   assert.ok(before.some((v) => v.root === VAULT), 'the open vault is not in recents')
 
@@ -341,7 +300,7 @@ test('§0.30 E70 — command 21 round-trips, and REFUSES the open vault', async 
   assert.equal((await cmd.recent_vaults()).some((v) => v.root === other), false,
     'the vault is still in the tracked list')
   // THE FOLDER IS UNTOUCHED. A user reading the word "Close" would be right to
-  // be angry if it were not, so it is asserted here as well as in Rust.
+  // be angry if it were not, so it is asserted here as well as in the core's own tests.
   assert.deepEqual(readdirSync(other), ['Keep.md'])
 })
 
@@ -354,7 +313,7 @@ test('command 25 — secret_notes lists marked files, in snapshot order', async 
   writeFileSync(join(v, 'Notes', 'Plain.md'), '# plain\n')
   writeFileSync(join(v, 'Top.md'), '# top\n')
   await cmd.open_vault({ path: v })
-  // Through the real addon and the real `nativeCommands` map: the seam must
+  // Through the real `nativeCommands` map: the seam must
   // carry a plain JSON string array, not a Buffer and not an envelope.
   assert.deepEqual(await cmd.secret_notes(), ['Notes/Creds.md'])
   await cmd.open_vault({ path: VAULT })          // …and switch back
@@ -368,8 +327,8 @@ test('a fault that is NOT a §1.5 condition still throws (start() twice)', () =>
   )
 })
 
-/* ── ordering: tree.rs's own nat_cmp, reached through the filesystem ──────── */
-test('the blob’s order is tree.rs nat_cmp, on the Rust suite’s own cases', async () => {
+/* ── ordering: the core's own natCmp, reached through the filesystem ──────── */
+test('the blob’s order is the core’s natCmp', async () => {
   const v = join(work, 'sortvault')
   mkdirSync(v, { recursive: true })
   for (const n of ['Note 2.md', 'Note 10.md', 'a9.md', 'a10.md', 'a010.md',
@@ -407,7 +366,7 @@ test('the blob’s order is tree.rs nat_cmp, on the Rust suite’s own cases', a
   await cmd.open_vault({ path: VAULT })
 })
 
-test('directories precede files in every mode (tree.rs cmp_key rule 1)', async () => {
+test('directories precede files in every mode', async () => {
   const v = join(work, 'dirfirst')
   mkdirSync(join(v, 'zzz'), { recursive: true })
   writeFileSync(join(v, 'aaa.md'), 'x\n')
@@ -421,13 +380,9 @@ test('directories precede files in every mode (tree.rs cmp_key rule 1)', async (
   await cmd.open_vault({ path: VAULT })
 })
 
-/* ── the §1.4 event table, which only exists on this shell because AppCtx does */
+/* ── the §1.4 event table ─────────────────────────────────────────────────── */
 
-/** Wait for an event, or give up loudly. A threadsafe function always DEFERS to
- *  the JS thread -- `emit_event` enqueues and returns -- so an event raised from
- *  inside a command has not been delivered when that command returns. Tauri's
- *  `emit` defers to the webview in exactly the same way; the assertion has to
- *  wait in both shells. */
+/** Wait for an event, or give up loudly. */
 async function waitFor(name, ms = 2000) {
   const until = Date.now() + ms
   for (;;) {
@@ -464,7 +419,7 @@ test('commands 28/29: read_epub is RAW and import_epub MOVES the source', async 
   const bytes = Buffer.from('PK\x03\x04HOLES', 'latin1')
   writeFileSync(source, bytes)
 
-  // Command 29 is shell-owned; this is the addon call the main process makes.
+  // Command 29 is shell-owned; this is the call the main process makes.
   const moved = await addon.importEpub(source, 'Notes')
   assert.equal(moved.path, 'Notes/Holes.epub')
   assert.equal(existsSync(source), false, 'the source is MOVED, not copied')
@@ -517,7 +472,7 @@ test('command 30: read_file frames any non-note, decoded by the REAL ipc.ts, and
     assert.deepEqual([head.size, Buffer.from(head.bytes)], [png.length, png.subarray(0, 4)])
     const stat0 = await IPC.readFile('Sub/photo.png', 0)
     assert.deepEqual([stat0.size, stat0.bytes.byteLength], [png.length, 0], 'max_bytes 0 is a stat')
-    // A number napi would wrap arrives clamped: 2**32+3 must not read 3 bytes.
+    // A number above u32 arrives clamped: 2**32+3 must not read 3 bytes.
     assert.equal((await IPC.readFile('Sub/photo.png', 2 ** 32 + 3)).bytes.byteLength, png.length)
 
     const kind = (p) => p.then(() => 'ok', (e) => e.kind)

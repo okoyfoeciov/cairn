@@ -165,7 +165,7 @@
  *   --keep-vault          do not delete a generated fixture
  *   --trace PATH          write the raw trace events (tens of MB)
  *   --json PATH           write the full result document
- *   --no-build            do not rebuild the addon and the bundle first
+ *   --no-build            do not rebuild the core and the bundle first
  *
  * EXIT CODES:  0 PASS   1 FAIL   2 usage/environment   3 INCONCLUSIVE   4 NOT-TAKEN
  */
@@ -1645,7 +1645,7 @@ async function main() {
 
   // ---- build, so nobody measures yesterday's code with today's probe -------
   if (kind === 'cairn' && o.build) {
-    for (const step of ['build-native.mjs', 'build-app.mjs']) {
+    for (const step of ['build-core.mjs', 'build-app.mjs']) {
       log('== ' + step + ' ==')
       const r = sh(process.execPath, [path.join(REPO, 'electron-shell', step)], { cwd: REPO })
       const line = r.out.split('\n').find((l) => l.includes('result=')) ?? r.out.trim().split('\n').pop()
@@ -1672,7 +1672,7 @@ async function main() {
     log('')
     log('preflight only: nothing was launched.')
     log('  electron   ' + (fs.existsSync(ELECTRON) ? ELECTRON : 'MISSING -- run npm ci'))
-    log('  addon      ' + (fs.existsSync(path.join(REPO, 'electron-shell', 'cairn.node')) ? 'present' : 'MISSING'))
+    log('  core       ' + (fs.existsSync(path.join(REPO, 'electron-shell', 'core', 'client.mjs')) ? 'present' : 'MISSING'))
     log('  pane       ' + pane.name + ' -> ' + pane.selector)
     log('  window     ' + o.geom)
     log('SCROLL-BENCH result=PREFLIGHT')

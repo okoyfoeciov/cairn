@@ -623,7 +623,7 @@ test('readFile: snake_case args, the frame decoded, the payload a view and not a
   }
 })
 
-test('readFile: maxBytes reaches the wire as an integer in [0, 256 MiB] (napi wraps a u32)', async () => {
+test('readFile: maxBytes reaches the wire as an integer in [0, 256 MiB]', async () => {
   const MAX = 256 * 1024 * 1024
   const cases = [
     [2 ** 32 + 3, MAX], [MAX + 1, MAX], [Infinity, MAX], [2.9, 2], [-1, 0], [-Infinity, 0], [NaN, 0], [undefined, 0], [0, 0], [4096, 4096],

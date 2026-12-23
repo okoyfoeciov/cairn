@@ -996,7 +996,7 @@ describe('E113 launch 1: what the page can read', { skip: SKIP }, () => {
       'C9 the bundle itself: ' + J({ ...js, text: (js.text ?? '').slice(0, 80) }))
     const refused = {}
     for (const u of ['app://cairn/link-out', 'app://cairn/dir-link/secret.txt', 'app://cairn/',
-      'app://cairn/../app-main.mjs', 'app://cairn/%2e%2e/cairn.node', 'app://cairn/..%2fpreload.cjs', 'app://other/index.html']) {
+      'app://cairn/../app-main.mjs', 'app://cairn/%2e%2e/core/client.mjs', 'app://cairn/..%2fpreload.cjs', 'app://other/index.html']) {
       const r = await C(app1, `get(${J(u)})`)
       refused[u] = r.ok === true ? `ok ${r.status} ${(r.text ?? '').slice(0, 40)}` : 'refused'
       noLeak(r, `C9 ${u}`)
@@ -1102,7 +1102,7 @@ describe('E113 launch 1: what the page can read', { skip: SKIP }, () => {
 })
 
 describe('E113 launch 2: open_vault takes only a root the user chose', { skip: SKIP }, () => {
-  // T-2: NOT path.join, which would normalise it.  Rust canonicalises it, so A
+  // T-2: NOT path.join, which would normalise it.  The core canonicalises it, so A
   // opens as realpath(A), but rule (4) then holds a string that is not
   // realpath(A): C13d and C13e can only pass through rule (3).
   const vaultEnv = work && work + '/./A'

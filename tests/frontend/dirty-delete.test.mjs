@@ -38,7 +38,7 @@
 //
 // WHAT IT CANNOT PROVE, stated rather than implied: nothing about a rendered
 // pixel — the minidom has no layout.  That is the geometry probe's (G9).  And
-// nothing about `~/.Trash`; see `core/tests/dataloss.rs`.
+// nothing about the trash itself; see `core-ts/tests/dataloss.test.ts`.
 // ===========================================================================
 
 import { test, before } from 'node:test'

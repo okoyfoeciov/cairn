@@ -13,6 +13,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { EXPLAIN_H_MAX, EXPLAIN_H_MIN } from '../../core-ts/src/prefs.ts'
 import { EXPLAIN_H_BAND, pageArguments, savedSizes, windowSize } from '../../electron-shell/window-args.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
@@ -69,15 +70,9 @@ test('savedSizes — one bad value does not lose the other', () => {
   assert.deepEqual(sizesIn('{"sidebar_w":500,"explain_h":5}'), { sidebarW: 500, explainH: null })
 })
 
-test('E109 — the panel\'s band is prefs.rs\'s band', () => {
-  const prefsRs = readFileSync(join(ROOT, 'core', 'src', 'prefs.rs'), 'utf8')
-  const num = (name) => {
-    const m = prefsRs.match(new RegExp(`pub const ${name}: f64 = ([0-9_.]+);`))
-    assert.ok(m, `prefs.rs no longer declares ${name}`)
-    return Number(m[1].replace(/_/g, ''))
-  }
-  assert.deepEqual(EXPLAIN_H_BAND, [num('EXPLAIN_H_MIN'), num('EXPLAIN_H_MAX')],
-    'window-args.mjs and prefs.rs disagree about which heights are sane')
+test('E109 — the panel\'s band is the core\'s band', () => {
+  assert.deepEqual(EXPLAIN_H_BAND, [EXPLAIN_H_MIN, EXPLAIN_H_MAX],
+    'window-args.mjs and the core\'s prefs.ts disagree about which heights are sane')
 })
 
 test('pageArguments — what reaches the preload, and in which order', () => {

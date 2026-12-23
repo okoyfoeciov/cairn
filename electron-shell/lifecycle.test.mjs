@@ -18,7 +18,7 @@
  * it. Read, not assumed -- §0.17's method.
  *
  * Run: node --test electron-shell/lifecycle.test.mjs
- * (needs a display connection and `electron-shell/cairn.node`)
+ * (needs a display connection, and the core and the page built)
  */
 
 import assert from 'node:assert/strict'
@@ -38,8 +38,8 @@ const APP = join(HERE, 'app-main.mjs')
 
 const SKIP = !existsSync(BIN)
   ? 'no electron binary; run npm ci'
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node; run npm run electron:native'
+  : !existsSync(join(HERE, 'core', 'client.mjs'))
+    ? 'no core; run node electron-shell/build-core.mjs'
     : !existsSync(join(HERE, 'app', 'index.html'))
       ? 'no bundle; run node electron-shell/build-app.mjs'
       : NO_DISPLAY
@@ -138,12 +138,12 @@ test('step 7: ⌘Q / Ctrl-Q flushes through the SAME function as the ✕', { ski
   assert.ok(line, `no QUIT_CLOSED line -- app.quit() never came back\n${out}`)
   const r = JSON.parse(line.slice('QUIT_CLOSED '.length))
 
-  /* `viaHandshake` is reported from `AppCtx::quit`, so it can only be true if
+  /* `viaHandshake` is reported from the core's quit callback, so it can only be true if
      the whole path ran: app.quit() -> before-quit -> win.on('close') ->
-     app::begin_close -> nc://flush-and-close -> the REAL frontend's
-     flushAndClose() -> confirm_close(true) -> flush_prefs -> quit.
+     beginClose -> nc://flush-and-close -> the REAL frontend's
+     flushAndClose() -> confirm_close(true) -> state.json -> quit.
      A quit that bypassed §1.6 would exit(1) with `false`. */
-  assert.equal(r.viaHandshake, true, 'app.quit() did not route through app::begin_close')
+  assert.equal(r.viaHandshake, true, 'app.quit() did not route through beginClose')
   assert.equal(code, 0, 'the app did not exit cleanly')
 
   // §7.6 landed on the way out -- the same guarantee `close-handshake.test.mjs`
@@ -391,12 +391,8 @@ test('a --pixeltest run is NEVER maximized', { skip: SKIP }, async () => {
 })
 
 test('§0.7 E9: a persisted sidebar width REACHES THE PAGE', { skip: SKIP }, async () => {
-  /* THIS WAS DEAD FOR THE WHOLE LIFE OF THIS SHELL and no test noticed, because
-     the one that pinned it (`tests/frontend/window-controls.test.mjs`) was
-     grepping `core/src/lib.rs` — the Tauri source — while the app ran on
-     `app-main.mjs`. It surfaced only when step 10 deleted the file the test was
-     reading. The wiring is asserted there; this EXECUTES it, because a grep of
-     the wrong file is exactly what let it rot. */
+  /* The halves of this are checked without a window (window-args.test.mjs); only a
+     launch shows that the width arrives. */
   const { dir, vault } = fixture()
   writeFileSync(
     join(dir, 'state.json'),

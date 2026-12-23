@@ -22,7 +22,7 @@ export function windowSize(env) {
   return { width: 1000, height: 700 }
 }
 
-/** The band of prefs.rs (EXPLAIN_H_MIN, EXPLAIN_H_MAX).  Repeated because this
+/** The band of the core's prefs.ts (EXPLAIN_H_MIN, EXPLAIN_H_MAX).  Repeated because this
  *  reads the RAW file, before the core has tidied it. */
 export const EXPLAIN_H_BAND = [140, 4000]
 

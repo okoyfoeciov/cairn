@@ -76,7 +76,7 @@ function makeIpc(files = { 'a.md': 'alpha\n' }) {
     holdWrites: false,
     pending: [],
     mtime: 1000,
-    // F66: per-path mtimes, enforced like `core/src/fsops.rs` step 1 — a
+    // F66: per-path mtimes, enforced like the core's `writeNote` — a
     // write whose base predates the disk version conflicts instead of
     // silently succeeding. A one-shot `failWriteWith` still resolves on
     // retry (the failed write bumps nothing), so existing rows are unaffected.
@@ -468,10 +468,10 @@ test('§7.3 case 7 Keep mine still overwrites when the backup cannot be taken', 
  *
  * `settleWrites()` is what closes finding F3's ~5.04 ms in-flight window, and
  * it closes it by awaiting `chain` — whose tail is the `writeNote` INVOKE, so
- * it resolves only after Rust's step 8 rename.  That argument is only as good
+ * it resolves only after the core's rename.  That argument is only as good
  * as the claim that EVERY write is on the chain.  `saveAs()` used to call
  * `writeNote` directly, so it was not, and `settleWrites()` could return with a
- * *Save as…* rename genuinely running inside Rust.
+ * *Save as…* rename genuinely running inside the core.
  *
  * `beforeDelete()` used to live here.  It was two lines — `cancelTimers()` —
  * and `main.ts` stopped importing it when `deleteFlow` moved to
@@ -1813,7 +1813,7 @@ test('§5.3: no rule in this sheet loses a tracked property to the CM6 base them
  * `reloadFromDisk` and `saveAs` existed with no caller; the note bar (owner
  * 01) is the caller now, and these rows pin the editor half — including that
  * a stale-base manual write keeps conflicting (the mock enforces the base
- * like `fsops.rs`), so Mod-S is not a way out and `keepMine` is.
+ * like the core), so Mod-S is not a way out and `keepMine` is.
  * ======================================================================= */
 
 test('F66: a stale-base manual write keeps conflicting; keepMine clears it', async () => {

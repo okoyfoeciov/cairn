@@ -275,7 +275,7 @@ test('U6 E113 createVaultGate — an exact string the user chose, nothing else',
   g.notePicked(''); g.noteOpened(undefined); g.notePicked(7)
   assert.equal(await g.allows(''), false)
 
-  const failing = createVaultGate({ recentRoots: async () => { throw new Error('addon gone') }, envVault: undefined })
+  const failing = createVaultGate({ recentRoots: async () => { throw new Error('core gone') }, envVault: undefined })
   assert.equal(await failing.allows('/r'), false, 'a failing recents read must refuse')
   const odd = createVaultGate({ recentRoots: async () => '/r', envVault: '' })
   assert.equal(await odd.allows('/r'), false, 'a non-array recents answer must refuse')
@@ -311,7 +311,7 @@ function vaultCommands({ dialogResult, gate }) {
 
 const REASON = 'Cairn only opens a folder you chose in the folder picker or the vault list.'
 
-test('U7 E113 pick_vault registers the pick before the renderer sees it; open_vault refuses before the addon', async (t) => {
+test('U7 E113 pick_vault registers the pick before the renderer sees it; open_vault refuses before the core', async (t) => {
   const errors = errorsOf(t)
   const gate = createVaultGate({ recentRoots: async () => ['/recent'], envVault: undefined })
   const h = vaultCommands({ dialogResult: { canceled: false, filePaths: ['/picked', '/second'] }, gate })
@@ -319,7 +319,7 @@ test('U7 E113 pick_vault registers the pick before the renderer sees it; open_va
   h.log.push('resolved:' + got)
   assert.deepEqual(h.log, ['dialog', 'picked:/picked', 'resolved:/picked'], 'the pick was not registered before it was returned')
 
-  // A refusal: the §1.5 envelope, and neither the probe nor the addon is reached.
+  // A refusal: the §1.5 envelope, and neither the probe nor the core is reached.
   h.log.length = 0
   for (const [path, shown] of [['/elsewhere', '/elsewhere'], ['/picked/', '/picked/'], [42, ''], [undefined, '']]) {
     await assert.rejects(h.openVault({ path }), (e) => {
@@ -327,10 +327,10 @@ test('U7 E113 pick_vault registers the pick before the renderer sees it; open_va
       return true
     }, `admitted ${JSON.stringify(path)}`)
   }
-  assert.deepEqual(h.log, [], 'a refused open reached the probe or the addon')
+  assert.deepEqual(h.log, [], 'a refused open reached the probe or the core')
   assert.deepEqual(errors, ['cairn: open_vault refused a folder the user did not choose (shown once)'], 'not logged exactly once')
 
-  // Allowed: the probe first, then the addon with the caller's own args.
+  // Allowed: the probe first, then the core with the caller's own args.
   for (const path of ['/picked', '/recent']) {
     h.log.length = 0
     assert.deepEqual(await h.openVault({ path }), { root: path })
@@ -379,9 +379,9 @@ test('E113 app-main — the window keeps sandbox, contextIsolation and no Node',
   }
 })
 
-/* Rule (4): the gate is built with CAIRN_VAULT and the addon's recents, lifted
+/* Rule (4): the gate is built with CAIRN_VAULT and the core's recents, lifted
  * and run, because U6 tests createVaultGate only on its own. */
-test('E113 app-main — the gate is built from CAIRN_VAULT and the addon\'s recents', async () => {
+test('E113 app-main — the gate is built from CAIRN_VAULT and the core\'s recents', async () => {
   const m = appMain.match(/^const vaultGate = (createVaultGate\(\{[\s\S]*?^\}\))$/m)
   assert.ok(m, 'app-main.mjs no longer declares `const vaultGate = createVaultGate({…})`')
   const addon = { recentVaults: async () => [{ root: '/r1', name: 'r1' }, { root: '/r2', name: 'r2' }] }
@@ -389,7 +389,7 @@ test('E113 app-main — the gate is built from CAIRN_VAULT and the addon\'s rece
   const args = new Function('createVaultGate', 'addon', 'process', 'return ' + m[1])(
     (a) => a, addon, { env: { CAIRN_VAULT: '/work/./A' } })
   assert.equal(args.envVault, '/work/./A', 'rule (4) is not wired to CAIRN_VAULT')
-  assert.deepEqual(await args.recentRoots(), ['/r1', '/r2'], 'rule (2) is not wired to the addon\'s recents')
+  assert.deepEqual(await args.recentRoots(), ['/r1', '/r2'], 'rule (2) is not wired to the core\'s recents')
 })
 
 /* ── §0.61 E114: the page sends to ai-service's three routes and nowhere else ── */

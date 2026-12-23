@@ -1,15 +1,15 @@
 /**
- * electron-shell/package.test.mjs -- §8.2 step 10, Linux.
+ * electron-shell/package.test.mjs -- the Linux package.
  *
  * It ASSEMBLES a package and then LAUNCHES it. Assembling is the easy half and
  * proves almost nothing: the failure that matters is a package that builds
- * cleanly and then renders an unstyled page, or cannot find its addon, or
+ * cleanly and then renders an unstyled page, or cannot find its core, or
  * refuses to start because the entry point points at a file that was never
  * copied. All three are silent at build time and obvious at launch, so the
  * launch is the test.
  *
  * ~15 s: most of it is copying 288 MB of Electron and booting Chromium
- * offscreen. Nothing reaches the display (CLAUDE.md §3).
+ * offscreen. Nothing reaches the display.
  *
  * Run: node --test electron-shell/package.test.mjs
  */
@@ -38,8 +38,8 @@ const SKIP =
       'the macOS artefact has a different shape (out/darwin-<arch>/macos/Cairn.app) ' +
       'and needs its own assertions, and that packaging is OUT OF SCOPE for the ' +
       'development phase by user ruling. Not blocked — descoped, and say so'
-    : !existsSync(join(HERE, 'cairn.node'))
-      ? 'no cairn.node; run npm run electron:native'
+    : !existsSync(join(HERE, 'core', 'client.mjs'))
+      ? 'no core; run node electron-shell/build-core.mjs'
       : !existsSync(join(HERE, 'app', 'index.html'))
         ? 'no bundle; run node electron-shell/build-app.mjs'
         : NO_DISPLAY
@@ -79,7 +79,7 @@ test('the staged package is complete and its entry point exists', { skip: SKIP }
     assert.ok(existsSync(join(app, f)), 'missing from the package: ' + f)
   }
 
-  // A thread of the TypeScript core starts from its own file, by its path.
+  // A thread of the core starts from its own file, by its path.
   for (const f of ['client', 'worker', 'search-worker']) {
     assert.ok(lstatSync(join(app, 'electron-shell', 'core', f + '.mjs')).isFile(), `core/${f}.mjs is not a real file`)
   }
@@ -98,7 +98,7 @@ test('the staged package is complete and its entry point exists', { skip: SKIP }
   )
 })
 
-for (const core of ['rust', 'ts']) test(`the PACKAGED app boots, renders the vault, and writes a note to disk (CAIRN_CORE=${core})`, { skip: SKIP }, () => {
+test('the PACKAGED app boots, renders the vault, and writes a note to disk', { skip: SKIP }, () => {
   const work = mkdtempSync(join(tmpdir(), 'cairn-pkg-'))
   try {
   const vault = join(work, 'vault')
@@ -108,7 +108,7 @@ for (const core of ['rust', 'ts']) test(`the PACKAGED app boots, renders the vau
   /* THE REAL TEST. It drives the shipped binary, not the checkout: a real tree
      row click, a real contenteditable insertion, then the BYTES ON DISK --
      because an editor that shows the edit and never writes it is exactly the
-     failure a package can introduce (a missing addon, a stale bundle, an entry
+     failure a package can introduce (a missing core, a stale bundle, an entry
      point that resolved to the welcome screen). */
   const r = spawnSync(join(STAGE, 'cairn'), [], {
     env: {
@@ -119,7 +119,6 @@ for (const core of ['rust', 'ts']) test(`the PACKAGED app boots, renders the vau
       CAIRN_VAULT: vault,
       CAIRN_STATE_DIR: work,
       CAIRN_ELECTRON_GEOM: '',
-      CAIRN_CORE: core,
     },
     encoding: 'utf8',
     timeout: 120_000,
@@ -145,7 +144,7 @@ for (const core of ['rust', 'ts']) test(`the PACKAGED app boots, renders the vau
   }
 })
 
-test('both threads of the packaged TypeScript core start', { skip: SKIP }, () => {
+test('both threads of the packaged core start', { skip: SKIP }, () => {
   const work = mkdtempSync(join(tmpdir(), 'cairn-pkg-core-'))
   try {
     const vault = join(work, 'vault')

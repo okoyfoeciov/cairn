@@ -292,15 +292,15 @@ function key(k, extra = {}) {
   }
 }
 
-/* ══ the encoder — CONTRACT §3.2's layout, mirroring core/src/tree.rs's
- *    `encode_blob` byte for byte (header 32 B, then subtree u32·N, parent i32·N,
+/* ══ the encoder — CONTRACT §3.2's layout, mirroring core-ts/src/tree.ts's
+ *    `encodeBlob` byte for byte (header 32 B, then subtree u32·N, parent i32·N,
  *    name_off u32·(N+1), depth u8·N, kind u8·N, names).  Written independently
  *    of the decoder so the two can disagree. ══════════════════════════════ */
 
 const ENC = new TextEncoder()
 
 /** `spec` is a preorder list of `{ name, dir, kids }`.  `name` is the DISPLAY
- *  name — Rust has already stripped a file's trailing `.md` (§3.2). */
+ *  name — the core has already stripped a file's trailing `.md` (§3.2). */
 function buildBlob(spec, opts = {}) {
   const names = []
   const parent = []
@@ -1949,7 +1949,7 @@ test('drag: the native image is Obsidian\'s 1x1 transparent GIF, never a 0-area 
 /* ═══════════════════════════════════════════════════════════════════════════
  *  A NOTE'S EXTENSION CASE.  `Foo.MD` is a note (Obsidian lowercases the
  *  extension before comparing it), `names` carries only the stem, and `kind`
- *  bits 1..2 carry the case (tree.rs `md_ext_case`: bit 1 = `M`, bit 2 = `D`).
+ *  bits 1..2 carry the case (path.ts `mdExtCase`: bit 1 = `M`, bit 2 = `D`).
  *  Every row must address ITS OWN on-disk file: rebuilt as `Foo.md`, it named
  *  nothing, or — beside a real `Foo.md` on a case-sensitive disk — the sibling.
  * ═════════════════════════════════════════════════════════════════════════ */

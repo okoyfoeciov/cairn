@@ -3,7 +3,8 @@
  *
  * The explanation panel's height (`state.json` `explain_h`, wire `explainH`)
  * and the `CAIRN_AI_BASE` test origin travel main process → `additionalArguments`
- * → sandboxed preload → page global.  Rust's half is pinned in `prefs.rs`.
+ * → sandboxed preload → page global.  The core's half is pinned in
+ * `core-ts/tests/prefs.test.ts`.
  *
  * Everything here EXECUTES the shipped code: `state.ts` is bundled and the
  * preload runs with a fake `contextBridge`.  No window, no display.  Main's side

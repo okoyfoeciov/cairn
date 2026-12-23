@@ -2,14 +2,11 @@
  * electron-shell/close-handshake-child.mjs -- one scenario of §1.6, in its own
  * process. Driven by `close-handshake.test.mjs`; not useful on its own.
  *
- * A SEPARATE PROCESS PER SCENARIO IS NOT CEREMONY. `AppState.close_ok` is a
+ * A SEPARATE PROCESS PER SCENARIO IS NOT CEREMONY. A confirmed close is a
  * process-wide latch with no reset -- once §1.6 has been answered, every later
- * `begin_close` returns false, which is exactly the property the accept path
+ * `beginClose` returns false, which is exactly the property the accept path
  * has to prove. So the accept and watchdog paths CANNOT share a process, and a
  * quit is a fresh process in the real app anyway.
- *
- * `dataloss.rs` reaches for the same shape for the same reason ("each spawns a
- * real second process").
  *
  * Prints exactly one line, `RESULT <json>`, and exits 0. Everything else it has
  * to say goes to stderr, where the parent captures it -- including the
@@ -61,7 +58,7 @@ if (SCENARIO === 'accept') {
 
      THE SENTINEL IS WHAT MAKES THIS DISCRIMINATE. `save_ui_state` is debounced
      1,000 ms, so a `state.json` written by the debounce would prove nothing
-     about `flush_now`. It is checked ABSENT first and the elapsed time is
+     about the flush. It is checked ABSENT first and the elapsed time is
      reported, so a run slow enough for the debounce to have fired is visible
      rather than a false pass. */
   const savedAt = Date.now()

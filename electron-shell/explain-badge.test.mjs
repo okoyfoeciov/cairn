@@ -57,7 +57,7 @@
  *
  * Skipped with a reason where Electron is missing, there is no display
  * (have-display.mjs) or comart's two Lora files are not found.  Needs no
- * cairn.node and no built app.
+ * built core and no built app.
  */
 
 import { strict as assert } from 'node:assert'

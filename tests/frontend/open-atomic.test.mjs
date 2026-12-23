@@ -142,7 +142,7 @@ test('a failed external reload keeps the old base so the next write conflicts in
   await ED.noteExternalChange('a.md')
   assert.equal(doc(), 'alpha\n')
   view().dispatch({ changes: { from: view().state.doc.length, insert: 'mine\n' } })
-  // The write must carry the PRE-reload base (1000), so Rust would conflict
+  // The write must carry the PRE-reload base (1000), so the core would conflict
   // rather than overwrite the external version.
   await ED.flushNow('manual').catch(() => {})
   await settle()

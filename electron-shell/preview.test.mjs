@@ -3,13 +3,13 @@
  * preview, end to end in the real app.
  *
  * WHY AN ENGINE.  `tests/frontend/{tree,preview,main-flows}` drive each half in
- * minidom with fakes.  None of them can see: the addon admitting a file the
+ * minidom with fakes.  None of them can see: the core admitting a file the
  * walk used to drop, the blob's `0x80` kind reaching a painted row, the tag's
  * CSS upper case and its `:empty` box, the row ink the cascade actually
  * resolves, an `<img>` decoding real PNG bytes, a media element reaching
  * HAVE_METADATA, Chromium's PDF viewer mounting in a blob frame, the rendered
  * scroller count (§5.12.4's Z6 rule), the trash, and `state.json` written by
- * the real addon and read back by the next launch.
+ * the real core and read back by the next launch.
  *
  * HOW.  The app is launched hermetically (a temp vault of one file per preview
  * kind, its own `CAIRN_STATE_DIR`, `CAIRN_HEADLESS=1`) and driven over the

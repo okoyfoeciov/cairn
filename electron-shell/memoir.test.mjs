@@ -15,7 +15,7 @@
  * exactly-one-active invariant) and `tree.test.mjs` pins the hiding in the
  * virtualiser. What NEITHER can see:
  *
- *   · the lazy create reaching DISK (`createNote` through the real addon);
+ *   · the lazy create reaching DISK (`createNote` through the real core);
  *   · the switch reaching the real page (vault read/create through the real
  *     addon, the `#ed` HOST hidden, the page's textarea mounted —
  *     flush-first with abort on rejection — `main.ts`'s half);
@@ -137,7 +137,7 @@ test('Memoir — the note tab brings the note back and hides the page', { skip: 
 
 // THE LIVE LEG (gated: it bills one Cerebras turn through ai-service, so it
 // runs only with CAIRN_MEMOIR_LIVE=1). What it proves end to end, in the real
-// engine: typing in the page autosaves through the real addon (proved from
+// engine: typing in the page autosaves through the real core (proved from
 // DISK, not the DOM), and Check reaches ai-service over localhost and renders
 // issue cards back into the drawer.
 test('Memoir — typing autosaves to disk and Check returns issues', {

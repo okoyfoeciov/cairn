@@ -8,7 +8,7 @@
  * painting, the band taking space from a real flex column (and the reveal
  * scroll that follows), a real SSE body streaming over loopback into a
  * `app://cairn` page, `<audio>` playing a clip, pointer capture on the grip,
- * `state.json` written by the real addon and read back by the next launch, a
+ * `state.json` written by the real core and read back by the next launch, a
  * scrollbar press producing no click, and what Electron does with a link that
  * escapes `preventDefault`.
  *

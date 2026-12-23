@@ -1,7 +1,7 @@
 /**
  * tests/frontend/ipc-timeout.test.mjs — F91's renderer half.
  *
- * A write that outlives the 30 s IPC timeout keeps running in Rust; rejecting
+ * A write that outlives the 30 s IPC timeout keeps running in the core; rejecting
  * early would release the write chain, and the next autosave would go out
  * with the same base mtime while the first can still land after it. So
  * `write_note` (like the user-paced `pick_vault`) is never raced, while every

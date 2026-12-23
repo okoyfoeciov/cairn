@@ -10,9 +10,8 @@
 // `docs/DATA-LOSS-VERIFICATION.md` finding F1 was a LIVE DATA-LOSS BUG that
 // reached a working, shipping app: deleting the open note with unsaved edits
 // trashed the PRE-EDIT file and dropped the buffer, with no prompt and no
-// recovery path.  It was found by READING the source while building `dl_05`,
-// and it was recorded as "not covered by a test in dataloss.rs: asserting it
-// would need UI automation (gap G-c)".
+// recovery path.  The core's own data-loss tests cannot see it, because the
+// text that is lost is only in the page (gap G-c).
 //
 // That gap is what this file closes, and it closes it WITHOUT a UI automation
 // harness.  Both halves of the fix are ordinary modules with ordinary
@@ -32,8 +31,7 @@
 // WHAT IT CANNOT CLAIM.  Nothing about a pixel: the minidom has no layout, so
 // no row here asserts a coordinate, a colour value or a font.  The dialog's
 // rendered geometry belongs to `tools/verify-geometry.js` and to a manual pass.
-// And nothing about `~/.Trash`: that is `dl_25`/`dl_26` in
-// `core/tests/dataloss.rs`, and it is a NAMED GAP for a measured reason.
+// And nothing about the trash itself: that is `core-ts/tests/dataloss.test.ts`.
 // ===========================================================================
 
 import { test, before } from 'node:test'

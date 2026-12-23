@@ -32,8 +32,8 @@ export const BIN = process.platform === 'darwin'
 /** The skip reason, or false. */
 export const SKIP = !existsSync(BIN)
   ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
+  : !existsSync(join(HERE, 'core', 'client.mjs'))
+    ? 'electron-shell/core not built -- run node electron-shell/build-core.mjs'
     : !existsSync(join(HERE, 'app', 'index.html'))
       ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
       : NO_DISPLAY

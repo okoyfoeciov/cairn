@@ -666,7 +666,7 @@ test('the panel attaches NO scroll listener (CONTRACT §5.12.6 is the reason)', 
  * `deps.start` — because both defects lived past `SearchModel` in the DOM half,
  * where a model-only test cannot see them. */
 
-/** Drive a panel the way Rust does: capture the callback `search_start` was
+/** Drive a panel the way the core does: capture the callback `search_start` was
  *  given and push real `SearchMsg`s through it. */
 function live(now = () => 0) {
   const { sidebar } = makeSidebar()

@@ -74,7 +74,7 @@
  *   * Dropbox's or OneDrive's rename semantics, which differ from both.
  *
  * Run: node --test electron-shell/sync-client.test.mjs
- * Needs: `syncthing` on PATH and `electron-shell/cairn.node` built.
+ * Needs: `syncthing` on PATH and `electron-shell/core` built.
  * Takes ~90 s: a real sync daemon scans, connects and converges on its own
  * clock, and nothing here can hurry it.
  */
@@ -153,8 +153,8 @@ const SKIP =
         'first start, and `fenceConfig` no longer fences the instance to 127.0.0.1 -- which is ' +
         'the one outcome this file must never produce. Reported as NOT TAKEN rather than run ' +
         'unfenced, and rather than failed: a CLI rename is not a data-loss regression.'
-      : !existsSync(join(HERE, 'cairn.node'))
-        ? 'electron-shell/cairn.node is missing -- run: npm run electron:native'
+      : !existsSync(join(HERE, 'core', 'client.mjs'))
+        ? 'electron-shell/core is missing -- run: node electron-shell/build-core.mjs'
         : false
 
 /* Ports well away from Syncthing's defaults (22000 sync, 8384 GUI) so that a
@@ -447,7 +447,7 @@ test('§7.3 case 9: cairn\'s temp file never reaches the peer, and none is left 
 })
 
 test('§7.3 case 9 -> case 7: the PEER\'s write arrives as a real external change', { skip: SKIP }, async () => {
-  // `read_note` is what sets `AppState.open_note` (app.rs:666), and that is
+  // `read_note` is what tells the core which note is open, and that is
   // what `nc://note-external-change` is filtered by (§1.4).
   await cmd.read_note({ path: 'note.md' })
   events.length = 0

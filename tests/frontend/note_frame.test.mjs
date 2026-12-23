@@ -12,13 +12,13 @@
 // So this file never writes an offset down.  It gets its behaviour from
 // `src/note_frame.js` and its *valid* fixtures from a FRAME SOURCE, which is
 // CONTRACT §2.4 T2.5's own arrangement: "200,000 realistic mtimes through
-// `encode_note` -> `decodeNote`", i.e. RUST encodes and JS decodes.
+// `encode_note` -> `decodeNote`", i.e. the CORE encodes and the page decodes.
 //
-// Set `CAIRN_FRAME_FIXTURES=<dir>` to a directory of files written by Rust's
-// `note_frame::encode_note`, named `<case>.frame` with the pre-encoding source
-// bytes alongside as `<case>.src` and the flags as `<case>.flags`.  With that
-// present the seven §2.4 cases run for real; without it they are reported as
-// TODO with the reason, rather than passing vacuously.
+// Set `CAIRN_FRAME_FIXTURES=<dir>` to a directory of files written by the core's
+// own `encodeNote` (core-ts/tests/frame-fixtures.test.ts), named `<case>.frame`
+// with the pre-encoding source bytes alongside as `<case>.src` and the flags as
+// `<case>.flags`.  With that present the seven §2.4 cases run for real; without it
+// they are reported as TODO with the reason, rather than passing vacuously.
 //
 // The rows that need NO valid frame -- a bare-bytes buffer, a JS Array, a
 // non-ArrayBuffer view, a short buffer -- do not need the source and run as
@@ -58,10 +58,10 @@ if (FIXTURE_DIR) {
 }
 const NO_FIXTURES = fixtures.length
   ? false
-  : 'no CAIRN_FRAME_FIXTURES: valid frames must come from Rust\'s note_frame::encode_note ' +
+  : 'no CAIRN_FRAME_FIXTURES: valid frames must come from the core\'s own encodeNote ' +
     '(CONTRACT §2.4 T2.5), because §2.2 forbids this file from restating the layout. ' +
-    'Run `npm test` (its `pretest` emits them via core/tests/frame_fixtures.rs), or ' +
-    '`cargo test --test frame_fixtures` then set CAIRN_FRAME_FIXTURES=tests/fixtures/frames.'
+    'Run `npm test` (its `pretest` writes them), or `node --test ' +
+    'core-ts/tests/frame-fixtures.test.ts` and set CAIRN_FRAME_FIXTURES=tests/fixtures/frames.'
 
 const toArrayBuffer = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)
 
@@ -205,7 +205,7 @@ test('a buffer shorter than the header throws rather than reading past the end',
 
 /* ===========================================================================
  * PART 3 -- the seven §2.4 cases and gate G-RT.  These need a VALID frame, and
- *           a valid frame may only come from Rust (see the file header).
+ *           a valid frame may only come from the core (see the file header).
  * ========================================================================= */
 
 const RT_BLOCKED = NO_FIXTURES
@@ -224,10 +224,10 @@ test('G-RT: every §2.4 fixture decodes, and the decoded text carries no BOM and
   })
 
 /* THE INVARIANT ITSELF (§2.4): "Bytes read from a file and written back
- * unmodified MUST be byte-identical, BOM and CRLF included."  Rust owns both
+ * unmodified MUST be byte-identical, BOM and CRLF included."  The core owns both
  * halves; the JS half's obligation is that what `decodeNote` hands the editor,
  * echoed back untouched with the same `flags`, reconstructs the source exactly.
- * `denormalise` is Rust's, so the reconstruction is checked against the `.src`
+ * `denormalise` is the core's, so the reconstruction is checked against the `.src`
  * bytes the fixture generator recorded. */
 test('G-RT: text + flags, echoed back unmodified, reconstruct the source bytes exactly',
   { todo: RT_BLOCKED }, () => {

@@ -5,9 +5,9 @@
  * The marker is a security boundary in both directions: a secret file that
  * the viewer does NOT recognise renders its seeds as source, and a normal
  * note that the backend DOES recognise vanishes from content search.  So
- * `isSecretText` is pinned with the same vectors as `is_secret_head` in
- * `core/src/search.rs` — the two detectors must always agree, and a case
- * added to one belongs in the other.
+ * `isSecretText` is pinned with the same vectors as `isSecretHead` in
+ * `core-ts/src/secret-head.ts` — the two detectors must always agree, and a
+ * case added to one belongs in the other.
  *
  * The `secret` fence is opaque text with a required label.  The cases pin
  * that multi-line values survive verbatim (inner blanks kept, edge blanks
@@ -52,7 +52,7 @@ test('bundled harness exposes the secrets model', () => {
 })
 
 /* =========================================================================
- * 1.  The marker — the same vectors as `is_secret_head` in search.rs.
+ * 1.  The marker — the same vectors as `isSecretHead` in the core.
  *     A case added to one belongs in the other.
  * ========================================================================= */
 

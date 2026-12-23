@@ -14,7 +14,6 @@ export const SHELL_FILES = [
   'harness/index.mjs', // the test probes a packaged run uses, and no other
   'harness/boot.mjs',
   'harness/pixeltest.mjs',
-  'cairn.node',
-  'core', // the TypeScript core: client.mjs and the two files its threads start from
+  'core', // the vault core: client.mjs and the two files its threads start from
   'app', // the built frontend: index.html (CSS inlined) + app.js
 ]

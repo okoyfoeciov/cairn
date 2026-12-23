@@ -66,8 +66,6 @@ const fail = (reason, hint) => {
 
 /* ── the preconditions, checked rather than assumed ───────────────────────── */
 if (!existsSync(DIST)) fail('no-electron-dist', 'run npm ci')
-if (!existsSync(join(SHELL, 'cairn.node')))
-  fail('no-addon', 'run: node electron-shell/build-native.mjs')
 if (!existsSync(join(SHELL, 'app', 'index.html')))
   fail('no-bundle', 'run: node electron-shell/build-app.mjs')
 try {

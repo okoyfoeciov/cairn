@@ -17,7 +17,7 @@
 //   PART A — behaviour.  The modules' PURE exports, compiled from TypeScript by
 //     the same esbuild the app is built with and imported for real.  These are
 //     genuine unit tests: validateName is the frontend half of the M52 split and
-//     a drift against core/src/path.rs is a real, shippable defect.
+//     a drift against core-ts/src/path.ts is a real, shippable defect.
 //
 //   PART B — source conformance.  Grep-shaped assertions over the shipped CSS
 //     and TS text.  They are weaker than a rendered assertion and they are here
@@ -76,7 +76,7 @@ const M = await load()
  * PART A — behaviour
  * ====================================================================== */
 
-test('validateName mirrors path.rs rule for rule (§7.3 case 11)', () => {
+test('validateName mirrors the core\'s path.ts rule for rule (§7.3 case 11)', () => {
   const ok = (n) => assert.equal(M.validateName(n).ok, true, `expected legal: ${JSON.stringify(n)}`)
   const no = (n, frag) => {
     const v = M.validateName(n)
@@ -111,7 +111,7 @@ test('validateName mirrors path.rs rule for rule (§7.3 case 11)', () => {
   no('COM1', /Windows/)
 })
 
-test('validateName measures 255 in BYTES, not code units (path.rs name.len())', () => {
+test('validateName measures 255 in BYTES, not code units (as the core\'s path.ts does)', () => {
   assert.equal(M.MAX_NAME_BYTES, 255)
   assert.equal(M.validateName('a'.repeat(255)).ok, true)
   assert.equal(M.validateName('a'.repeat(256)).ok, false)
@@ -123,7 +123,7 @@ test('validateName measures 255 in BYTES, not code units (path.rs name.len())', 
   assert.equal(M.utf8Length('\u{1f600}'), 4)      // astral: one code point, four bytes
 })
 
-test('the beforeinput filter drops exactly path.rs RESERVED plus C0 (§7.3 case 11)', () => {
+test('the beforeinput filter drops exactly the characters path.ts reserves, plus C0 (§7.3 case 11)', () => {
   assert.equal(M.RESERVED_CHARS, '\\/:*?"<>|')
   for (const ch of M.RESERVED_CHARS) assert.equal(M.isRejectedChar(ch), true, ch)
   for (const ch of '\u0000\u0001\u0009\u000a\u001f') assert.equal(M.isRejectedChar(ch), true)
@@ -216,7 +216,7 @@ test('messageOf renders VaultError by kind and never parses `message` (§1.5)', 
   const tooLarge = M.messageOf({ kind: 'tooLarge', path: 'a.md', bytes: 47 * 1024 * 1024, limit: 8 * 1024 * 1024 })
   assert.match(tooLarge, /47 MB/)
   assert.match(tooLarge, /the limit is 8 MB/)
-  // invalidName carries Rust's own reason through verbatim: one sentence per
+  // invalidName carries the core's own reason through verbatim: one sentence per
   // rule, and the frontend's copy of the rule says the same thing.
   assert.equal(M.messageOf({ kind: 'invalidName', name: 'a:b', reason: 'a name cannot contain \\ / : * ? " < > or |' }),
                'a name cannot contain \\ / : * ? " < > or |')
@@ -1103,12 +1103,12 @@ test('§7.3 case 16 — the degraded bar names the reason and carries [ Refresh 
   assert.ok(bar, 'no bar was drawn for a degraded watcher')
   assert.equal(bar.getAttribute('role'), 'alert')
   assert.equal(bar.querySelector('.watch-degraded-line').textContent, C.WATCH_DEGRADED_LIMIT)
-  // The hint is Rust's and does not fit 412px, so it lives in the tooltip with
+  // The hint is the core's and does not fit 412px, so it lives in the tooltip with
   // the line — not instead of it.
   assert.equal(bar.getAttribute('title'),
     C.WATCH_DEGRADED_LIMIT + ' The system ran out of file-watch handles.')
 
-  // The button must READ `Refresh`: both Rust hint strings end "Use Refresh to
+  // The button must READ `Refresh`: both of the core's hints end "Use Refresh to
   // pick up changes." and that sentence is shown in this very tooltip.
   assert.deepEqual(sidebar.querySelectorAll('.chrome-btn').map((b) => b.textContent), ['Refresh'])
   assert.equal(sidebar.querySelectorAll('.watch-degraded-refresh').length, 1)

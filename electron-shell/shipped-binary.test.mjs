@@ -1,23 +1,16 @@
 /**
- * electron-shell/shipped-binary.test.mjs -- data-loss case `dl_23`, moved.
+ * electron-shell/shipped-binary.test.mjs -- data-loss case `dl_23`: the shipped
+ * binary opens a real vault, sweeps it and watches it.
  *
- * `dl_23_the_shipped_binary_opens_sweeps_and_watches_a_real_vault` was the LAST
- * `#[ignore]`d test in `core/tests/dataloss.rs`, and its reason was the same one
- * that held gap G-b open: *"launches a real window; `cargo test` must never open
- * one"*. Its subject -- `target/release/bundle/macos/Cairn.app/.../cairn`, or
- * `target/release/cairn` -- was deleted with the Tauri shell at §8.2 step 10.
+ * `CAIRN_HEADLESS=1` renders fully offscreen, so nothing reaches the display. The
+ * binary it drives is `out/cairn-linux-x64/`, the artefact `npm run package:deb`
+ * installs, rather than a developer build.
  *
- * IT RUNS HEADLESS NOW, AND AGAINST A BETTER SUBJECT. `CAIRN_HEADLESS=1`
- * renders fully offscreen, so nothing reaches the display and this needs no
- * permission from anybody; and the binary it drives is `out/cairn-linux-x64/`,
- * the artefact `npm run package:deb` installs, rather than a developer build.
- *
- * WHAT IT PROVES, and why a unit test cannot: `vault::open_at` sweeping crash
- * debris is covered by `dl_02` at the Rust seam. What `dl_02` cannot see is
- * whether the SHIPPED STARTUP PATH still calls it -- a sweep that is correct in
- * `fsops.rs` and never reached from the shell leaves the user's vault filling
- * with `.tmp-` files, silently, while every unit test passes. That is the same
- * class as §0.20.6's two defects, and the same reason `dl_28` exists.
+ * WHAT IT PROVES, and why a unit test cannot: that the sweep of crash debris is
+ * right is covered by the core's own tests. What they cannot see is whether the
+ * SHIPPED STARTUP PATH still calls it -- a sweep that is never reached from the
+ * shell leaves the user's vault filling with `.tmp-` files, silently, while every
+ * unit test passes.
  *
  * Run: node --test electron-shell/shipped-binary.test.mjs
  */
@@ -44,14 +37,13 @@ const SKIP =
       'the shipped-artefact data-loss check has still never run on macOS, and it ' +
       'cannot until packaging comes back into scope (descoped by user ruling for the ' +
       'development phase). An honest gap, not a passing test'
-    : !existsSync(join(HERE, 'cairn.node'))
-      ? 'no cairn.node; run npm run electron:native'
+    : !existsSync(join(HERE, 'core', 'client.mjs'))
+      ? 'no core; run node electron-shell/build-core.mjs'
       : !existsSync(join(HERE, 'app', 'index.html'))
         ? 'no bundle; run node electron-shell/build-app.mjs'
         : NO_DISPLAY
 
-/** A pid that is certainly dead: spawn something trivial and reap it. The Rust
- *  original does exactly this with `/usr/bin/true`, for the same reason -- a
+/** A pid that is certainly dead: spawn something trivial and reap it.  A
  *  hard-coded pid might be alive on the machine running the test. */
 function deadPid() {
   const r = spawnSync('/bin/true', [], { encoding: 'utf8' })
@@ -81,10 +73,10 @@ before(() => {
   writeFileSync(join(vault, 'Notes', 'Deep.md'), 'deep\n')
   writeFileSync(join(vault, 'A', 'B', 'n.md'), 'nested\n')
 
-  /* THE THREE THINGS THE SWEEP MUST TELL APART (M67, `fsops::should_sweep`):
+  /* THE THREE THINGS THE SWEEP MUST TELL APART (M67, the core's `shouldSweep`):
        - a DEAD pid's temp        -> unlinked on sight
        - a LIVE pid's temp        -> spared, because a running instance may be
-                                     mid-write; only age past LIVE_PID_GRACE
+                                     mid-write; only age past LIVE_PID_GRACE_MS
                                      makes it a candidate, and this one is new
        - a file that is NOT OURS  -> never touched. `.hidden.tmp-notes` looks
                                      like debris and does not match
@@ -97,7 +89,7 @@ before(() => {
 
   /* `recents` is seeded with a DECOY FIRST, so that the fixture moving to the
      front is PROOF the shipped process read and rewrote THIS file rather than
-     one under the user's real home. Straight from the Rust original. */
+     one under the user's real home. */
   seeded = join(work, 'state.json')
   writeFileSync(
     seeded,
@@ -134,8 +126,7 @@ const bootProbe = () => {
 
 test('dl_23: the SHIPPED binary opens a real vault', { skip: SKIP }, () => {
   const p = bootProbe()
-  // Reaching the probe at all is the "it did not exit on its own" assertion the
-  // Rust original made with `try_wait`.
+  // Reaching the probe at all says that it did not exit on its own.
   assert.equal(p.vaultName, 'vault', 'the shipped binary did not open the vault')
   assert.ok(p.treeRowNames.includes('Misc'), 'the tree did not render the vault')
   assert.equal(p.codeMirrorMounted, true)
@@ -179,14 +170,10 @@ test('dl_23: it read and rewrote THE SEEDED state.json, not the user’s', { ski
   assert.ok(after.recents.includes(DECOY), 'the decoy was dropped; recents is not being preserved')
 })
 
-test('dl_23: the watcher STARTED — the half the Rust original could not see', { skip: SKIP }, () => {
-  /* The original asserted the sweep and the state file and stopped there: from
-     Rust, with the app in another process, `watching` was not observable. It is
-     here, because §1.4's `nc://vault-opened` carries it -- and `CAIRN_DIAG=1`
-     prints the shell -> page direction only since this test asked for it; it
-     used to log page -> shell alone, which made the whole event table
-     invisible from outside the process. A vault that opens unwatched is §0.12.2's
-     network-vault case -- legitimate there, and a silent regression here. */
+test('dl_23: the watcher STARTED', { skip: SKIP }, () => {
+  /* §1.4's `nc://vault-opened` says whether it did, and `CAIRN_DIAG=1` prints the
+     events. A vault that opens unwatched is §0.12.2's network-vault case --
+     legitimate there, and a silent regression here. */
   const line = out.split('\n').find((l) => l.startsWith('[event] nc://vault-opened'))
   assert.ok(line, `no nc://vault-opened was emitted\n${out.slice(0, 2000)}`)
   const info = JSON.parse(line.slice(line.indexOf('{')))

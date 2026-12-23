@@ -13,8 +13,8 @@
  * page, and the entry died on quit. The fix: a clean page re-reads on
  * `show()` and on `externalChange()`; a dirty page keeps its buffer.
  *
- * The transport mock enforces the base mtime the way `core/src/fsops.rs`
- * does, so a stale-base write conflicts instead of silently succeeding.
+ * The transport mock enforces the base mtime the way the core's
+ * `writeNote` does, so a stale-base write conflicts instead of silently succeeding.
  */
 
 import { test, before } from 'node:test'
@@ -50,7 +50,7 @@ before(async () => {
   }
 })
 
-/** A transport whose disk enforces the base mtime like `fsops.rs` step 1. */
+/** A transport whose disk enforces the base mtime like the core's `writeNote`. */
 function makeTransport(disk = { text: 'journal start\n', mtimeMs: 1000 }) {
   const calls = []
   return {

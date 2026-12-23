@@ -46,16 +46,14 @@ const ipcTs = read('src/ipc.ts')
 const chromeCss = read('src/styles/chrome.css')
 const tokensCss = read('src/styles/tokens.css')
 const indexHtml = read('src/index.html')
-/* WAS `core/src/lib.rs` UNTIL THE TAURI SHELL WAS DELETED (§8.2 step 10).
-   Every ruling these tests pin is still live; only the file that implements it
-   moved. Three of them are now also EXECUTED by
-   `electron-shell/window-control.test.mjs`, which drives a real click on the
-   real button through the real shell -- these stay as the cheap half, because
-   they fail in milliseconds and without a display. */
+/* Three of the rulings pinned here are also executed by
+   `electron-shell/window-control.test.mjs`, which drives a real click on the real
+   button through the real shell. These stay as the cheap half: they fail in
+   milliseconds and without a display. */
 const appMain = read('electron-shell/app-main.mjs')
 const preload = read('electron-shell/preload.cjs')
 
-/** Block and line comments out of a TS/Rust source, so a grep-shaped assertion
+/** Block and line comments out of a source, so a grep-shaped assertion
  *  reads the CODE and not the prose explaining it.  chrome-ui.test.mjs does the
  *  same for CSS, for the same reason. */
 const stripComments = (s) =>
@@ -341,11 +339,9 @@ test('E7 — the maximize glyph follows the WINDOW, not the click', () => {
   // __TAURI_INTERNALS__ and calls stopImmediatePropagation(), so the app never
   // sees it — nor a WM keybinding, nor a tiling manager.  An icon driven from
   // the button's own handler is wrong within one double-click.
-  /* tao raised only `Resized`, so `lib.rs` re-read the state on every frame of
-     a resize drag. Electron raises `maximize`/`unmaximize` DIRECTLY and keeps
-     `resize` as the catch-all for a WM that changes the state without them --
-     one deliberate improvement, and `emitWindowState` dedupes so a drag emits
-     nothing. The property is the same: the SHELL owns the state. */
+  /* `resize` is the catch-all for a WM that changes the state without the other
+     two, and `emitWindowState` drops the repeats, so a drag emits nothing. The
+     SHELL owns the state. */
   assert.match(appMain, /for \(const ev of \['maximize', 'unmaximize', 'resize'\]\)/,
     'app-main.mjs no longer re-publishes the window state')
   assert.match(chromeTs, /onWindowState\(/, 'chrome.ts no longer listens for it')

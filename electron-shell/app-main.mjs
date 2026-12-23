@@ -580,12 +580,6 @@ app.whenReady().then(async () => {
     }
   } else {
     // §7.5: a normal launch reopens the vault state.json last recorded; a CAIRN_VAULT run opened its own above.
-    if (typeof addon.startupOpen !== 'function') {
-      // A cairn.node built before startupOpen existed would otherwise throw here and hang with no window.
-      console.error('cairn: electron-shell/cairn.node is out of date; rebuild it with node electron-shell/build-native.mjs')
-      app.exit(1)
-      return
-    }
     // Its stats of the tracked vault roots run on a worker and are bounded, so a
     // dead network mount delays this by at most the probe deadline and never
     // blocks this thread. Awaited so `current_vault` already answers `loading`

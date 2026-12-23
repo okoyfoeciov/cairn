@@ -67,7 +67,7 @@ import { NO_DISPLAY } from './have-display.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
 
-/** Not the SKIP the other suites share: a missing cairn.node fails here, loudly. */
+/** Not the SKIP the other suites share: a missing core fails here, loudly. */
 const SKIP = !existsSync(BIN)
   ? `electron not installed at ${BIN} -- run npm install`
   : !existsSync(join(HERE, 'app', 'index.html'))
@@ -194,15 +194,15 @@ test('§0.5 E7: the ✕ closes the window THROUGH the §1.6 handshake', { skip: 
      skipped under CAIRN_HEADLESS so this probe could isolate the click.
 
      `viaHandshake` is reported from the QUIT CALLBACK, so it means the whole
-     path ran: ✕ -> win.close() -> app::begin_close -> nc://flush-and-close ->
-     the REAL frontend's flushAndClose() -> confirm_close(true) -> flush_prefs
-     -> AppCtx::quit -> app.exit(0). A window destroyed by any other route
+     path ran: ✕ -> win.close() -> beginClose -> nc://flush-and-close ->
+     the REAL frontend's flushAndClose() -> confirm_close(true) -> state.json
+     -> the quit callback -> app.exit(0). A window destroyed by any other route
      reports `false` and fails here, which is exactly the `destroy()` regression
      dl_03/dl_04/dl_28 exist to prevent. */
   assert.equal(
     closed.viaHandshake,
     true,
-    'the ✕ did not reach app::begin_close -- it closed the window some other way'
+    'the ✕ did not reach beginClose -- it closed the window some other way'
   )
 })
 

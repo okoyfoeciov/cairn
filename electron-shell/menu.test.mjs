@@ -33,7 +33,7 @@
  * `afterRealBlur:false, afterSyntheticBlur:false`.
  *
  * Run: node --test electron-shell/menu.test.mjs
- * (needs a display connection and `electron-shell/cairn.node`)
+ * (needs a display connection, and the core and the page built)
  */
 
 import assert from 'node:assert/strict'
@@ -53,8 +53,8 @@ const APP = join(HERE, 'app-main.mjs')
 
 const SKIP = !existsSync(BIN)
   ? 'no electron binary; run npm ci'
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node; run npm run electron:native'
+  : !existsSync(join(HERE, 'core', 'client.mjs'))
+    ? 'no core; run node electron-shell/build-core.mjs'
     : !existsSync(join(HERE, 'app', 'index.html'))
       ? 'no bundle; run node electron-shell/build-app.mjs'
       : NO_DISPLAY

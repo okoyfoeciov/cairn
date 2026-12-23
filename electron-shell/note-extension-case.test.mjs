@@ -1,7 +1,7 @@
 /**
  * F53 -- a note whose extension is not
- * a lowercase `.md` (`Foo.MD`, `x.Md`) through the REAL encoder (`tree.rs`),
- * the REAL decoder (`src/treeblob.ts`) and the REAL commands, over the addon.
+ * a lowercase `.md` (`Foo.MD`, `x.Md`) through the REAL encoder (the core's
+ * `tree.ts`), the REAL decoder (`src/treeblob.ts`) and the REAL commands.
  *
  * Such a file is a note: the scanner admits `.md` in any ASCII case, and so
  * does Obsidian (its `extension` is the suffix lowercased).  The blob carries
@@ -12,7 +12,7 @@
  * row removed the other file.
  *
  * Run: node --test electron-shell/note-extension-case.test.mjs
- * (`electron-shell/cairn.node` must exist: node electron-shell/build-native.mjs)
+ * (`electron-shell/core` must be built: node electron-shell/build-core.mjs)
  */
 
 import assert from 'node:assert/strict'

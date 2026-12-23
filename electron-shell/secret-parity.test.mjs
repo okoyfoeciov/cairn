@@ -2,7 +2,7 @@
  * F24 -- the search backend and the secret
  * viewer agree on which notes are secret, over the SAME BYTES.
  *
- * The viewer decides on the editor's text: `read_note` (Rust strips one BOM
+ * The viewer decides on the editor's text: `read_note` (the core strips one BOM
  * and makes CRLF LF), `decodeNote`, then CodeMirror's line split.  The
  * backend decides on the raw file, for the search exclusion and the tree
  * mark.  Where the two disagree, a note the app shows as a masked credentials
@@ -15,7 +15,8 @@
  *   - a secret note's token reaches neither a search batch nor
  *     `search_expand`, and an ordinary note's token reaches both.
  *
- * Headless: needs only `electron-shell/cairn.node`.  No real secret is used.
+ * Headless: needs only `electron-shell/core` (node electron-shell/build-core.mjs).
+ * No real secret is used.
  *
  * Run: node --test electron-shell/secret-parity.test.mjs
  */

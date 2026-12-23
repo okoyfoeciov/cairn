@@ -1,10 +1,10 @@
 /**
  * F18/F39 -- the note frame's edge cases,
- * through the REAL Rust encoder (`read_note` / `write_note` over the addon)
+ * through the core's REAL encoder (`read_note` / `write_note`)
  * and the REAL `decodeNote`.  A frontend test cannot build a valid frame
  * without restating its layout (CONTRACT §2.2), so these live here.
  *
- *   1. A U+FEFF AFTER THE STRIPPED BOM IS CONTENT.  Rust strips ONE leading
+ *   1. A U+FEFF AFTER THE STRIPPED BOM IS CONTENT.  The core strips ONE leading
  *      BOM and records it in `flags`; a second one is text, and must survive
  *      the decode and a save byte for byte.
  *   2. WHAT A SAVE DOES TO A LONE CR, pinned through the whole pipeline
@@ -13,7 +13,7 @@
  *      (Obsidian's too) reads a lone `\r` as a line break.  The test exists so
  *      that changing it, e.g. with a `lineSeparator` facet, is deliberate.
  *
- * Headless: needs only `electron-shell/cairn.node`.
+ * Headless: needs only `electron-shell/core` (node electron-shell/build-core.mjs).
  *
  * Run: node --test electron-shell/note-frame-edges.test.mjs
  */
@@ -102,7 +102,7 @@ test('a save writes a lone CR back as a line ending (documented, as in Obsidian)
     return doc.toString() + 'X'
   }
   const r = decodeNote(await cmd.read_note({ path: 'lonecr.md' }))
-  assert.equal(r.text, 'alpha\rbeta\ngamma\n', 'Rust keeps the lone CR')
+  assert.equal(r.text, 'alpha\rbeta\ngamma\n', 'the core keeps the lone CR')
   assert.equal(EditorState.create({ doc: r.text }).doc.lines, 4, 'CodeMirror breaks the line there')
   assert.equal((await save('lonecr.md', viaEditor)).toString(), 'alpha\nbeta\ngamma\nX')
   assert.equal((await save('crlf-lonecr.md', viaEditor)).toString(), 'a\r\nb\r\nc\r\nX')

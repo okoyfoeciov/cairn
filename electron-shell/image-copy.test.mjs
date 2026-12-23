@@ -24,7 +24,7 @@
  * CAIRN_STATE_DIR, and kills only the PID it started.
  *
  * Run: node --test electron-shell/image-copy.test.mjs
- * (needs a display connection, `electron-shell/cairn.node` and the bundle)
+ * (needs a display connection, and the core and the page built)
  */
 
 import assert from 'node:assert/strict'

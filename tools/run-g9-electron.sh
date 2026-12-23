@@ -46,8 +46,8 @@ command -v node >/dev/null || { echo "node not found" >&2; exit 2; }
 # The addon first: §8.2 step 5 put the real Rust core behind this shell and
 # `app-main.mjs` refuses to start without `electron-shell/cairn.node`.  ~30 s
 # from cold, ~0 warm.
-echo "== building the native addon =="
-node electron-shell/build-native.mjs
+echo "== building the vault core =="
+node electron-shell/build-core.mjs
 
 echo "== building the frontend bundle =="
 node electron-shell/build-app.mjs

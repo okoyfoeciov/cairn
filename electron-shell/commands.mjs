@@ -58,7 +58,7 @@ const NO_GESTURE = 'Cairn opens a link only right after a click or a key press.'
 
 /** Command 22 (§0.38 E85, §0.62 E115). Open a url a NOTE contains, in the OS's own
     handler. Shell-implemented for command 1's reason: `shell.openExternal` is
-    Electron's, and the Rust core has no business launching a browser.
+    Electron's, and the core has no business launching a browser.
 
     THE ALLOWLIST IS HERE AND NOWHERE ELSE, and it is a Cairn decision rather
     than a transcription -- Obsidian normalises with `new URL(e).toString()`
