@@ -26,10 +26,10 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | B1 | Tree crosses the boundary once, as **TreeBlob v1** raw bytes | §3.1 |
 | B2 | The 24-byte self-describing note frame; one copy in the core and one in the page | §2 |
 | B3 | `write_note` takes typed args, not headers; `flags` carries CRLF/BOM, never `eol` | §1.3, §2.3 |
-| B4 | The core's own line engine ships; 4 threads per query, no persistent pool | §4.1 |
+| B4 | The core's own line engine ships; 4 threads, which end when no search comes | §4.1 |
 | B5 | `VaultSnapshot` built lazily, cached, epoch-invalidated | §4.2 |
 | B6 | One command table (§1.3); `VaultError` everywhere; `src/ipc.ts` is owner 02's seam | §1.1, §1.3 |
-| B7 | `panic = "unwind"`, `opt-level = "s"` | §6.2 |
+| B7 | An error in the core never costs the page its unsaved text | §6.2 |
 | B8 | Code block: `margin: 0`, `padding: 0 16px`, 14px/21px, `nc-cb*`; no overhang | §5.3 |
 | B9 | Tree box model: `--cx0`/`--tx0`/`--gx0`/`--row-indent` (corrected by E96/E97) | §5.2 |
 | B10 | macOS chrome: `frame:false` + `titleBarStyle:'hidden'` + `trafficLightPosition {19,12}` | §5.6 |
@@ -40,7 +40,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | B18 | `confirm_close` + `nc://flush-and-close`; the watchdog is for a hung disk only | §1.6 |
 | B19 | Expansion is frontend-owned, keyed on the vault-relative path | §3.4 |
 | B20 | spec-05's engine and search policy are normative | §4.1, §4.4 |
-| B21 | `panic = "unwind"` | §6.2 |
+| B21 | The same rule as B7 | §6.2 |
 | M22 | The frontend build: esbuild, `iife`, `chrome142`, CSS inlined — `electron-shell/build-app.mjs` | §6.3 |
 | M23 | A **source** rule: no `src/` import of `@codemirror/language` / `@lezer/*` (they are in the bundle transitively) | §6.3 |
 | M24 | The core has no manifest of its own: it imports Node's own modules and nothing else | §6.2 |
@@ -49,7 +49,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | M27 | `MAX_NOTE_BYTES = 8 MiB`, `TooLarge` | §7.3 case 15 |
 | M28 | Four sort orders, wire `u8`; no created-time, no `ctime` | §1.5, §3.2 |
 | M29 | Search policy resolved (0 ms filenames, 90 ms content, caps) | §4.4 |
-| M30 | Vault switch order, both sides; the `Vault` is taken out before it is dropped | §4.3 |
+| M30 | Vault switch order, both sides; the old vault is left before the new one is read | §4.3 |
 | M31 | **Removed** — the nav toolbar | §0.12 E14 |
 | M32 | `tokens.css` is the only declaration site | §5.1 |
 | M33 | The editor surface and heading rules live in `editor.css`, owner 03 | §5.3, §5.4 |
@@ -69,7 +69,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | M47 | The search engine and policy | §4.1, §4.4 |
 | M48 | `VaultSnapshot` lazily built | §4.2 |
 | M49 | TreeBlob v1, one crossing | §3.1 |
-| M50 | `panic = "unwind"`, `opt-level = "s"` | §6.2 |
+| M50 | The same rule as B7 | §6.2 |
 | M51 | The core owns normalise/denormalise, never the caller | §2.1, §2.4 |
 | M52 | `validate_name` (create/rename) and `validate_rel_for_lookup` (resolution) are different functions | §7.3 case 11 |
 | M53 | Four sort orders; no `ctime` | §1.5 |
@@ -121,7 +121,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | Z5 | The dirty-delete guard, and `settleWrites()` awaited twice | §7.3 case 3 |
 | Z6 | `layers.scrollers` counts RENDERED boxes: computed overflow **and** `getClientRects().length > 0` | §5.12.4 |
 | Z7 | The modal consumes the real token names; no aliases | §1.6.1 |
-| Z8 | The macOS trash goes through `NSFileManager`, never through Finder | §7.3.1 |
+| Z8 | The macOS trash goes through Electron's `shell.trashItem`, never through Finder | §7.3.1 |
 | E1 | Product name Cairn; identifier `com.cairn.app`; never infer identity from a path | §9 E1 |
 | E2 | **Removed** — macOS-only for v1; lifted by E6 | §9 E2 |
 | E3 | **Removed** — the WebKit single-surface lever; deleted with the engine | §9 E3 |
@@ -167,7 +167,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | E42 | `--inline-title-space-after` 12.944; first line top 116.0096 | §0.22.4 |
 | E43 | **Removed** — the G10 verdict; the capture lessons survive | §0.22.8 |
 | E44 | The active row is the hover value, as an inset rounded rect; `--row-h` is measured | §0.22.6 |
-| E45 | The watcher judges a replayed event by ctime, not mtime, and `full_rescan` is for `Any`/`Other` | §0.22.7 |
+| E45 | The watcher judges a replayed event by ctime, not mtime, and `fullRescan` is for events that do not say what changed | §0.22.7 |
 | E46 | Obsidian runs live preview on a CM5 mode; no `@lezer/markdown` | §0.23.1 |
 | E47 | The construct set and the three-scope reveal rule | §0.23.2, §5.4.4 |
 | E48 | The reveal is gated on focus; `app-main.mjs` takes focus with three calls | §0.23.3 |
@@ -622,10 +622,11 @@ its latency window, so a write from before the stream started arrives after it, 
 from a live external edit. **It reads ctime, not mtime, and that is the design:** mtime is
 caller-controlled (`rsync -t`, `cp -p`, `tar -x`, a backup restore all set it backwards), so an
 mtime guard swallows exactly the file a user just restored; ctime cannot be set by any API. A
-vanished path is never guarded — a deletion must always propagate. `full_rescan` is reserved for
-`Any`/`Other` events, NOT `path == root`: FSEvents reports the watched directory itself whenever a
-child is added or removed, so the old rule cost a whole-tree rescan for every note created in the
-vault root.
+vanished path is never guarded — a deletion must always propagate. `fullRescan` is for events that
+do not say what changed: 1,024 in one turn, one without a name, one about the watched folder itself,
+and on macOS one about a folder that is already known, because events below it may have been
+dropped. The watcher then lists every folder again, and the core looks at the open note by itself,
+so its new text is not missed.
 
 #### §0.22.8 — Packaging scope, and two capture rules
 
@@ -3419,7 +3420,7 @@ note, below, is the one path it keeps for the page: the note, book or attachment
 |---|---|---|---|
 | `nc://vault-opened` | `VaultInfo` | after any successful `open_vault`, including the startup one | chrome, tree, search |
 | `nc://tree-changed` | `{ epoch: number }` | one per watcher flush, ≥150 ms apart, ≤750 ms of accumulation | tree, search |
-| `nc://vault-lost` | `{ path: string }` | the vault root was deleted, renamed or unmounted | chrome — §7.3 case 8 |
+| `nc://vault-lost` | `{ path: string }` | the vault root was deleted, renamed or unmounted, or its disk does not answer; then it can also be a vault that was only being opened | chrome — §7.3 case 8 |
 | `nc://watch-degraded` | `{ reason: "watch-limit" \| "watch-error", hint: string }` | at most once per vault | chrome — draws the `.watch-degraded` banner (§0.12 E14) |
 | `nc://note-external-change` | `{ path, mtimeMs, size }` | only for the open note, and only when it is a note: content hits are `.md`-only and so is the check after a flood, so an open book or attachment never gets one (§0.59 E112) | editor |
 | `nc://flush-and-close` | `{ deadlineMs: 2000 }` | a close/quit was intercepted; the frontend must flush | editor |
@@ -3590,13 +3591,14 @@ one is `notFound`), and it ignores `UiPatch.win`, which nothing sends.
 ```
 user hits ⌘Q / clicks the ✕
   ├ shell  win.on('close') and app.quit() both reach the core's beginClose; the close is prevented
-  ├ core   arm a 2000 ms watchdog, send nc://flush-and-close { deadlineMs: 2000 }
+  ├ core   arm the watchdog, send nc://flush-and-close { deadlineMs: 2000 }
   ├ JS     cancel both autosave timers; await flushNow("close")
   │          ├ resolved -> confirm_close(true)
   │          └ REJECTED -> confirm_close(false, "<VaultError.kind>") and show the modal
-  ├ core   confirm_close(true)  -> flush state.json, then close for real
+  ├ core   confirm_close(true), nothing being written  -> flush state.json, then close for real
+  ├ core   confirm_close(true), a change still running -> wait for it, at most 15 s, then ask the page again
   ├ core   confirm_close(false) -> DISARM the watchdog, cancel the close, the window stays open
-  └ core   watchdog fires with no answer at all -> flush state.json, close anyway
+  └ core   watchdog: no answer, and nothing written for 2000 ms, or 15 s in all -> flush state.json, close anyway
 ```
 
 **The watchdog exists for a hung disk, not for a refused write.** A flush that *rejects* —
@@ -3607,8 +3609,11 @@ user hits ⌘Q / clicks the ✕
 > `[ Keep editing ]  [ Discard changes and quit ]`
 
 `Keep editing` is the default and is focused on open. `Discard changes and quit` re-invokes
-`confirm_close(true)`. Only a flush that has not *returned at all* after 2,000 ms may fall through
-to the watchdog, and that path logs what it is discarding. Sequencing is fixed: **editor buffer
+`confirm_close(true)`; it is a yes that nobody asked for, so the page is not asked again after it.
+Only a flush that has not *returned at all* may fall through to the watchdog, and that path logs what
+it is discarding. **The 2,000 ms count from the last change that began or ended**, because a slow save
+is not a hung one; 15 s is the end in any case. **Only the newest counts:** a later click on the ✕ or a
+later answer takes the place of the one before. Sequencing is fixed: **editor buffer
 first, `state.json` second.**
 
 **The measured facts behind that drawing** (E32, E33), all of them exercised by
@@ -3995,9 +4000,12 @@ edit made in that window) and too short (a busy machine delivers later).
 interface SelfWrite { abs: string; left: { mtimeNs: bigint; size: bigint } | undefined; deadline: number }
 ```
 
-Recorded from **post-operation** metadata, capped at 8 entries, matched exactly on
-`(abs, mtime_ns, len)` and removed on match. `deadline` (now + 5 s) is garbage collection only and
-is **never** the reason an event is dropped. Per-operation rules, all normative:
+Recorded from **post-operation** metadata, capped at 64 entries, matched exactly on
+`(abs, mtime_ns, len)`. **An entry stays after a match**, because one save raises several events, all
+with the same fingerprint. The entries of a path go when the path has gone or come back since: a note
+moved out of the vault and back has its old time and size, and would pass for our own save.
+`deadline` (now + 5 s) is garbage collection only, and only for an entry the disk has moved on from;
+it is **never** the reason an event is dropped. Per-operation rules, all normative:
 
 | Operation | Fingerprint(s) recorded |
 |---|---|
@@ -4007,9 +4015,9 @@ is **never** the reason an event is dropped. Per-operation rules, all normative:
 | `rename_entry` | **two** entries — `(old_abs, gone)` with the delete rule, **and** `(new_abs, post_mtime_ns, post_len)` |
 | `move_entry` | the same two-entry rule as `rename_entry` (a cross-directory rename) |
 
-The watcher's unit of repair is a **directory**, never a file: rename events are the least reliable
-part of every notification API, and re-reading the containing directory is ~30 µs and correct for
-every event kind including ones nobody has seen.
+The watcher's unit of repair is the **whole tree**, never a file: rename events are the least reliable
+part of every notification API. Every flush walks the vault again, about 20 ms for 5,000 notes on the
+core's own thread, and that is correct for every event kind including ones nobody has seen.
 
 **A node's mtime is updated on every content hit, unconditionally** (M69). Updating it only when the
 sort is time-based is STRUCK: the stat is already being done for the fingerprint check, so it is
@@ -4048,12 +4056,17 @@ product defect, not a limitation. What it costs is §6.5's G4.
 
 Two amendments, both normative:
 
-1. **Threads: 4, not 8, and spawned per query — no persistent pool** (M40). 8 threads regressed
-   **31%** against 4 on this 8-core machine (32 ms → 42 ms). Thread creation is ~60 µs each — 0.4%
-   of a search — and a permanent pool would hold 4 threads plus 4 × 64 KB of line buffers at rest
-   for a feature used for seconds per session. `const SEARCH_THREADS: usize = 4;`
-2. **`REGEX_DFA_SIZE_LIMIT` is 1 MiB** (not 4 MiB): at 4 MiB × 4 workers the lazy-DFA cache alone
-   would be a 16 MB worst case. `REGEX_SIZE_LIMIT` stays 1 MiB.
+1. **Threads: 4, not 8, and none for ever** (M40). 8 threads regressed **31%** against 4 on an
+   8-core machine. The four are started by a search, while it waits for the next key, and end 30 s
+   after the last one: starting them takes about 65 ms in Electron's node, more than a search, so
+   not once per query; and the text of the notes stays in the memory of a thread, so not for the
+   whole session. One more thread opens a result, so that this never waits for a search. It is kept
+   10 minutes, because a list can be read for long. A search that is over stops its threads; one
+   that has not stopped after 500 ms waits for a disk, and is left behind.
+2. **A pattern has a size limit, and so has what is remembered about it.** A query over 65,536
+   characters, or a pattern that compiles to more than 32,768 steps, is refused with an error. A thread
+   remembers at most 262,144 table cells for one pattern and then starts again. So an odd pattern is
+   refused or slow, and never takes the memory or the core's thread.
 
 The engine has no dependency. Its tables of Unicode properties come from the JavaScript engine
 itself, so the Unicode version is V8's.
@@ -4128,12 +4141,13 @@ single view. Destroying the editor before the flush is STRUCK.
 
 **Core, inside `open_vault`:**
 
-```rust
-let old = { write(&state.vault).take() };   // take it OUT, then release the guard
-{ *lock(&state.open_note) = None; }
-state.search_cancel_all();                   // X15 — NOT a generation bump; see below
-drop(old);                                   // watcher dropped -> thread joined -> arena freed
-#[cfg(target_os = "linux")] unsafe { libc::malloc_trim(0); }
+```
+1. write state.json if it is waiting         what the page just said about the old vault
+2. resolve the new root                      not there -> an error, and the old vault STAYS OPEN
+3. leave the old vault                       no vault, no open note, no fingerprints; cancelAll();
+                                             close its watcher
+4. walk the new vault, start its watcher     currentVault() answers "loading" meanwhile
+5. make it the last vault in state.json; send nc://vault-opened
 ```
 
 **The search generation has exactly one writer (X15).** Normative:
@@ -4151,9 +4165,9 @@ drop(old);                                   // watcher dropped -> thread joined
 - A counter owned by the core is STRUCK; the core's field is the last-seen-generation record
   described here.
 
-Dropping a `Vault` joins the watcher thread, and the watcher thread takes the vault write lock, so
-"`*guard = None;` … never build-then-swap" is STRUCK and is a **deadlock**: take the `Vault` out
-first, release the guard, then drop it.
+Step 3 asks nothing of the old vault's disk, which may be dead. It comes before step 4 as a whole, so
+no event, save or result of the old vault can reach the new one. There is no lock: one thread runs one
+command at a time (§8.5), so no command ever sees half a switch.
 
 ### 4.4 Search policy (M29, M64)
 
@@ -4177,7 +4191,7 @@ The core's constants are in `search.ts`, `search-job.ts`, `search-file.ts` and `
 page's (`src/search.ts`). There is no constant for the filenames' 0 ms: nothing waits.
 
 ```ts
-SEARCH_THREADS          = 4        // spawned per query, no pool
+SEARCH_THREADS          = 4        // §4.1: kept 30 s after the last search
 MAX_TOKENS              = 8
 MAX_FILES               = 200
 MAX_TOTAL_MATCHES       = 1000
@@ -4188,8 +4202,9 @@ MAX_RANGES_PER_LINE     = 8
 SNIPPET_WINDOW_CHARS    = 260
 CHUNK                   = 32
 MAX_LINE_BYTES          = 1 << 16  // a note with a line this long is skipped
-REGEX_SIZE_LIMIT        = 1 << 20
-REGEX_DFA_SIZE_LIMIT    = 1 << 20
+MAX_LENGTH              = 1 << 16  // of a query
+MAX_STEPS               = 1 << 15  // of a compiled pattern (regex-program.ts)
+MAX_SIZE                = 1 << 18  // cells of the table of a pattern (regex-table.ts)
 BATCH_FLUSH_MS          = 16
 BATCH_MAX_GROUPS        = 8
 BATCH_MAX_BYTES         = 6000
@@ -4781,7 +4796,7 @@ the dev binary logs Electron's "Insecure Content-Security-Policy" warning once p
 
 #### §6.1.1 — DELETED (the Tauri CSP/nonce machinery; this shell ships no CSP — §6.1).
 
-### 6.2 `Cargo.toml` and `[profile.release]`
+### 6.2 The core's build, and its errors
 
 **The core has no manifest and no dependency of its own.** `core-ts/src/` imports Node's own modules
 and nothing else (the wire types come from `src/ipc-types.ts`, types only). `core-ts/tsconfig.json`
@@ -4794,19 +4809,12 @@ search thread — one file per thread, because each thread starts from its own f
 renamed into place, so a Cairn that runs from the checkout never finds one missing or half written
 (`core-rebuild.test.mjs`).
 
-`[profile.release]`: `opt-level = "s"` (decided by G4, the search budget, not by memory; `memchr` is
-pinned at 3), `lto = "fat"`, `codegen-units = 1`, **`panic = "unwind"` (NOT `abort`)**, `strip =
-"symbols"`, `incremental = false`, `overflow-checks = false`, `debug = false`.
-
-**Why `unwind`, and it is a data-loss argument rather than a memory one.** Unwind tables are
-demand-paged and cost `phys_footprint` nothing unless a panic actually unwinds. With `unwind`, a
-panic inside a command kills that one task, the promise rejects, the window stays up, and the user's
-unsaved text — which lives in the webview — is still there and still savable. With `abort`, one bad
-index or one poisoned lock destroys the whole dirty CodeMirror buffer, and `cargo test --release`
-becomes impossible. The obligation is enforced, not hoped for:
-`#![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]` in `fsops.rs`,
-`tree.rs`, `scan.rs`, `watcher.rs`, `search.rs` and `prefs.rs`, with `#[allow]` on the handful of
-provably-infallible sites. **Gate G7.**
+**An error in the core never costs the page its text, and that is a data-loss argument.** A command
+that throws rejects its own promise, and the next command runs. An error outside a command, in a timer
+or a watcher's callback, is logged and the thread goes on (`worker.ts`). A thread that dies answers
+every call with an error instead of leaving it to wait ("when the thread dies, no call waits for ever,
+and the app can still close", `client.test.ts`). In all three the window stays up, and the user's
+unsaved text, which lives in the page, is still there.
 
 ### 6.3 The frontend build (M22, M23)
 
@@ -4954,24 +4962,25 @@ is involved. Wall-clock timings move **up to ±17% run to run**.
 
 | # | Gate | Threshold |
 |---|---|---|
-| G1 | `size_of::<Node>() == 24` | compile-time assert |
-| G2 | Arena, 5,000-note fixture | ≤ 768 KiB (**measured 448 KiB**) |
 | G3 | Cold walk of the fixture | ≤ 50 ms (**measured 20 ms**, node and Electron's node; `core-ts/tests/scan.test.ts`) |
 | G4 | Full-text scan, 4 threads, 10 MB corpus | ≤ 65 ms (**slowest query measured: 26 ms in node, 34 ms in Electron's node**); the gate corpus is the 10 MB one, the 25 MB one is informational. `core-ts/tests/search.test.ts`, only when `CAIRN_VAULT_10MB` names a vault made by `tools/gen-vault.sh` |
-| G7 | No `unwrap` / `expect` / `indexing_slicing` in the six modules named in §6.2 | 0 |
 | G8 | The vault holds only what the user put there: a whole session — create, write, rename, delete, a `state.json` flush, an external edit under a live watcher — leaves exactly the user's notes and folders; command 9 writes notes only; the preview writes nothing | 0 stray files and 0 temps, `state.json` outside the vault (§7.3 case 1; `dataloss.test.ts` "a whole session leaves exactly the user's notes"); command 9 refuses a non-note on both branches (`core.test.ts` "a file that is no note is neither read nor written as one", `native.test.mjs` command 30); the preview writes nothing (`electron-shell/preview.test.mjs` "the preview wrote nothing into the vault") |
 | G9 | `./tools/run-g9-electron.sh` → `report.ok` | **0 failures, 0 skips**, both folded into `ok` (§5.11); evaluated only on a plain `--pixeltest` run at 1920 × 964, and quote it with its dpr |
 | G-RT | The §2.4 round-trip invariant, all 7 cases | byte-identical |
 | G-PIN | `npm run verify:electron-pin`: the declared version, the lockfile's, its hash and the installed binary | `electron` 39.8.3 with `Chrome/142.0.7444.265`, Obsidian's own build |
 
-**`cargo clippy --all-targets -- -D warnings` is clean.**
+**`npm run typecheck` is clean**, for the page and for the core, **and the core's tests pass both in
+node and in Electron's node** (`ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron --test
+core-ts/tests/*.test.ts`), which is the engine that ships.
 
-**Deleted gates, listed once so the numbers are not reassembled:** G5a / G5a′ / G5b / G5c / G5d /
-G5e (the memory position and the WebKit compositing census — G5a retired by user ruling, the rest
-deleted or unevaluable with the engine), both build-size gates (§0.19 E26, §0.47 E95), G-CSP (this
-shell has no CSP, §6.1) and G6 (cold start, measured on Tauri and **never re-measured on Electron**,
-so it is not enforced). **G10** — pixel-identity against a live Obsidian — was removed with its
-tooling. **G9 is not macOS-only any more**: it runs on Debian and on macOS.
+**Deleted gates, listed once so the numbers are not reassembled:** G1 and G2 (the size of a tree
+node and of all of them) and G7 (calls that could end the process), which were about the language of
+an earlier core; G5a / G5a′ / G5b / G5c / G5d / G5e (the memory position and the WebKit compositing
+census — G5a retired by user ruling, the rest deleted or unevaluable with the engine), both
+build-size gates (§0.19 E26, §0.47 E95), G-CSP (this shell has no CSP, §6.1) and G6 (cold start,
+measured on Tauri and **never re-measured on Electron**, so it is not enforced). **G10** —
+pixel-identity against a live Obsidian — was removed with its tooling. **G9 is not macOS-only any
+more**: it runs on Debian and on macOS.
 
 ## 7. Data-loss rules
 
@@ -4990,23 +4999,30 @@ tooling. **G9 is not macOS-only any more**: it runs on Debian and on macOS.
    1  conflict check: if baseMtimeMs is present and disk mtime != it -> Conflict{diskMtimeMs}
    1b if create == false and the destination does not exist         -> NotFound       [B17]
    1c if create == true  and the destination DOES exist             -> AlreadyExists  [X16]
-   2  denormalise(text, flags) in the CORE                                          [M51]
+   2  denormalise(text, flags) in the CORE; more than 8 MiB of it   -> TooLarge       [M51]
    3  tmp = dir/".<name>.tmp-<pid>-<counter>"      (leading '.', same directory)
       — the ONE temp-name helper; every temp file in the app comes from it, §7.3 cases 1 and 10
-   4  OpenOptions: write, create_new, mode 0o600
-   5  write_all
-   6  file.sync_data()
+   4  open tmp: write, create, exclusive, mode 0o600
+   4b copy the old note's extended attributes and ACL to tmp; a failure is logged and ends nothing
+   5  write all of it
+   6  fdatasync
    7  restore the destination's prior mode if it existed, else a flat 0o644
-   8  drop(file); fs::rename(tmp, abs)
-   8b #[cfg(linux)] File::open(parent_dir)?.sync_all()                              [M66]
-   9  metadata(abs) -> mtimeMs, len
-   10 record the SelfWrite fingerprint BEFORE returning                              [§3.5]
-   11 on any error after step 4: let _ = fs::remove_file(&tmp)
+   7b lstat(tmp) -> mtimeMs, len, for the answer
+   7c look at the destination AGAIN: gone -> NotFound; there after all, with create -> AlreadyExists;
+      not the same file as in step 1, or changed -> Conflict{diskMtimeMs}
+   7d record the SelfWrite fingerprint                                                [§3.5]
+   8  rename(tmp, abs)
+   8b Linux: fsync the folder; the save has landed, so a failure here is not an error [M66]
+   11 on any error between step 4 and step 8: delete tmp
    ```
    `baseMtimeMs` is `number | null` on the wire, and the core's thread refuses `undefined`, which is
    what a dropped field arrives as. Step 7 uses a flat `0o644` for a new note — what most editors
-   do. Step 8b closes M66: without it the flush in step 6 is half a durability guarantee, because on
-   ext4 the rename is durable only when the journal commits.
+   do. Step 7b looks at tmp and not at the note: after the rename that could be another program's file,
+   and the editor would take its time as its own base and overwrite it. Step 7c is there because steps
+   4 to 7 take milliseconds, in which another program can save, delete or create the note; with
+   `baseMtimeMs: null` ("Keep mine") only its absence counts. Step 7d is before the rename because the
+   event for that can arrive at once. Step 8b closes M66: without it the flush in step 6 is half a
+   durability guarantee, because on ext4 the rename is durable only when the journal commits.
 3. **Nothing is ever silently overwritten and nothing is ever silently discarded.** Every path below
    resolves to one of: write, refuse-and-tell, or prompt. There is no fourth outcome.
 
@@ -5038,14 +5054,14 @@ applies only to temps whose PID **is** live (another instance may be mid-write).
 is STRUCK, because crash debris created minutes before the next launch survived it — and in a synced
 vault it would already have been replicated to every other device.
 
-**2 — Quit / window close with a dirty buffer.**
-*Invariant:* no quit discards unsaved text without either writing it or telling the user exactly what
-would be lost. *Mechanism:* §1.6's handshake. A **rejecting** flush cancels the close and shows the
-modal; only a flush that has not returned after 2,000 ms falls through to the watchdog, and that path
-logs what it discarded. *Test:* (a) type, ⌘Q, assert the file contains the typed text before the
-process exits; (b) make the destination unwritable (`chmod 000` the parent), type, ⌘Q, assert the
-window is **still open** and the modal is showing; (c) hang the write behind a 10 s sleep injected in
-test builds, ⌘Q, assert the app exits at ~2 s and logs the discard.
+**2 — Quit / window close with a dirty buffer.** *Invariant:* no quit discards unsaved text without
+either writing it or telling the user exactly what would be lost. *Mechanism:* §1.6's handshake. A
+**rejecting** flush cancels the close and shows the modal; only a flush that does not return falls
+through to the watchdog, and that path logs what it discarded. *Test:* (a) type, ⌘Q, assert the file
+contains the typed text before the process exits; (b) make the destination unwritable (`chmod 000`
+the parent), type, ⌘Q, assert the window is **still open** and the modal is showing; (c) withhold
+the page's answer, ⌘Q, assert the app exits at ~2 s and logs the discard; (d) hang a write, ⌘Q,
+assert the app exits at the hard cap and not before.
 
 **3 — Delete the open note while dirty (B17).**
 *Invariant:* the trashed file is never resurrected, and the buffer is never dropped without a prompt.
@@ -5121,12 +5137,13 @@ from disk*. If the buffer is **clean** when `nc://note-external-change` arrives,
 reloads. *Test:* open a note, edit it from a shell, type in the app; assert exactly one `conflict`,
 assert the disk file still holds the shell's content, assert no write occurred.
 
-**8 — The vault root is deleted, renamed or unmounted (M57).**
-*Invariant:* the app never autosaves into a path whose root is gone, and never draws a vault that no
-longer exists. *Mechanism:* the core emits `nc://vault-lost { path }`, drops the vault, and does
-**not** rescan. The frontend MUST: stop autosave, mark the buffer read-only with a banner, freeze the
-tree, and offer `[ Re-open ] [ Switch vault… ]`. *Test:* open a vault on a removable volume, eject
-it; assert the banner, assert zero writes afterwards.
+**8 — The vault root is deleted, renamed or unmounted (M57).** *Invariant:* the app never autosaves
+into a path whose root is gone, and never draws a vault that no longer exists. *Mechanism:* the core
+emits `nc://vault-lost { path }`, drops the vault, and does **not** rescan. It does the same when
+the vault's disk does not answer and the user turns to another vault (§8.5); a save that waits for
+that disk is then refused, so the page keeps its text. The frontend MUST: stop autosave, mark the
+buffer read-only with a banner, freeze the tree, and offer `[ Re-open ] [ Switch vault… ]`. *Test:*
+open a vault on a removable volume, eject it; assert the banner, assert zero writes afterwards.
 
 **9 — The vault lives on iCloud Drive / Dropbox / Syncthing.** *Invariant:* the app's own writes
 never produce a sync conflict of the app's making, and a sync client's writes are treated exactly
@@ -5148,10 +5165,11 @@ note is truncated.
 **10 — Case-insensitive APFS vs case-sensitive Linux.** *Invariant:* a case-only rename never
 destroys the file, and a name that collides only by case is refused rather than silently merged.
 *Mechanism:* on rename, if the destination exists **and** they are the same file (compare
-`dev`+`ino`), it is a case-only rename: perform it as `old → dir/".<name>.tmp-<pid>-<counter>" →
-new` in the same directory, restoring `old` if the second step fails. **The intermediate name comes
-from the same temp-name helper as §7.1 rule 2 step 3** so it is invisible to the scanner (§3.6 skips
-dotfiles), swept by the PID-aware crash sweep, and legal for G8. Otherwise `AlreadyExists`.
+`dev`+`ino`), it is a case-only rename: perform it as `old → dir/".<name>.rn-<pid>-<counter>" →
+new` in the same directory, restoring `old` if the second step fails. **The intermediate name has a
+mark of its own, `.rn-` and not `.tmp-`, because it is the user's note and no debris:** the crash sweep
+never deletes it, and the next open of the vault gives it back a name (`temp-names.ts`). Like a temp it
+is invisible to the scanner (§3.6 skips dotfiles) and legal for G8. Otherwise `AlreadyExists`.
 Collision detection is **case-insensitive on macOS, byte-exact on Linux**, matching the filesystem
 the write will actually hit. **The frontend never auto-renames a user-typed name** — silently
 turning `Ideas` into `Ideas 1` is how people lose track of notes; auto-numbering happens only for
@@ -5258,39 +5276,34 @@ gone would read as a bug). *Test:* shift-select three notes and one of their fol
 folder's confirm swallows its children and that Cancel stops the sequence with the remaining files
 untouched.
 
-#### 7.3.1 The trash backend — `NsFileManager`, pinned, not defaulted (Z8)
+#### 7.3.1 The trash backend — `shell.trashItem` on macOS, never Finder (Z8)
 
-**Normative.** On macOS, `fsops::delete_entry(.., permanent: false, ..)` MUST trash through
-`-[NSFileManager trashItemAtURL:resultingItemURL:error:]`, i.e. a `TrashContext` with
-`DeleteMethod::NsFileManager` explicitly set. It MUST NOT use `trash::delete`'s default context,
-whose macOS default is `Finder` — an Apple Event to another application, from a child process,
-resolved through `PATH`, that nobody chose. Pinning `NsFileManager` removes four things at once: the
-Apple Event, the TCC Automation prompt (which, because the ad-hoc requirement is a bare `cdhash`,
-**returned on every rebuild**, with a Deny turning every later delete into `trashUnavailable`), the
-subprocess, and the bare-name `PATH` lookup — in an app whose stated posture is that `/usr/bin/open`
-is the one spawn and it is absolute.
+**Normative.** On macOS, `delete_entry` with `permanent: false` MUST trash through Electron's
+`shell.trashItem` in the main process, which calls `-[NSFileManager
+trashItemAtURL:resultingItemURL:error:]`. It MUST NOT go through Finder: that is an Apple Event to
+another application, with a TCC Automation prompt that would come back on every rebuild (the ad-hoc
+requirement is a bare `cdhash`), and a Deny there turns every later delete into `trashUnavailable`.
+It MUST NOT start a program either.
 
-**Put Back survives, and that is a measurement rather than an argument.** `trash 5.2.7`'s own
-doc-comment says `NsFileManager` loses Put Back on some systems; measured on macOS (arm64), it does
-not. A throwaway disk image was used so the probe never wrote to the user's real Trash — the real
-Trash held 72 items before and after, checked four times — and `trashItemAtURL:` was observed to
-write the same `ptbL`/`ptbN` records Finder does, keyed by the new name on a collision while `ptbN`
-keeps the original. The real `~/.Trash/.DS_Store` corroborates the format (235 `ptbLustr` / 233
-`ptbNustr` records, all written by Finder). A second independent discriminator: the probe ran to
-completion **with the screen locked and raised no TCC prompt**, which an Apple Event could not have
-done.
+**Put Back survives, and that is a measurement rather than an argument.** `trashItemAtURL:` was
+observed on macOS (arm64) to write the same `ptbL`/`ptbN` records Finder does, keyed by the new name on
+a collision while `ptbN` keeps the original. The probe used a throwaway disk image, so it never wrote
+to the user's real Trash, and ran to completion **with the screen locked and raised no TCC prompt**,
+which an Apple Event could not have done.
 
 **`NSAppleEventsUsageDescription` is correctly ABSENT** from the app's Info.plist rather than missing
-from it: the app is no longer an Apple-Event sender, so the key it lacked is a key it must not need.
+from it: the app sends no Apple Event, so the key it lacks is a key it must not need.
 
-**Regression guard, normative:** `dl_27` MUST keep asserting that `permanent: false` spawns **no**
-subprocess and that a refused trash leaves the note in the vault, byte-unchanged (`NSCocoaErrorDomain`
-513 via a `0555` parent). A silent fallback to `DeleteMethod::Finder` reintroduces all four
-consequences above and is invisible in every other test. On Linux the core has a
-trash of its own (`core-ts/src/trash.ts`, the freedesktop Trash specification 1.0): the home trash, or
-`.Trash/<uid>` or `.Trash-<uid>` at the top of the disk the note is on, with the record written first.
-It starts no program. Its refusals are tested ("a refused trash leaves nothing in the trash either",
-`dataloss.test.ts`; `trash.test.ts`).
+**Regression guard, normative:** a refused trash MUST leave the note in the vault, byte-unchanged,
+and answer `trashUnavailable`; the core waits for the answer, so a save cannot come between. Tests:
+"a delete that the real trash refuses keeps the note, byte for byte" (`trash-refused.test.mjs`, the
+real trash of either system), "on macOS too, a refused trash keeps the note and a late save does not
+bring it back" (`dataloss.test.ts`) and "on macOS the main process moves the entry to the trash"
+(`client.test.ts`). A way back through Finder is invisible in all of them, so it is this paragraph
+that forbids it. On Linux the core has a trash of its own (`core-ts/src/trash.ts`, the freedesktop
+Trash specification 1.0): the home trash, or `.Trash/<uid>` or `.Trash-<uid>` at the top of the disk
+the note is on, with the record written first. It starts no program. Its refusals are tested ("a
+refused trash leaves nothing in the trash either", `dataloss.test.ts`; `trash.test.ts`).
 
 ### 7.4 The tab strip (M56)
 
@@ -5382,8 +5395,10 @@ sanity bound. An in-app rename/move re-keys the frontend's map in the same trans
 
 Written with the same atomic routine as note writes (§7.1 rule 2, minus the conflict check),
 debounced 1,000 ms, and flushed unconditionally in the `confirm_close` path **after** the editor
-buffer. A corrupt or unparseable file is silently replaced with defaults — never an error dialog,
-never a startup failure. The `vaults` map is pruned to the 8 entries in `recents`.
+buffer. A file whose content cannot be used gives the defaults — never an error dialog,
+never a startup failure — **and is kept**: before the first write that would replace it, it is copied
+to `state.json.bad-<seconds>` beside it, and if that fails the write does not happen. One value of the
+wrong type costs that value only. The `vaults` map is pruned to the 8 entries in `recents`.
 
 **The identifier is settled: `com.cairn.app`** (§9 E1), and it decides this path. It is **stable
 because churning it is pointless, not because change is dangerous**: there is no installed base to
@@ -5436,24 +5451,25 @@ below are kept as tombstones because code cites them.
 
 #### §8.4 — DELETED (the Tauri cold start; G6 is not enforced until Electron is measured — §6.5).
 
-### 8.5 Threads and locks (M40)
+### 8.5 Threads (M40)
 
 | Thread | Count | Lifetime |
 |---|---:|---|
-| main | 1 | process |
-| tokio worker | 2 | process |
-| tokio blocking | ≤ **6** | on demand — one slot is held by the search coordinator for the whole duration of a search |
-| vault walker | 1 | per `open_vault`, joined |
-| watcher (notify) + coalescer | 2 | per vault; shut down **by disconnect**, not by a flag |
-| search workers | **4** | **per query only** — no persistent pool (§4.1) |
+| Electron's main thread, with `client.ts` | 1 | process |
+| `cairn-core` | 1 | process; every command, the watcher and `state.json`, one command at a time |
+| `cairn-search` | 4 + 1 | from the first search; ended 30 s, and the one that opens results 10 min, after the last (§4.1) |
+| `/bin/sh`, a child process that asks `df` and `test -d` | ≤ 1 | from the first question about a disk |
 
-Both counts are set on a runtime the **addon builds itself** and hands to napi — which is why `tokio`
-is a direct dependency (§6.2, X8). A runtime we do not construct cannot be tuned, and the blocking
-count is load-bearing.
+**There are no locks.** One command runs to its end before the next one starts, which is what keeps a
+save and a delete of one note apart. What the main process keeps itself is only what must work while
+the core is busy: "loading", and the close handshake (§1.6).
 
-`Vault::drop` order is normative and non-negotiable: **(1) drop `watcher`, (2) `join()` the
-coalescer, (3) drop the arena.** Dropping the `RwLock` guard before the `Vault` is the other half
-(§4.3); either in the wrong order deadlocks.
+**A disk that does not answer must not take the app with it.** A thread in a system call to a dead
+disk cannot be stopped. When a call that needs nothing of the open vault (opening another one, the
+list of vaults) has waited 2 s, the main process asks `df` whether the disk is alive. If it is not, it
+gives the held thread up, sends `nc://vault-lost`, refuses the calls that were meant for that vault,
+and starts a new thread for the rest. The epoch goes on from where it was (§1.4). Quitting works the
+same way: a thread that does not end in 500 ms is not waited for.
 
 ## 9. Escalations — the user's decisions, now recorded
 
