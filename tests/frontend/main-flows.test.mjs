@@ -1027,8 +1027,9 @@ test('a refused EPUB import shows the reason, whatever the kind of the error', a
 /* ═══ a delete still running — what is on screen when it lands is asked again ═ */
 
 /** `X.md` is open and its delete is confirmed and still running: `land(err)`
- *  ends it.  The guard drops the editor's note, as the real one does. */
-async function deletingOpenNote(extra = {}) {
+ *  ends it.  The guard drops the editor's note, as the real one does: whichever
+ *  is open when it ends, so after `guarded` if a test holds it. */
+async function deletingOpenNote(extra = {}, guarded = null) {
   const st = { cur: null, dirty: false, land: null, switchTo: null }
   let hooks
   let release
@@ -1037,7 +1038,7 @@ async function deletingOpenNote(extra = {}) {
     './editor:isDirty': () => st.dirty,
     './editor:openNote': (a) => { st.cur = a[0]; hooks.onPathChanged(a[0]); return Promise.resolve({ ok: true, path: a[0] }) },
     './editor:showEmpty': () => { st.cur = null; st.dirty = false; hooks.onEmpty() },
-    './editor:guardDeleteOfOpenNote': () => { st.cur = null; st.dirty = false; return Promise.resolve('proceed') },
+    './editor:guardDeleteOfOpenNote': async () => { await guarded; st.cur = null; st.dirty = false; return 'proceed' },
     './modal:openModal': (a) => Promise.resolve(a[0].title.startsWith('Delete ') ? 'delete' : 'keep'),
     './ipc:deleteEntry': () => new Promise((res, rej) => { st.land = (err) => (err ? rej(err) : res({})) }),
     './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return new Proxy({}, { get: () => () => undefined }) },
@@ -1050,8 +1051,8 @@ async function deletingOpenNote(extra = {}) {
   await drain()
   booted.got.treeHost.onDeleteRequest('X.md', false)
   await drain()
-  assert.equal(typeof st.land, 'function', 'fixture: the delete never started')
-  assert.equal(st.cur, null, 'fixture: the guard did not run')
+  assert.equal(typeof st.land, guarded === null ? 'function' : 'object', 'fixture: the delete never started, or did not wait')
+  assert.equal(st.cur, guarded === null ? null : 'X.md', 'fixture: the guard did not run, or did not wait')
   return { ...booted, st }
 }
 
@@ -1135,6 +1136,35 @@ test('a vault switch while a delete runs ends the sequence and leaves the new va
     assert.equal(calls.argsOf('openModal').some((a) => a[0].title === 'Delete file'), false,
       `${leg}: the old vault's next file was asked about in the new one`)
   }
+})
+
+test('a vault switch while the guard still writes the open note deletes nothing in the new vault', async () => {
+  let proceed
+  const { calls, tabs, st } = await deletingOpenNote({
+    'tree:getSelection': () => [{ path: 'X.md', isDir: false }, { path: 'Y.md', isDir: false }],
+  }, new Promise((r) => { proceed = r }))
+  await st.switchTo({ lastNote: 'N.md' })
+  assert.equal(tabs.st.path, 'N.md', 'fixture: the new vault did not open its note')
+  calls.clear()
+  proceed()
+  await drain()
+  assert.equal(calls.countOf('deleteEntry'), 0, 'X.md of the new vault was deleted')
+  assert.equal(calls.countOf('openModal'), 0, 'Y.md of the new vault was asked about')
+  // The guard let go of the note that is open now, so its text must not stay up.
+  assert.equal(calls.countOf('showEmpty'), 1, 'text the editor can no longer save stayed on screen')
+  assert.equal(tabs.st.path, null)
+})
+
+test('a vault lost while the guard still writes the open note has its pane emptied', async () => {
+  let proceed
+  const { calls, got, tabs, st } = await deletingOpenNote({}, new Promise((r) => { proceed = r }))
+  got.chromeDeps.onVaultLost('/tmp/A')
+  calls.clear()
+  proceed()
+  await drain()
+  await quietly(async () => { st.land({ kind: 'vaultLost' }); await drain() })
+  assert.equal(calls.countOf('showEmpty'), 1)
+  assert.equal(tabs.st.path, null)
 })
 
 test('a vault switch while the tree is read again after a delete ends the sequence too', async () => {

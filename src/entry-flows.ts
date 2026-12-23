@@ -527,6 +527,16 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
       // anything and the buffer is the only copy of the edits.
       const guard = await guardDeleteOfOpenNote(displayName(path))
       if (guard === 'abort') return 'cancelled'
+      // F56: the guard waits for writes, and perhaps for an answer.  It ends by
+      // letting go of the editor's note, whichever is open by then: a pane left up
+      // would show text of the new vault that can no longer be saved.
+      if (!same()) {
+        if (noteTabPath() === null) {
+          showEmpty()
+          hideFind()
+        }
+        return 'cancelled'
+      }
     }
 
     // Steps 5 and 6.  The user goes on working while the delete runs, and
