@@ -313,8 +313,8 @@ cannot do. Both are one relaxed atomic load at each check site.
 ### 4.3 Results
 
 **The wire shapes are normative in CONTRACT.md §1.5** — `FileGroup`, `Snippet`, `SearchMsg` and
-`VaultError`, as declared in `src/ipc-types.ts` (owner 02). The Rust definitions below are the mirror an
-implementer writes; if the two ever disagree, `src/ipc-types.ts` wins and this block is the bug.
+`VaultError`, as declared in `src/ipc.d.ts` (owner 02). The Rust definitions below are the mirror an
+implementer writes; if the two ever disagree, `src/ipc.d.ts` wins and this block is the bug.
 
 ```rust
 #[derive(serde::Serialize, Clone)]

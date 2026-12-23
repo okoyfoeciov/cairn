@@ -60,9 +60,12 @@ import type {
   VaultPath,
   VaultState,
   WriteReceipt,
-} from './ipc-types'
+} from './ipc.d'
 
-/* Every other module imports these types from './ipc'. */
+/* §1.5 is declared in `src/ipc.d.ts` (owner 02's normative transcription) and
+   re-exported HERE so that every other module writes `from './ipc'` and never
+   has to know the declaration file exists.  `./ipc` resolves to this file, not
+   to the sibling `.d.ts`, which is why the re-export is needed at all. */
 export type {
   CreateResult,
   DeleteResult,
@@ -81,7 +84,7 @@ export type {
   VaultPath,
   VaultState,
   WriteReceipt,
-} from './ipc-types'
+} from './ipc.d'
 
 /** What `electron-shell/preload.cjs` publishes on `window.cairn`, and the whole
  *  of the renderer's reach: a request/response `invoke` and a subscription.

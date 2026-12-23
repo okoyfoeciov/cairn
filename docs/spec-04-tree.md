@@ -736,7 +736,7 @@ The rows are §9.1's three tables; the individual subsections carry no separate 
 
 ### 10.1 Commands
 
-Normative: see CONTRACT.md §1.3 (the command table) and §1.5 (`src/ipc-types.ts`). `src/ipc.ts` is the
+Normative: see CONTRACT.md §1.3 (the command table) and §1.5 (`src/ipc.d.ts`). `src/ipc.ts` is the
 only frontend module that crosses the bridge, and it is **owner 02's**.
 
 The commands this spec calls are `tree_snapshot`, `set_sort`, `create_note`, `create_folder`,

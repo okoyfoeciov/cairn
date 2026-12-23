@@ -20,7 +20,7 @@ contract specifies:
 
 | Subject | Contract § |
 |---|---|
-| IPC conventions, the 25-command table, the event table, `ipc-types.ts`, the flush-on-quit handshake | §1 |
+| IPC conventions, the 25-command table, the event table, `ipc.d.ts`, the flush-on-quit handshake | §1 |
 | The 24-byte note frame (`note_frame.rs` / `note_frame.js`), `write_note`'s exact call, the round-trip invariant | §2 |
 | `TreeBlob v1`, the node and depth caps, where expansion state lives, echo-suppression rules | §3 |
 | The search engine, the `Arc<VaultSnapshot>` seam, vault-switch ordering, all search constants | §4 |
