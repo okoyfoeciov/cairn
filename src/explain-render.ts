@@ -5,7 +5,7 @@
  * The explanation panel's RENDERER: comart's `panel.js` string renderer
  * (markdown, the `[[PRON]]` / `[[SENSE]]` tags, the Merriam-Webster badge, the
  * pron-only row, the answer-word wrapping) ported to DOM building.  Pure: no
- * network, no listeners, no timers.  `explain.ts` owns the instances (the
+ * network, no listeners, no timers.  `explain-thread.ts` owns the instances (the
  * pron state below) and the I/O; this file only turns text and cached data
  * into nodes.
  *
@@ -27,15 +27,15 @@ import type { ExplainItem } from './explain-types'
 
 /** comart's word: letters/digits with inner apostrophes and hyphens, so
  *  "state-of-the-art", "don't" and "co-op" stay one word. */
-export const WORD_RE = /[\p{L}\p{N}](?:[\p{L}\p{N}'’\-]*[\p{L}\p{N}])?/gu
-export const PRON_BRACKET_RE = /\[\[PRON\b([^\]]*?)\]\]/g
+const WORD_RE = /[\p{L}\p{N}](?:[\p{L}\p{N}'’\-]*[\p{L}\p{N}])?/gu
+const PRON_BRACKET_RE = /\[\[PRON\b([^\]]*?)\]\]/g
 const ATTR_WORD = /\bword\s*=\s*"([^"]*)"/i
 const ATTR_POS = /\bpos\s*=\s*"([^"]*)"/i
 const ATTR_IPA = /\bipa\s*=\s*"([^"]*)"/i
 /** `[[SENSE p="N"]]`: the model's odds for one reading, a whole percent. */
-export const SENSE_BRACKET_RE = /\[\[SENSE\b([^\]]*?)\]\]/g
+const SENSE_BRACKET_RE = /\[\[SENSE\b([^\]]*?)\]\]/g
 const ATTR_P = /\bp\s*=\s*"\s*(\d{1,3})\s*%?"/i
-export const TAG_OPENERS: readonly string[] = ['[[PRON', '[[SENSE']
+const TAG_OPENERS: readonly string[] = ['[[PRON', '[[SENSE']
 
 /* A Map, not comart's object literal: `posAbbrev("constructor")` must not
  * find Object.prototype. */
@@ -82,7 +82,7 @@ export const badgeKey = ({ word, pos }: { word: string; pos: string }): string =
   `${str(word).toLowerCase()}|${str(pos).toLowerCase()}`
 
 /* ------------------------------------------------------------------ *
- * Pronunciation state (comart panel.js:160-233; explain.ts owns it)
+ * Pronunciation state (comart panel.js:160-233; explain-thread.ts owns it)
  * ------------------------------------------------------------------ */
 
 /** ai-service `mw.Variant`.  Optional throughout: it is parsed JSON. */
@@ -319,7 +319,7 @@ export interface RealBadgeSpec {
 }
 
 /** A real Merriam-Webster badge: plays `data-mp3` (explain.ts wires it). */
-export function realBadge(b: RealBadgeSpec): HTMLButtonElement {
+function realBadge(b: RealBadgeSpec): HTMLButtonElement {
   const title = `${b.hword} (${b.pos || b.fallbackPos || ''})`.trim().replace(/\s*\(\)$/, '')
   const btn = el('button')
   btn.setAttribute('type', 'button')
@@ -335,7 +335,7 @@ export function realBadge(b: RealBadgeSpec): HTMLButtonElement {
 
 /** The violet "≈ … AI" badge: MW has no pronunciation (404) but the model
  *  gave a respelling — shown, and marked unmistakably as generated. */
-export function aiBadge({ word, ipa, pos }: PronAttrs, st: PronState): HTMLButtonElement {
+function aiBadge({ word, ipa, pos }: PronAttrs, st: PronState): HTMLButtonElement {
   const labelPos = pos || st.posByWord.get(word.toLowerCase()) || ''
   const label = posAbbrev(labelPos)
   const title = `Approximate pronunciation for "${word}"` +
@@ -360,7 +360,7 @@ export function aiBadge({ word, ipa, pos }: PronAttrs, st: PronState): HTMLButto
 /** The explicit failure badge: red "pron unavailable" (could not reach MW)
  *  or amber "no pron" (MW answered and has none, and the model gave no ipa).
  *  Never the bare word, which would read like a real result. */
-export function failedBadge(word: string, pos: string, reason: PronFailure['reason']): HTMLButtonElement {
+function failedBadge(word: string, pos: string, reason: PronFailure['reason']): HTMLButtonElement {
   const unreachable = reason !== 'notfound'
   const title = unreachable
     ? `Couldn't reach Merriam-Webster for "${word}" — pronunciation unavailable, try again later`
@@ -376,7 +376,7 @@ export function failedBadge(word: string, pos: string, reason: PronFailure['reas
   return btn
 }
 
-/** Nothing cached yet: the placeholder explain.ts turns into `/api/pron`. */
+/** Nothing cached yet: the placeholder explain-thread.ts looks up at `/api/pron`. */
 export function loadingBadge(key: string, word: string, pos: string): HTMLButtonElement {
   const btn = el('button')
   btn.setAttribute('type', 'button')
@@ -473,7 +473,7 @@ export function pronOnlyBlock(items: readonly ExplainItem[], st: PronState): HTM
 
 /** The sense chip: neutral, never a button — a chip that looked clickable
  *  next to a badge that is would read as a broken badge. */
-export function senseOdds(pct: number): HTMLSpanElement {
+function senseOdds(pct: number): HTMLSpanElement {
   const title = `About ${pct} readers in 100 would read the passage this way` +
     ' — the model\'s own estimate, not a dictionary fact'
   const chip = el('span', pct >= 50 ? 'sense-odds lead' : 'sense-odds', `${pct}%`)
@@ -635,9 +635,9 @@ function replaceMarkdownLinks(s: string, stash: Stash): string {
   return out
 }
 
-type RenderBadge = (attrs: PronAttrs) => Node
-
-function inline(src: string, renderBadge: RenderBadge): DocumentFragment {
+/** One line of answer text → inline DOM (bold, italic, code, http(s) links,
+ *  `[[PRON]]` badges, `[[SENSE]]` chips). */
+export function renderInline(src: string, st: PronState): DocumentFragment {
   const badges: (Node | string)[] = []
   const code: (Node | string)[] = []
   const links: (Node | string)[] = []
@@ -650,7 +650,7 @@ function inline(src: string, renderBadge: RenderBadge): DocumentFragment {
   const stash = into(badges, '\u0001')
   s = s.replace(PRON_BRACKET_RE, (_m, body: string) => {
     const attrs = parsePronAttrs(body)
-    return attrs ? stash(renderBadge(attrs)) : ' '
+    return attrs ? stash(badgeFor(attrs, st)) : ' '
   })
   s = s.replace(SENSE_BRACKET_RE, (_m, body: string) => {
     const m = ATTR_P.exec(body)
@@ -714,12 +714,6 @@ function assemble(s: string, badges: (Node | string)[], code: (Node | string)[],
   return frag
 }
 
-/** One line of answer text → inline DOM (bold, italic, code, http(s) links,
- *  `[[PRON]]` badges, `[[SENSE]]` chips). */
-export function renderInline(src: string, st: PronState): DocumentFragment {
-  return inline(src, (attrs) => badgeFor(attrs, st))
-}
-
 /* ------------------------------------------------------------------ *
  * Block markdown (comart panel.js:1418-1600)
  * ------------------------------------------------------------------ */
@@ -757,13 +751,13 @@ interface MdItem { text: string; children: MdList[] }
 interface MdList { tag: 'ol' | 'ul'; indent: number; start: number; items: MdItem[] }
 
 /* A list item owns its nested lists; an `ol` keeps the model's first number. */
-function listEl(list: MdList, rb: RenderBadge): HTMLElement {
+function listEl(list: MdList, st: PronState): HTMLElement {
   const node = el(list.tag)
   if (list.tag === 'ol' && list.start > 1) node.setAttribute('start', String(list.start))
   for (const it of list.items) {
     const li = el('li')
-    li.append(inline(it.text, rb))
-    for (const c of it.children) li.append(listEl(c, rb))
+    li.append(renderInline(it.text, st))
+    for (const c of it.children) li.append(listEl(c, st))
     node.append(li)
   }
   return node
@@ -779,7 +773,6 @@ function indentWidth(ws: string): number {
  *  paragraphs, `> ` blockquotes (a blank line separates quote boxes), nested
  *  ordered/unordered lists, fenced code (`pre.ex-code > code`, no Copy). */
 export function renderMarkdown(src: string, st: PronState): DocumentFragment {
-  const rb: RenderBadge = (attrs) => badgeFor(attrs, st)
   const out = document.createDocumentFragment()
   // Paragraphs and quotes buffer per block and a blank line ends either.
   // Lists close only when a different block arrives: a blank line between
@@ -793,7 +786,7 @@ export function renderMarkdown(src: string, st: PronState): DocumentFragment {
   const flushP = (): void => {
     if (!bufP.length) return
     const p = el('p')
-    p.append(inline(bufP.join(' '), rb))
+    p.append(renderInline(bufP.join(' '), st))
     out.append(p)
     bufP = []
   }
@@ -802,13 +795,13 @@ export function renderMarkdown(src: string, st: PronState): DocumentFragment {
     const q = el('blockquote')
     bufQ.forEach((line, i) => {
       if (i) q.append(el('br'))
-      q.append(inline(line, rb))
+      q.append(renderInline(line, st))
     })
     out.append(q)
     bufQ = []
   }
   const flushLists = (): void => {
-    for (const list of roots) out.append(listEl(list, rb))
+    for (const list of roots) out.append(listEl(list, st))
     roots = []
     stack = []
   }
@@ -881,13 +874,13 @@ export function renderMarkdown(src: string, st: PronState): DocumentFragment {
       flushP(); flushQ(); flushLists()
       if (inlineList.intro) {
         const p = el('p')
-        p.append(inline(inlineList.intro, rb))
+        p.append(renderInline(inlineList.intro, st))
         out.append(p)
       }
       const ol = el('ol')
       for (const it of inlineList.items) {
         const li = el('li')
-        li.append(inline(it, rb))
+        li.append(renderInline(it, st))
         ol.append(li)
       }
       out.append(ol)

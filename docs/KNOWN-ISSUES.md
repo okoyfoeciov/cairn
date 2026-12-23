@@ -1147,8 +1147,6 @@ and are not gaps. These are:
   system browser; a script's click does not (CONTRACT §0.62 E115).
 - **A phrase cannot run through an external or chapter link.** A drag stops there, because the
   link's own words are never picked and the phrase would have a hole in it.
-- **`Untitled book` is matched as a literal** in `reader.ts`, a copy of `epub.ts`'s fallback title.
-  If one changes without the other, the placeholder reaches the model as the book's title.
 - **Every placed pick is a new billed request.** Nothing is cached on Cairn's side, so picking the
   same word twice asks twice, as in comart. A pick on a band that holds an answer is staged and
   costs nothing until it is placed (E110, below).

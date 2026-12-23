@@ -4,17 +4,17 @@
  * reader.  No dependency, no iframe, no network.
  *
  * WHAT THIS FILE OWNS, AND WHAT IT DOES NOT.  It owns the ZIP container, the
- * OPF package, the spine, the TOC, each chapter's collapsed visible text and
- * raster image headers.  It does NOT create reader chrome or touch the app's
- * DOM: `src/reader.ts` owns that, and it consumes `EpubChapter.body` through
- * its own allow-list renderer.
+ * OPF package, the spine, the TOC and raster image headers.  It does NOT create
+ * reader chrome or touch the app's DOM: `src/reader.ts` owns that, and
+ * `src/reader-render.ts` turns `EpubChapter.body` into DOM through an
+ * allow-list.
  *
  * WHY A HAND-WRITTEN XML PARSER.  The app has no `DOMParser` in its test
  * environment, and the whole point of the E108 decision is a reader that ships
  * no new runtime dependency.  This parser is deliberately non-validating and
  * lenient: an EPUB is user content, and a stray `&nbsp;`, an unclosed `<br>`
  * or a missing DTD must degrade to readable text rather than a failed book.
- * It never executes anything; `reader.ts` sanitises the tree it produces.
+ * It never executes anything; `reader-render.ts` sanitises the tree it produces.
  *
  * ZIP SUPPORT IS STORE + DEFLATE, read from the CENTRAL DIRECTORY.  That is
  * what EPUB 2 and 3 require.  ZIP64, encryption and every other method are
@@ -72,7 +72,7 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 }
 
 /** Decode the entities an EPUB actually contains, numeric forms included. */
-export function decodeEntities(input: string): string {
+function decodeEntities(input: string): string {
   if (!input.includes('&')) return input
   return input.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/g, (whole, body: string) => {
     if (body.startsWith('#')) {
@@ -130,8 +130,8 @@ function readStartTag(source: string, at: number): StartTag | null {
     if (i >= n || source[i] === '<') return null
     const key = source.slice(keyStart, i)
     if (!key) {
-      // A stray slash (or any other no-progress character) is consumed.  The
-      // old loop spun forever on `<img src=x / >`, freezing the renderer.
+      // Consume a stray slash (or any other character that makes no progress):
+      // without this, `<img src=x / >` loops forever and freezes the renderer.
       i++
       continue
     }
@@ -239,8 +239,8 @@ export function parseXml(source: string): XmlElement {
     }
     const tag = readStartTag(source, i)
     if (!tag) {
-      // Consume to the next '<' in one step.  Advancing one character and
-      // re-scanning made a chapter of N '<' characters O(N^2).
+      // Consume to the next '<' in one step: advancing one character and
+      // re-scanning is O(N^2) on a chapter of N '<' characters.
       const next = source.indexOf('<', i + 1)
       const end = next < 0 ? n : next
       pushText(decodeEntities(source.slice(i, end)))
@@ -278,7 +278,7 @@ export function findElement(node: XmlNode, local: string): XmlElement | null {
 }
 
 /** Every descendant with this local name, in document order. */
-export function findElements(node: XmlNode, local: string, out: XmlElement[] = []): XmlElement[] {
+function findElements(node: XmlNode, local: string, out: XmlElement[] = []): XmlElement[] {
   if (node.kind === 'text') return out
   const want = local.toLowerCase()
   if (localName(node.name) === want) out.push(node)
@@ -315,7 +315,7 @@ const BLOCK_TEXT = new Set([
 ])
 
 /** Markup whose text is never part of the book: scripts, styles and the SVG
- *  title.  The renderer drops these too, so the searchable text must agree. */
+ *  title.  The renderer drops these too. */
 const NON_TEXT = new Set(['head', 'math', 'noscript', 'script', 'style', 'svg', 'template'])
 
 function collectText(node: XmlNode, out: string[]): void {
@@ -331,7 +331,7 @@ function collectText(node: XmlNode, out: string[]): void {
   if (block) out.push(' ')
 }
 
-/** Visible text with runs collapsed; what the reader flattens for Mod-F. */
+/** Visible text with runs collapsed: titles, TOC labels and metadata. */
 export function elementText(node: XmlNode): string {
   const out: string[] = []
   collectText(node, out)
@@ -347,6 +347,12 @@ export interface ImageSize {
 
 /** A reserved box bigger than this is a malformed header, not a picture. */
 const MAX_IMAGE_DIM = 32768
+
+function sized(width: number, height: number): ImageSize | null {
+  return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
+    ? { width, height }
+    : null
+}
 
 function u16be(b: Uint8Array, i: number): number {
   return (b[i]! << 8) | b[i + 1]!
@@ -383,18 +389,14 @@ export function imageSize(bytes: Uint8Array): ImageSize | null {
   ) {
     const width = u32be(bytes, 16)
     const height = u32be(bytes, 20)
-    return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
-      ? { width, height }
-      : null
+    return sized(width, height)
   }
 
   // GIF: logical screen width/height are little-endian u16s at 6 and 8.
   if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
     const width = u16le(bytes, 6)
     const height = u16le(bytes, 8)
-    return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
-      ? { width, height }
-      : null
+    return sized(width, height)
   }
 
   // JPEG: walk the markers to the first Start Of Frame.
@@ -427,9 +429,7 @@ export function imageSize(bytes: Uint8Array): ImageSize | null {
         if (i + 9 > n) return null
         const height = u16be(bytes, i + 5)
         const width = u16be(bytes, i + 7)
-        return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
-          ? { width, height }
-          : null
+        return sized(width, height)
       }
       i += 2 + size
     }
@@ -446,7 +446,7 @@ export function imageSize(bytes: Uint8Array): ImageSize | null {
     if (kind === 'VP8X' && n >= 30) {
       const width = u24le(bytes, 24) + 1
       const height = u24le(bytes, 27) + 1
-      return width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM ? { width, height } : null
+      return sized(width, height)
     }
     if (
       kind === 'VP8 ' && n >= 30 &&
@@ -454,16 +454,14 @@ export function imageSize(bytes: Uint8Array): ImageSize | null {
     ) {
       const width = u16le(bytes, 26) & 0x3fff
       const height = u16le(bytes, 28) & 0x3fff
-      return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
-        ? { width, height }
-        : null
+      return sized(width, height)
     }
     if (kind === 'VP8L' && bytes[20] === 0x2f) {
       const bits =
         (bytes[21]! | (bytes[22]! << 8) | (bytes[23]! << 16) | (bytes[24]! << 24)) >>> 0
       const width = 1 + (bits & 0x3fff)
       const height = 1 + ((bits >>> 14) & 0x3fff)
-      return width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM ? { width, height } : null
+      return sized(width, height)
     }
   }
 
@@ -485,7 +483,9 @@ function dirOf(path: string): string {
   return at < 0 ? '' : path.slice(0, at)
 }
 
-function normaliseSegments(input: string): string {
+/** ZIP entry names and href paths share one canonical spelling: forward
+ *  slashes, no leading/trailing separators, no `.`/`..` segments. */
+function canonicalPath(input: string): string {
   const out: string[] = []
   for (const part of input.replace(/\\/g, '/').split('/')) {
     if (part === '' || part === '.') continue
@@ -496,12 +496,6 @@ function normaliseSegments(input: string): string {
     out.push(part)
   }
   return out.join('/')
-}
-
-/** ZIP entry names and href paths share one canonical spelling: forward
- *  slashes, no leading/trailing separators, no `.`/`..` segments. */
-function canonicalArchivePath(input: string): string {
-  return normaliseSegments(input)
 }
 
 export interface ResolvedHref {
@@ -519,10 +513,8 @@ export function resolveHref(baseFile: string, href: string): ResolvedHref {
   const query = beforeHash.indexOf('?')
   const raw = query < 0 ? beforeHash : beforeHash.slice(0, query)
   const decoded = safeDecode(raw).replace(/\\/g, '/')
-  if (decoded === '') return { path: canonicalArchivePath(baseFile), fragment }
-  const path = decoded.startsWith('/')
-    ? normaliseSegments(decoded)
-    : normaliseSegments((dirOf(baseFile) ? dirOf(baseFile) + '/' : '') + decoded)
+  if (decoded === '') return { path: canonicalPath(baseFile), fragment }
+  const path = canonicalPath(decoded.startsWith('/') ? decoded : dirOf(baseFile) + '/' + decoded)
   return { path, fragment }
 }
 
@@ -532,10 +524,8 @@ export function resolveHref(baseFile: string, href: string): ResolvedHref {
 const MAX_EXTRACTED_BYTES = 1024 * 1024 * 1024
 
 interface ZipEntry {
-  name: string
   method: number
   compressedSize: number
-  uncompressedSize: number
   localOffset: number
 }
 
@@ -543,7 +533,7 @@ class ZipArchive {
   private readonly buffer: ArrayBuffer
   private readonly view: DataView
   private readonly entries = new Map<string, ZipEntry>()
-  private readonly cache = new Map<string, Uint8Array>()
+  private readonly cache = new Map<string, Uint8Array<ArrayBuffer>>()
   private extracted = 0
 
   private constructor(buffer: ArrayBuffer) {
@@ -623,27 +613,19 @@ class ZipArchive {
       // Bit 11 says UTF-8; the flag is advisory in too many real archives to
       // refuse a non-UTF-8 name outright, so decode leniently either way.
       const rawName = new TextDecoder('utf-8').decode(bytes)
-      const name = canonicalArchivePath(rawName)
+      const name = canonicalPath(rawName)
       if (name) {
         if (this.entries.has(name)) {
           throw new EpubError('corrupt', 'The EPUB archive has two entries named ' + name + '.')
         }
-        this.entries.set(name, { name, method, compressedSize, uncompressedSize, localOffset })
+        this.entries.set(name, { method, compressedSize, localOffset })
       }
       at = nameAt + nameLen + extraLen + commentLen
     }
   }
 
-  has(name: string): boolean {
-    return this.entries.has(name)
-  }
-
-  names(): string[] {
-    return [...this.entries.keys()]
-  }
-
-  async bytes(name: string): Promise<Uint8Array | null> {
-    const key = canonicalArchivePath(name)
+  async bytes(name: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    const key = canonicalPath(name)
     const hit = this.cache.get(key)
     if (hit) return hit
     const entry = this.entries.get(key)
@@ -659,7 +641,7 @@ class ZipArchive {
       throw new EpubError('corrupt', 'An EPUB entry runs past the end of the file.')
     }
     const compressed = new Uint8Array(this.buffer, dataAt, entry.compressedSize)
-    let out: Uint8Array
+    let out: Uint8Array<ArrayBuffer>
     if (entry.method === 0) {
       out = compressed.slice()
     } else if (entry.method === 8) {
@@ -690,15 +672,11 @@ class ZipArchive {
   }
 }
 
-async function inflateRaw(data: Uint8Array, limit: number): Promise<Uint8Array> {
+async function inflateRaw(data: Uint8Array<ArrayBuffer>, limit: number): Promise<Uint8Array<ArrayBuffer>> {
   if (limit <= 0) throw new EpubError('tooLarge', 'This EPUB expands to more than 1 GiB.')
-  // A fresh buffer, not the archive view: `BlobPart` is typed over
-  // `ArrayBuffer`, and the view's offset must not be lost in the conversion.
-  const copy = new Uint8Array(data.length)
-  copy.set(data)
   let stream: ReadableStream<Uint8Array>
   try {
-    stream = new Blob([copy.buffer])
+    stream = new Blob([data])
       .stream()
       .pipeThrough(new DecompressionStream('deflate-raw'))
   } catch {
@@ -713,9 +691,9 @@ async function inflateRaw(data: Uint8Array, limit: number): Promise<Uint8Array> 
       if (done) break
       if (!value) continue
       total += value.byteLength
-      // COUNT WHILE INFLATING.  Checking `uncompressedSize` from the central
-      // directory first trusted a number the archive's author controls; a
-      // tiny stream could allocate gigabytes before the old post-check.
+      // COUNT WHILE INFLATING.  The archive's author controls the
+      // `uncompressedSize` in the central directory, so a tiny stream could
+      // allocate gigabytes before a check made afterwards.
       if (total > limit) {
         await reader.cancel()
         throw new EpubError('tooLarge', 'This EPUB expands to more than 1 GiB.')
@@ -761,8 +739,6 @@ export interface EpubChapter {
   href: string
   title: string
   body: XmlElement
-  /** Collapsed visible text.  The reader flattens it for Mod-F search. */
-  text: string
   /** Inherited writing direction/language from <html>/<body>, if any. */
   dir: string
   lang: string
@@ -835,7 +811,7 @@ export class EpubBook {
   }
 
   /** One resource's bytes, for the reader's blob-URL cache. */
-  async resource(href: string): Promise<{ bytes: Uint8Array; mime: string } | null> {
+  async resource(href: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; mime: string } | null> {
     const bytes = await this.zip.bytes(href)
     if (!bytes) return null
     return { bytes, mime: this.mimeOf(href) }
@@ -872,6 +848,10 @@ function uniqueTitle(title: string, used: Set<string>, index: number): string {
   return out
 }
 
+/** The title of a book that names none.  A placeholder, not a fact about the
+ *  book: the reader keeps it out of what the model is told. */
+export const UNTITLED_BOOK = 'Untitled book'
+
 export async function openEpub(buffer: ArrayBuffer): Promise<EpubBook> {
   const zip = ZipArchive.open(buffer)
   const mime = await zip.text('mimetype')
@@ -897,7 +877,7 @@ export async function openEpub(buffer: ArrayBuffer): Promise<EpubBook> {
   const creators = metadataEl ? findElements(metadataEl, 'creator') : []
   const languages = metadataEl ? findElements(metadataEl, 'language') : []
   const metadata: EpubMetadata = {
-    title: titles.map(elementText).find((s) => s.length > 0) ?? 'Untitled book',
+    title: titles.map(elementText).find((s) => s.length > 0) ?? UNTITLED_BOOK,
     author: creators.map(elementText).filter((s) => s.length > 0).join(', '),
     language: languages.map(elementText).find((s) => s.length > 0) ?? '',
   }
@@ -961,13 +941,11 @@ export async function openEpub(buffer: ArrayBuffer): Promise<EpubBook> {
       attr(body, 'xml:lang') ||
       (html ? attr(html, 'lang') || attr(html, 'xml:lang') : '')
     const index = chapterList.length
-    const plain = elementText(body)
     chapterList.push({
       index,
       href: item.href,
       title: uniqueTitle(deriveTitle(body, item.href), usedTitles, index),
       body,
-      text: plain,
       dir: dir === 'ltr' || dir === 'rtl' || dir === 'auto' ? dir : '',
       lang,
     })

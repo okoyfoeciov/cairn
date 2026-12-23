@@ -323,6 +323,16 @@ export function mountExplain(host: HTMLElement, deps: ExplainPanelDeps): Explain
     t.reset()
   }
 
+  const isEmpty = (): boolean => !left.hasContent() && !right.hasContent()
+
+  /** Start over at full width: the left half takes the pick, and the right
+   *  one goes, stream and all. */
+  function startSingle(text: string, items: readonly ExplainItem[]): void {
+    resetThread(right)
+    setLayout('single')
+    startThread(left, text, items)
+  }
+
   /** comart placePending (panel.js:2752-2776), committed by a trusted
    *  gesture only: every placement is a billed request. */
   function commit(side: Side): void {
@@ -330,23 +340,16 @@ export function mountExplain(host: HTMLElement, deps: ExplainPanelDeps): Explain
     if (!p || destroyed) return
     keepFollowing(() => {
       hidePlacement()
-      if (!left.hasContent() && !right.hasContent()) {
-        // D6: thread 0's stream ended empty while the pick waited.  A split
-        // now would put a blank half on the left; start over at full width.
-        resetThread(right)
-        setLayout('single')
-        startThread(left, p.text, p.items)
+      // The left half of one panel means the whole panel: the old thread goes,
+      // stream and all.  And a band can be empty by now (D6): thread 0's stream
+      // ended empty while the pick waited, and a split would leave a blank half
+      // on the left.
+      if (isEmpty() || (p.mode === 'second' && side === 'left')) {
+        startSingle(p.text, p.items)
       } else if (p.mode === 'second') {
-        if (side === 'left') {
-          // Over the whole panel: the old thread goes, stream and all.
-          resetThread(right)
-          setLayout('single')
-          startThread(left, p.text, p.items)
-        } else {
-          // Split: thread 0 keeps its answer, stream, marks and scroll.
-          setLayout('split')
-          startThread(right, p.text, p.items)
-        }
+        // Split: thread 0 keeps its answer, stream, marks and scroll.
+        setLayout('split')
+        startThread(right, p.text, p.items)
       } else {
         // Both halves hold a thread: the chosen one starts over, the other
         // is untouched.
@@ -577,16 +580,16 @@ export function mountExplain(host: HTMLElement, deps: ExplainPanelDeps): Explain
     const text = String(req.text ?? '')
     // A snapshot: the committed round holds what was sent.
     const items = (req.items ?? []).map((it) => ({ phrase: String(it.phrase ?? ''), words: [...(it.words ?? [])] }))
-    if (!left.hasContent() && !right.hasContent()) {
+    if (isEmpty()) {
       // A first pick, or the band is open but holds nothing (a stream that
       // ended empty): full width at once, and any older stage is dropped.
       hidePlacement()
-      resetThread(right)
-      setLayout('single')
+      // Before the thread starts: its render reads scroll geometry, which a
+      // hidden panel does not have.
       panel.hidden = false
       applyH(wantH)
       queueShown()
-      startThread(left, text, items)
+      startSingle(text, items)
       return 'started'
     }
     // Any later pick waits for a half; the newest one is the one being placed.

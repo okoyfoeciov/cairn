@@ -1,11 +1,11 @@
 /**
  * src/memoir.ts
- * Owner: 03.  THE MEMOIR PAGE (user feature, 2026-09-17) — a deliberate
+ * Owner: 03.  THE MEMOIR PAGE (a user feature) — a deliberate
  * divergence from the Obsidian clone, second after the secret-note viewer:
  * the fixed Memoir tab shows a journal page, not a CodeMirror note.
  *
  * A faithful clone of memoir's single-page UI (`~/Downloads/memoir`, one
- * self-contained `public/index.html`): a serif textarea and `Check`
+ * self-contained `public/index.html`): a textarea and `Check`
  * (whole-entry proofread) over localhost, rendering into its own drawer.  The
  * entry text is vault-root `Memoir.md` (path arrives via deps — this module
  * does not name it); the LLM call is ai-service's `/api/memoir/check` on
@@ -28,13 +28,12 @@
  * hosts).
  *
  * KNOWN GAPS (v1, recorded not hidden):
- * - An outside edit to `Memoir.md` while this page holds it is not merged:
- *   the next save either overwrites it or reports the conflict and stays
- *   dirty.  The note editor's conflict UI does not extend here yet.
- * - The upstream check panel this clones is read-only: fixes are listed as
- *   wrong → correct with a reason and applied by hand.  Its Apply wiring is
- *   dead code upstream too (no `.apply-one` element is ever created), so
- *   there was no behaviour to transcribe.
+ * - An outside edit to `Memoir.md` under unsaved text is not merged.  Every
+ *   save sends the mtime it started from, so the edit is never overwritten:
+ *   the save reports the conflict and the page stays dirty.  A clean page
+ *   re-reads.  The note editor's conflict UI does not extend here yet.
+ * - The check panel is read-only, like the one it clones: fixes are listed as
+ *   wrong → correct with a reason and applied by hand.
  */
 
 /* `openMenu`/`clipMenu` is THE ONE context-menu primitive (owner 04): the
@@ -48,7 +47,7 @@ import type { DraftBody } from './draft'
 export const MEMOIR_API = 'http://127.0.0.1:8770/api/memoir'
 
 /** Client-side mirror of the server's cap (ai-service enforces it). */
-export const MEMOIR_CHECK_MAX = 12000
+const MEMOIR_CHECK_MAX = 12000
 
 /** Structural transport — `main.ts` hands down `ipc.ts`'s own functions. */
 export interface MemoirTransport {
@@ -129,13 +128,20 @@ interface CheckResult {
 
 /* ── the view ───────────────────────────────────────────────────────────── */
 
-const SAVE_IDLE_MS = 700 // memoir's own autosave beat (the note editor's 800 is CM6's)
+const SAVE_IDLE_MS = 700 // memoir's own autosave beat (the note editor's is 800, editor.ts)
 
 function el(tag: string, cls: string, text?: string): HTMLElement {
   const e = document.createElement(tag)
   if (cls) e.className = cls
   if (text !== undefined) e.textContent = text
   return e
+}
+
+/** The §1.5 `kind` of a failed command, '' for anything else. */
+function kindOf(err: unknown): string {
+  return err !== null && typeof err === 'object' && 'kind' in err
+    ? String((err as { kind: unknown }).kind)
+    : ''
 }
 
 export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
@@ -153,11 +159,11 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   checkBtn.textContent = 'Check'
   checkBtn.title = 'Check grammar, spelling and flow with AI'
   tools.appendChild(checkBtn)
-  // User ruling 2026-09-17: NO date and NO sync status on the page.  The bar
-  // holds the verb alone; save state rides the tab's dirty dot.
+  // By ruling the page has NO date and NO sync status.  The bar holds the verb
+  // alone; save state rides the tab's dirty dot.
   bar.appendChild(tools)
 
-  // Not shown (user ruling above) but still updated: the engine's live leg
+  // Not shown (the ruling above) but still updated: the engine's live leg
   // polls this text for the autosaved signal, and it reads in DevTools.
   const statusEl = el('div', 'mm-status')
   statusEl.id = 'mm-status'
@@ -167,7 +173,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   const editor = document.createElement('textarea')
   editor.id = 'mm-editor'
   editor.spellcheck = false
-  ;(editor as HTMLTextAreaElement).autocapitalize = 'sentences'
+  editor.autocapitalize = 'sentences'
   editor.autocomplete = 'off'
   editor.readOnly = true
   editor.setAttribute('aria-label', 'Journal entry')
@@ -177,36 +183,29 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   backdrop.id = 'mm-backdrop'
   backdrop.setAttribute('aria-hidden', 'true')
 
-  function drawer(id: string, label: string, title: string): { aside: HTMLElement; list: HTMLElement; close: HTMLButtonElement } {
-    const aside = el('div', '')
-    aside.id = id
-    aside.setAttribute('aria-hidden', 'true')
-    aside.setAttribute('aria-label', label)
-    const head = el('div', 'mm-panel-head')
-    const h2 = document.createElement('h2')
-    h2.textContent = title
-    const close = document.createElement('button')
-    close.type = 'button'
-    close.className = 'mm-close'
-    close.textContent = '×'
-    close.setAttribute('aria-label', 'Close panel')
-    head.appendChild(h2)
-    head.appendChild(close)
-    const scroll = el('div', 'mm-scroll')
-    const list = el('div', 'mm-list')
-    scroll.appendChild(list)
-    aside.appendChild(head)
-    aside.appendChild(scroll)
-    return { aside, list, close }
-  }
-
-  const check = drawer('mm-checkPanel', 'Writing check', 'Writing check')
+  const drawer = el('div', '')
+  drawer.id = 'mm-checkPanel'
+  drawer.setAttribute('aria-hidden', 'true')
+  drawer.setAttribute('aria-label', 'Writing check')
+  const drawerHead = el('div', 'mm-panel-head')
+  const drawerClose = document.createElement('button')
+  drawerClose.type = 'button'
+  drawerClose.className = 'mm-close'
+  drawerClose.textContent = '×'
+  drawerClose.setAttribute('aria-label', 'Close panel')
+  drawerHead.appendChild(el('h2', '', 'Writing check'))
+  drawerHead.appendChild(drawerClose)
+  const drawerScroll = el('div', 'mm-scroll')
+  const drawerList = el('div', 'mm-list')
+  drawerScroll.appendChild(drawerList)
+  drawer.appendChild(drawerHead)
+  drawer.appendChild(drawerScroll)
 
   host.appendChild(bar)
   host.appendChild(statusEl)
   host.appendChild(frame)
   host.appendChild(backdrop)
-  host.appendChild(check.aside)
+  host.appendChild(drawer)
   pane.appendChild(host)
 
   /* state */
@@ -287,38 +286,41 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   /* entry load / save (the vault is the store) */
 
+  /** Put what is on disk into the page.  The caret opens at the end of a real
+   *  entry, for appending, and on the first line of a blank one: the end of a
+   *  stray newline is line 2 of an empty-looking page. */
+  function adopt(r: { text: string; mtimeMs: number; flags: number }): void {
+    editor.value = r.text
+    baseMtime = r.mtimeMs
+    flags = r.flags
+    loaded = true
+    editor.readOnly = false
+    try {
+      const end = /\S/.test(r.text) ? editor.value.length : 0
+      editor.setSelectionRange(end, end)
+    } catch {
+      /* a shim textarea may not implement selection */
+    }
+    setStatus('Saved')
+  }
+
   async function load(): Promise<void> {
     if (loaded || loading) return
     loading = true
     // F50: retired by `reset()` below — the vault switched under the read.
     const gen = generation
     try {
-      const r = await t.readNote(deps.path)
-      if (gen !== generation) return
-      editor.value = r.text
-      baseMtime = r.mtimeMs
-      flags = r.flags
-      loaded = true
-      editor.readOnly = false
-      // A blank journal (whitespace-only, e.g. a stray newline) opens on the
-      // first line: placing the caret at the end lands it past the blank, so
-      // an empty-looking page starts on line 2. A real entry still opens at
-      // the end for appending.
       try {
-        const end = /\S/.test(r.text) ? editor.value.length : 0
-        editor.setSelectionRange(end, end)
-      } catch {
-        /* a shim textarea may not implement selection */
-      }
-      setStatus('Saved')
-    } catch (err) {
-      const kind = err !== null && typeof err === 'object' && 'kind' in err
-        ? String((err as { kind: unknown }).kind)
-        : ''
-      if (kind !== 'notFound') {
-        deps.onError(err, 'open-memoir')
-        setStatus('Could not open the journal.')
+        const r = await t.readNote(deps.path)
+        if (gen === generation) adopt(r)
         return
+      } catch (err) {
+        if (gen !== generation) return
+        if (kindOf(err) !== 'notFound') {
+          deps.onError(err, 'open-memoir')
+          setStatus('Could not open the journal.')
+          return
+        }
       }
       // LAZY: a fresh vault gains no file until the tab is first selected.
       // `createNote` is exact-or-throw, so `alreadyExists` is the lost race
@@ -327,39 +329,25 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
         await t.createNote('', 'Memoir')
         if (gen !== generation) return
         deps.onFirstCreate()
-      } catch (cerr) {        const ckind = cerr !== null && typeof cerr === 'object' && 'kind' in cerr
-          ? String((cerr as { kind: unknown }).kind)
-          : ''
-        if (ckind !== 'alreadyExists') {
-          deps.onError(cerr, 'create-memoir')
+      } catch (err) {
+        if (gen !== generation) return
+        if (kindOf(err) !== 'alreadyExists') {
+          deps.onError(err, 'create-memoir')
           setStatus('Could not create the journal.')
           return
         }
       }
       try {
-        const r2 = await t.readNote(deps.path)
+        const r = await t.readNote(deps.path)
+        if (gen === generation) adopt(r)
+      } catch (err) {
         if (gen !== generation) return
-        editor.value = r2.text
-        baseMtime = r2.mtimeMs
-        flags = r2.flags
-        loaded = true
-        editor.readOnly = false
-        // Same blank rule as the first load above (this path usually holds a
-        // just-created empty file, but the alreadyExists race can hold text).
-        try {
-          const end = /\S/.test(r2.text) ? editor.value.length : 0
-          editor.setSelectionRange(end, end)
-        } catch {
-          /* a shim textarea may not implement selection */
-        }
-        setStatus('Saved')
-      } catch (err2) {
-        if (gen !== generation) return
-        deps.onError(err2, 'open-memoir')
+        deps.onError(err, 'open-memoir')
         setStatus('Could not open the journal.')
       }
     } finally {
-      loading = false
+      // A retired load must not clear the flag of the one that replaced it.
+      if (gen === generation) loading = false
     }
   }
 
@@ -381,13 +369,15 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
    */
   async function refreshIfClean(): Promise<void> {
     if (!loaded || loading || dirty || inFlight) return
+    const gen = generation
     let r: { text: string; mtimeMs: number; flags: number }
     try {
       r = await t.readNote(deps.path)
     } catch (err) {
-      deps.onError(err, 'reload-memoir')
+      if (gen === generation) deps.onError(err, 'reload-memoir')
       return
     }
+    if (gen !== generation) return
     if (dirty || inFlight) return // typed while the read was in flight
     if (r.text !== editor.value) editor.value = r.text
     baseMtime = r.mtimeMs
@@ -418,10 +408,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       deps.onError(err, 'flush-memoir')
       throw err
     } finally {
-      inFlight = false
-      if (queued) {
-        queued = false
-        scheduleSave(0)
+      if (gen === generation) {
+        inFlight = false
+        if (queued) {
+          queued = false
+          scheduleSave(0)
+        }
       }
     }
   }
@@ -450,23 +442,18 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   // F82: a sidebar row dropped on the journal used to paste raw vault paths
   // as text and autosave them. Tree drags carry the private MIME (see
   // tree.ts); file drops land nowhere either (the editor refuses them too).
-  editor.addEventListener('dragover', (e) => {
+  const refuseForeignDrag = (e: DragEvent): void => {
     const dt = e.dataTransfer
     if (!dt) return
     if (dt.types.includes('application/x-cairn-paths') || (dt.files && dt.files.length > 0)) {
       e.preventDefault()
     }
-  })
-  editor.addEventListener('drop', (e) => {
-    const dt = e.dataTransfer
-    if (!dt) return
-    if (dt.types.includes('application/x-cairn-paths') || (dt.files && dt.files.length > 0)) {
-      e.preventDefault()
-    }
-  })
+  }
+  editor.addEventListener('dragover', refuseForeignDrag)
+  editor.addEventListener('drop', refuseForeignDrag)
   editor.addEventListener('blur', () => {
     if (dirty) scheduleSave(0)
-  });
+  })
   // Right-clicking selected text must not collapse it: Chromium moves the
   // caret on a right mousedown as its default action, so by `contextmenu`
   // time the selection the user right-clicked is already gone and Copy could
@@ -476,27 +463,29 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   editor.addEventListener('mousedown', (ev) => {
     const e = ev as MouseEvent
     if (e.button !== 2) return
-    let s0 = 0
-    let e0 = 0
-    try {
-      s0 = editor.selectionStart ?? 0
-      e0 = editor.selectionEnd ?? s0
-    } catch {
-      return
-    }
-    if (e0 > s0) e.preventDefault()
-  });
-  // THE JOURNAL'S CONTEXT MENU (Copy/Paste, 2026-10-03): the same two rows
+    const [from, to] = selection()
+    if (to > from) e.preventDefault()
+  })
+  // THE JOURNAL'S CONTEXT MENU (Copy/Paste): the same two rows
   // as the note viewer, built by the same `clipMenu` primitive so the two
   // cannot drift. `preventDefault()` replaces the engine's own menu (the
   // tree's §0.13 E15 rationale); the clipboard probe is async, so the menu
   // opens after it lands, at the event's own point.
   editor.addEventListener('contextmenu', (ev) => {
     onContextMenu(ev as MouseEvent)
-  });
+  })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && dirty) scheduleSave(0)
   })
+
+  /** The selected range, or `fallback` where a shim textarea has none. */
+  function selection(fallback: readonly [number, number] = [0, 0]): readonly [number, number] {
+    try {
+      return [editor.selectionStart ?? fallback[0], editor.selectionEnd ?? fallback[1]]
+    } catch {
+      return fallback
+    }
+  }
 
   /**
    * Copy is offered on a non-empty selection; Paste additionally needs an
@@ -509,15 +498,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     ev.preventDefault()
     const x = ev.clientX
     const y = ev.clientY
-    let start = 0
-    let end = 0
-    try {
-      start = editor.selectionStart ?? 0
-      end = editor.selectionEnd ?? start
-    } catch {
-      /* a shim textarea may not implement selection */
-    }
-    if (end <= start && editor.readOnly) return
+    const atOpen = selection()
+    if (atOpen[1] <= atOpen[0] && editor.readOnly) return
     void (async () => {
       let clip = ''
       try {
@@ -528,15 +510,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
         clip = ''
       }
       if (host.hidden) return
-      let s0 = start
-      let e0 = end
-      try {
-        s0 = editor.selectionStart ?? start
-        e0 = editor.selectionEnd ?? end
-      } catch {
-        /* keep the open-time range */
-      }
-      const hasSelection = e0 > s0
+      const atProbe = selection(atOpen)
+      const hasSelection = atProbe[1] > atProbe[0]
       const canPaste = !editor.readOnly && clip.length > 0
       if (!hasSelection && !canPaste) return
       const clipText = clip
@@ -545,14 +520,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
           hasSelection,
           canPaste,
           copy: () => {
-            let a = s0
-            let b = e0
-            try {
-              a = editor.selectionStart ?? s0
-              b = editor.selectionEnd ?? e0
-            } catch {
-              /* keep the open-time range */
-            }
+            const [a, b] = selection(atProbe)
             if (b <= a) return
             const text = editor.value.slice(a, b)
             // `navigator.clipboard` first, the IPC write as fallback (see
@@ -580,14 +548,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
             } catch {
               /* a shim textarea may not implement focus */
             }
-            let a = s0
-            let b = e0
-            try {
-              a = editor.selectionStart ?? s0
-              b = editor.selectionEnd ?? e0
-            } catch {
-              /* keep the open-time range */
-            }
+            const [a, b] = selection(atProbe)
             // `setRangeText` is undoable and keeps the caret; the manual
             // `input` event is what marks the buffer dirty and re-arms the
             // autosave beat, exactly as a typed keystroke would.
@@ -610,25 +571,30 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   /* drawer */
 
+  function fillDrawer(...cards: HTMLElement[]): void {
+    drawerList.textContent = ''
+    for (const card of cards) drawerList.appendChild(card)
+  }
+
   function openPanel(): void {
     host.classList.add('mm-check-open')
-    check.aside.setAttribute('aria-hidden', 'false')
+    drawer.setAttribute('aria-hidden', 'false')
     backdrop.setAttribute('aria-hidden', 'false')
   }
 
-  function closePanels(): void {
+  function closePanel(): void {
     // F48: leaving the UI cancels the request behind it.
     abortLlm()
     host.classList.remove('mm-check-open')
-    check.aside.setAttribute('aria-hidden', 'true')
+    drawer.setAttribute('aria-hidden', 'true')
     backdrop.setAttribute('aria-hidden', 'true')
   }
 
-  check.close.addEventListener('click', closePanels)
-  backdrop.addEventListener('click', closePanels)
+  drawerClose.addEventListener('click', closePanel)
+  backdrop.addEventListener('click', closePanel)
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && host.contains(document.activeElement)) {
-      if (host.classList.contains('mm-check-open')) closePanels()
+      if (host.classList.contains('mm-check-open')) closePanel()
     }
   })
 
@@ -640,16 +606,11 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     void runCheck()
   })
 
-  function emptyState(html: string): HTMLElement {
-    // Static two-part messages only; all model/user text uses textContent.
+  function emptyState(...lines: string[]): HTMLElement {
     const d = el('div', 'mm-empty')
-    const parts = html.split('<br>')
-    parts.forEach((p, i) => {
+    lines.forEach((line, i) => {
       if (i > 0) d.appendChild(document.createElement('br'))
-      if (p) {
-        const node = el('span', '', p)
-        d.appendChild(node)
-      }
+      d.appendChild(el('span', '', line))
     })
     return d
   }
@@ -682,25 +643,20 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   function renderCheck(result: CheckResult): void {
     const issues = Array.isArray(result.issues) ? (result.issues as CheckIssue[]) : []
-    check.list.textContent = ''
     if (issues.length === 0) {
       if (!editor.value.trim()) {
-        check.list.appendChild(emptyState('Your entry is empty.<br>Write something first.'))
+        fillDrawer(emptyState('Your entry is empty.', 'Write something first.'))
       } else if (typeof result.warning === 'string' && result.warning) {
         const card = el('div', 'mm-issue')
-        const body = el('div', 'mm-issue-body', typeof result.corrected === 'string' ? result.corrected : '')
-        const reason = el('div', 'mm-issue-reason', result.warning)
-        card.appendChild(body)
-        card.appendChild(reason)
-        check.list.appendChild(card)
+        card.appendChild(el('div', 'mm-issue-body', typeof result.corrected === 'string' ? result.corrected : ''))
+        card.appendChild(el('div', 'mm-issue-reason', result.warning))
+        fillDrawer(card)
       } else {
-        const ok = el('div', 'mm-empty')
-        ok.textContent = '✓ No issues. Your English looks natural here.'
-        check.list.appendChild(ok)
+        fillDrawer(el('div', 'mm-empty', '✓ No issues. Your English looks natural here.'))
       }
       return
     }
-    issues.forEach((it, idx) => {
+    fillDrawer(...issues.map((it, idx) => {
       const cat = String(it.category ?? 'grammar').toLowerCase()
       const orig = String(it.original ?? '')
       const sugg = String(it.suggestion ?? '')
@@ -711,10 +667,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       // form: correct English, only not General American. Its pill says so in
       // words, and memoir.css takes the error red off the card.
       const label = cat === 'not_general_american' ? 'not General American' : cat
-      const tag = el('span', 'mm-issue-cat ' + cat, label)
-      const num = el('span', '', '#' + (idx + 1))
-      head.appendChild(tag)
-      head.appendChild(num)
+      head.appendChild(el('span', 'mm-issue-cat ' + cat, label))
+      head.appendChild(el('span', '', '#' + (idx + 1)))
       const body = el('div', 'mm-issue-body')
       body.appendChild(el('span', 'mm-orig', orig))
       body.appendChild(el('span', 'mm-arrow', '→'))
@@ -722,8 +676,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       card.appendChild(head)
       card.appendChild(body)
       card.appendChild(el('div', 'mm-issue-reason', reason))
-      check.list.appendChild(card)
-    })
+      return card
+    }))
   }
 
   async function runCheck(): Promise<void> {
@@ -731,14 +685,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     const content = editor.value
     if (!content.trim()) {
       openPanel()
-      check.list.textContent = ''
-      check.list.appendChild(emptyState('Your entry is empty.'))
+      fillDrawer(emptyState('Your entry is empty.'))
       return
     }
     if (content.length > MEMOIR_CHECK_MAX) {
       openPanel()
-      check.list.textContent = ''
-      check.list.appendChild(emptyState('That entry is too long to check.'))
+      fillDrawer(emptyState('That entry is too long to check.'))
       return
     }
     busy = true
@@ -747,8 +699,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     const prevText = checkBtn.textContent
     checkBtn.textContent = 'Checking…'
     openPanel()
-    check.list.textContent = ''
-    check.list.appendChild(checkingAnim('Reading your entry…', 'This takes a few seconds'))
+    fillDrawer(checkingAnim('Reading your entry…', 'This takes a few seconds'))
     const llm = armLlmDeadline()
     try {
       const r = await fetch(MEMOIR_API + '/check', {
@@ -760,18 +711,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       const data = (await r.json().catch(() => ({}))) as CheckResult & { error?: unknown }
       if (!r.ok) {
         const msg = typeof data.error === 'string' ? data.error : 'HTTP ' + r.status
-        check.list.textContent = ''
-        const err = el('div', 'mm-empty')
-        err.textContent = 'Could not check right now. ' + msg
-        check.list.appendChild(err)
+        fillDrawer(el('div', 'mm-empty', 'Could not check right now. ' + msg))
         return
       }
       renderCheck(data)
     } catch (e) {
-      check.list.textContent = ''
-      const err = el('div', 'mm-empty')
-      err.textContent = 'Check failed: ' + (e instanceof Error ? e.message : String(e))
-      check.list.appendChild(err)
+      fillDrawer(el('div', 'mm-empty', 'Check failed: ' + (e instanceof Error ? e.message : String(e))))
     } finally {
       llm.done()
       busy = false
@@ -788,7 +733,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   /* visibility + lifecycle */
 
   function focusTextarea(): void {
-    // User ruling 2026-09-17: selecting the tab puts the caret in the text.
+    // By ruling, selecting the tab puts the caret in the text.
     // Plain focus() preserves the caret (a return visit lands where it left);
     // the fresh load below already placed it at the end of a real entry, or
     // at the start of a blank one.
@@ -806,10 +751,9 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   function show(): void {
     host.hidden = false
     if (loaded) {
-      // F47: the page used to show whatever it last read for the whole
-      // session, so an outside edit (sync from the other machine) made every
-      // later save conflict forever. A clean page re-reads instead; a dirty
-      // one keeps its unsaved buffer.
+      // F47: after an outside edit (sync from the other machine) a page that
+      // never re-read would conflict on every later save. A clean page
+      // re-reads; a dirty one keeps its unsaved buffer.
       void refreshIfClean()
       focusTextarea()
     } else if (!loading) {
@@ -824,7 +768,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   }
 
   function hide(): void {
-    closePanels()
+    closePanel()
     host.hidden = true
   }
 
@@ -896,8 +840,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       drafts.clear()
       editor.value = ''
       editor.readOnly = true
-      check.list.textContent = ''
-      closePanels()
+      fillDrawer()
+      closePanel()
       setStatus('')
     },
   }

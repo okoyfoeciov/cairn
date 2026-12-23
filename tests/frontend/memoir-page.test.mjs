@@ -167,15 +167,16 @@ test('F47: externalChange() re-reads when clean and keeps when dirty', async () 
 test('F82: tree drags and file drops on the journal are refused', async () => {
   const t = makeTransport()
   const { editor } = await shown(t)
-  const refused = []
-  const drop = (dataTransfer) => {
-    let prevented = false
-    editor.dispatch('drop', { dataTransfer, preventDefault: () => { prevented = true } })
-    refused.push(prevented)
+  for (const type of ['dragover', 'drop']) {
+    const refused = (dataTransfer) => {
+      let prevented = false
+      editor.dispatch(type, { dataTransfer, preventDefault: () => { prevented = true } })
+      return prevented
+    }
+    assert.equal(refused({ types: ['text/plain', 'application/x-cairn-paths'], files: [] }), true, type)
+    assert.equal(refused({ types: ['Files'], files: [{}] }), true, type)
+    assert.equal(refused({ types: ['text/plain'], files: [] }), false, type + ' of plain text')
   }
-  drop({ types: ['text/plain', 'application/x-cairn-paths'], files: [] })
-  drop({ types: ['Files'], files: [{}] })
-  assert.deepEqual(refused, [true, true])
   assert.equal(t.disk.text, 'journal start\n', 'the drop wrote into the journal')
 })
 
@@ -235,6 +236,156 @@ test('F50: a write that fails after reset() leaves the new session clean', async
   await f.then(() => 'resolved', () => 'rejected')
   assert.equal(v.isDirty(), false, 'a retired write dirtied the new session')
   assert.equal(editor.value, '', 'a retired write touched the new buffer')
+})
+
+/** A promise the test settles by hand. */
+function later() {
+  let res, rej
+  const p = new Promise((a, b) => { res = a; rej = b })
+  return { p, res, rej }
+}
+const beats = async (n = 6) => { for (let i = 0; i < n; i++) await settle() }
+
+/* The same rule for every other call on the journal file: `reset()` retires
+ * the session, and whatever the old vault still answers is thrown away. */
+test('F50: a clean re-read that lands after reset() leaves the new journal alone', async () => {
+  const t = makeTransport({ text: 'OLD VAULT journal\n', mtimeMs: 1000 })
+  const { v, editor } = await shown(t)
+  const slow = later()
+  t.readNote = () => slow.p
+  v.externalChange()
+  v.reset()
+  t.disk.text = 'NEW VAULT journal\n'
+  t.disk.mtimeMs = 5000
+  t.readNote = async () => ({ text: t.disk.text, mtimeMs: t.disk.mtimeMs, flags: 0 })
+  v.show()
+  await beats()
+  assert.equal(editor.value, 'NEW VAULT journal\n')
+  slow.res({ text: 'OLD VAULT journal\n', mtimeMs: 1000, flags: 0 })
+  await beats()
+  assert.equal(editor.value, 'NEW VAULT journal\n', 'the old vault text replaced the new page')
+  // The base stayed the new file's too, or this save would conflict.
+  type(editor, 'mine\n')
+  await v.flush()
+  assert.equal(t.disk.text, 'NEW VAULT journal\nmine\n')
+  v.reset()
+})
+
+test('F50: a clean re-read that fails after reset() reports nothing', async () => {
+  const t = makeTransport()
+  const { v, errors } = await shown(t)
+  const slow = later()
+  t.readNote = () => slow.p
+  v.externalChange()
+  v.reset()
+  slow.rej({ kind: 'io' })
+  await beats()
+  assert.deepEqual(errors, [])
+})
+
+test('F50: a load that finds no file after reset() creates none in the new vault', async () => {
+  const t = makeTransport()
+  const slow = later()
+  const created = []
+  t.createNote = async (...a) => { created.push(a); return { path: 'Memoir.md' } }
+  t.readNote = () => slow.p
+  const { v, errors } = mount(t)
+  v.show()
+  await beats()
+  v.reset()
+  slow.rej({ kind: 'notFound' })
+  await beats()
+  assert.deepEqual(created, [], 'a retired load created a file')
+  assert.deepEqual(errors, [])
+})
+
+test('F50: a load retired while it creates the file stops there', async () => {
+  for (const [how, answer] of [
+    ['fails', (c) => c.rej({ kind: 'io' })],
+    ['lands', (c) => c.res({ path: 'Memoir.md' })],
+  ]) {
+    const t = makeTransport()
+    const slow = later()
+    let reads = 0
+    let creates = 0
+    t.readNote = async () => { reads++; throw { kind: 'notFound' } }
+    t.createNote = () => { creates++; return slow.p }
+    const { v, errors } = mount(t)
+    v.show()
+    await beats()
+    assert.equal(creates, 1, 'the create never started')
+    v.reset()
+    answer(slow)
+    await beats()
+    assert.deepEqual(errors, [], how)
+    assert.equal(reads, 1, how + ': the retired load read the new vault')
+  }
+})
+
+test('F50: a retired load does not open the door to a second load of the new session', async () => {
+  const t = makeTransport()
+  const reads = [later(), later(), later()]
+  let started = 0
+  t.readNote = () => reads[started++].p
+  const { v, editor } = mount(t)
+  v.show()
+  await beats()
+  v.reset()
+  v.show()
+  await beats()
+  assert.equal(started, 2)
+  reads[0].res({ text: 'old\n', mtimeMs: 1, flags: 0 })
+  await beats()
+  assert.equal(editor.value, '', 'the old journal landed in the new page')
+  v.hide()
+  v.show()
+  await beats()
+  assert.equal(started, 2, 'a second load started while one was running')
+  // That second load is what would land over text typed after the first.
+  reads[1].res({ text: 'new\n', mtimeMs: 2, flags: 0 })
+  await beats()
+  type(editor, 'typed\n')
+  assert.equal(editor.value, 'new\ntyped\n')
+  v.reset()
+})
+
+test('F50: a write that lands after reset() neither frees nor reschedules the new session', async () => {
+  const t = makeTransport()
+  const writes = []
+  t.writeNote = (_p, text) => {
+    const w = later()
+    writes.push({ text, ...w })
+    return w.p
+  }
+  const { v, editor } = await shown(t)
+  type(editor, 'old vault\n')
+  const oldFlush = v.flush().then(() => 'resolved', () => 'rejected')
+  await beats()
+  assert.equal(writes.length, 1)
+  v.reset()
+  v.show()
+  await beats()
+  type(editor, 'new vault\n')
+  const newFlush = v.flush()
+  await beats()
+  assert.equal(writes.length, 2, 'the new session writes on its own')
+  // The new write is still running when the old one lands.
+  type(editor, 'more\n')
+  editor.dispatch('blur', {})
+  await new Promise((r) => setTimeout(r, 20))
+  writes[0].res({ mtimeMs: 9000 })
+  assert.equal(await oldFlush, 'rejected')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(writes.length, 2, 'the old write let a second write start beside the running one')
+  // The queued save is still the new session's: it goes out after its own write.
+  t.writeNote = async (_p, text) => { writes.push({ text }); return { mtimeMs: 1002 } }
+  writes[1].res({ mtimeMs: 1001 })
+  await newFlush.catch(() => {})
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(writes.length, 3)
+  assert.equal(writes[2].text, 'journal start\nnew vault\nmore\n')
+  assert.equal(v.isDirty(), false)
+  v.reset()
 })
 
 /* F48: an LLM request that never answers must not disable Check for the rest
@@ -373,6 +524,70 @@ test('a not_general_american pill reads "not General American"; the others keep 
   }
 })
 
+/* Every message of the drawer: each one replaces what the drawer held. */
+test('Check: the drawer shows one message for each way a check can end', async () => {
+  const pane = globalThis.document.createElement('div')
+  const v = MO.mountMemoir(pane, {
+    path: 'Memoir.md',
+    transport: makeTransport(),
+    onDirtyChanged: () => {},
+    onFirstCreate: () => {},
+    onError: () => {},
+  })
+  v.show()
+  await beats()
+  const all = () => pane.descendants()
+  const editor = all().find((e) => e.tagName === 'TEXTAREA')
+  const btn = all().find((e) => e.id === 'mm-checkBtn')
+  const shape = (e) => {
+    const name = e.tagName.toLowerCase() + (e.className ? '.' + e.className : '')
+    return e.children.length ? [name, ...e.children.map(shape)] : e.textContent ? [name, e.textContent] : [name]
+  }
+  const drawn = () => all().find((e) => e.classList.contains('mm-list')).children.map(shape)
+  const check = async (text, answer) => {
+    editor.value = text
+    globalThis.fetch = answer
+    btn.dispatch('click', {})
+    await beats()
+    return drawn()
+  }
+  const json = (body, status = 200) => async () => ({ ok: status < 400, status, json: async () => body })
+  try {
+    assert.deepEqual(await check(' \n', json({})), [['div.mm-empty', ['span', 'Your entry is empty.']]])
+    assert.equal(all().find((e) => e.id === 'mm-checkPanel').getAttribute('aria-hidden'), 'false')
+    assert.deepEqual(await check('x'.repeat(12001), json({})),
+      [['div.mm-empty', ['span', 'That entry is too long to check.']]])
+    assert.deepEqual(await check('one', json({ issues: [] })),
+      [['div.mm-empty', '✓ No issues. Your English looks natural here.']])
+    assert.deepEqual(await check('one', json({ issues: [], warning: 'cut short', corrected: 'One.' })),
+      [['div.mm-issue', ['div.mm-issue-body', 'One.'], ['div.mm-issue-reason', 'cut short']]])
+    assert.deepEqual(await check('one', json({ error: 'busy' }, 503)),
+      [['div.mm-empty', 'Could not check right now. busy']])
+    assert.deepEqual(await check('one', json({}, 500)),
+      [['div.mm-empty', 'Could not check right now. HTTP 500']])
+    assert.deepEqual(await check('one', async () => { throw new Error('refused') }),
+      [['div.mm-empty', 'Check failed: refused']])
+    // Emptied while the check ran.
+    assert.deepEqual(await check('one', async () => { editor.value = ''; return json({ issues: [] })() }),
+      [['div.mm-empty', ['span', 'Your entry is empty.'], ['br'], ['span', 'Write something first.']]])
+    assert.deepEqual(await check('one', json({ issues: [{ original: 'a', suggestion: 'b' }, { category: 'Flow', explanation: 'why' }] })), [
+      ['div.mm-issue',
+        ['div.mm-issue-head', ['span.mm-issue-cat grammar', 'grammar'], ['span', '#1']],
+        ['div.mm-issue-body', ['span.mm-orig', 'a'], ['span.mm-arrow', '→'], ['span.mm-sugg', 'b']],
+        ['div.mm-issue-reason', 'fix']],
+      ['div.mm-issue',
+        ['div.mm-issue-head', ['span.mm-issue-cat flow', 'flow'], ['span', '#2']],
+        ['div.mm-issue-body', ['span.mm-orig'], ['span.mm-arrow', '→'], ['span.mm-sugg']],
+        ['div.mm-issue-reason', 'why']],
+    ])
+    v.reset()
+    assert.deepEqual(drawn(), [], 'a vault switch empties the drawer')
+  } finally {
+    delete globalThis.fetch
+    v.reset()
+  }
+})
+
 /* A right mousedown on selected journal text must not collapse it:
  * Chromium moves the caret as the mousedown's default action, so without the
  * guard the selection is gone by `contextmenu` time and Copy could never be
@@ -394,6 +609,144 @@ test('right mousedown keeps a live journal selection, collapses nothing else', a
   editor.selectionEnd = 5
   assert.equal(press(2), false, 'a right press with no selection keeps native caret placement')
   assert.equal(press(0), false, 'a left press is never interfered with')
+})
+
+/* The journal's Copy/Paste menu.  Which selection it acts on is decided three
+ * times: at the right click, when the clipboard probe has answered, and when a
+ * row is picked.  Each reading falls back to the one before it. */
+function journalMenu({ clip = '', probe = async () => clip } = {}) {
+  const doc = globalThis.document
+  doc.body ??= Object.assign(doc.createElement('body'), { clientWidth: 1200, clientHeight: 800 })
+  doc.removeEventListener ??= () => {}
+  globalThis.Node ??= AElement
+  globalThis.HTMLElement ??= AElement
+  globalThis.Event ??= class { constructor(type) { this.type = type } }
+  // `openMenu` measures and places a box; `_minidom.mjs` has no layout.
+  if (!('style' in AElement.prototype)) {
+    Object.defineProperty(AElement.prototype, 'style', { configurable: true, get() { return (this.box ??= {}) } })
+    AElement.prototype.offsetWidth = 100
+    AElement.prototype.offsetHeight = 60
+  }
+  const t = makeTransport({ text: 'one two three', mtimeMs: 1000 })
+  const pane = doc.createElement('div')
+  const copied = []
+  const v = MO.mountMemoir(pane, {
+    path: 'Memoir.md',
+    transport: t,
+    onDirtyChanged: () => {},
+    onFirstCreate: () => {},
+    onError: (e, ctx) => { copied.push([ctx, String(e)]) },
+    readClipboardText: probe,
+    writeClipboardText: async (text) => { copied.push(text) },
+  })
+  const editor = pane.descendants().find((e) => e.tagName === 'TEXTAREA')
+  editor.setRangeText = (text, a, b) => {
+    editor.value = editor.value.slice(0, a) + text + editor.value.slice(b)
+    editor.pasted = [text, a, b]
+  }
+  editor.dispatchEvent = (ev) => editor.dispatch(ev.type, ev)
+  const select = (a, b) => { editor.selectionStart = a; editor.selectionEnd = b }
+  const rightClick = async () => {
+    let prevented = false
+    editor.dispatch('contextmenu', { clientX: 5, clientY: 5, preventDefault: () => { prevented = true } })
+    assert.equal(prevented, true, "the engine's own menu must not open")
+    await beats()
+  }
+  const rows = () => doc.body.querySelectorAll('.ctx-item')
+  const pick = async (label) => {
+    const row = rows().find((r) => r.textContent === label)
+    assert.ok(row, 'no ' + label + ' row')
+    row.dispatch('click', { preventDefault() {}, stopPropagation() {} })
+    await beats()
+  }
+  return { v, t, editor, copied, select, rightClick, pick, labels: () => rows().map((r) => r.textContent) }
+}
+
+test('journal menu: Copy takes the selected text, and is the only row on an empty clipboard', async () => {
+  const j = journalMenu()
+  j.v.show()
+  await beats()
+  j.select(4, 7)
+  await j.rightClick()
+  assert.deepEqual(j.labels(), ['Copy'])
+  await j.pick('Copy')
+  assert.deepEqual(j.copied, ['two'])
+  j.v.reset()
+})
+
+test('journal menu: a selection that moved during the clipboard probe is the one copied', async () => {
+  const slow = later()
+  const j = journalMenu({ probe: () => slow.p })
+  j.v.show()
+  await beats()
+  j.select(0, 3)
+  await j.rightClick()
+  assert.deepEqual(j.labels(), [], 'nothing opens before the probe answers')
+  j.select(4, 13)
+  slow.res('')
+  await beats()
+  await j.pick('Copy')
+  assert.deepEqual(j.copied, ['two three'])
+  j.v.reset()
+})
+
+test('journal menu: text selected during the clipboard probe is offered to Copy', async () => {
+  const slow = later()
+  const j = journalMenu({ probe: () => slow.p })
+  j.v.show()
+  await beats()
+  j.select(3, 3)
+  await j.rightClick()
+  j.select(4, 7)
+  slow.res('')
+  await beats()
+  assert.deepEqual(j.labels(), ['Copy'])
+  await j.pick('Copy')
+  assert.deepEqual(j.copied, ['two'])
+  j.v.reset()
+})
+
+test('journal menu: Paste replaces the selection, or goes in at the caret, and is saved', async () => {
+  for (const [sel, want] of [[[4, 7], 'one NEW three'], [[3, 3], 'oneNEW two three']]) {
+    const j = journalMenu({ clip: 'NEW' })
+    j.v.show()
+    await beats()
+    j.select(...sel)
+    await j.rightClick()
+    assert.deepEqual(j.labels(), sel[0] === sel[1] ? ['Paste'] : ['Copy', 'Paste'])
+    await j.pick('Paste')
+    assert.equal(j.editor.value, want)
+    assert.deepEqual(j.editor.pasted, ['NEW', ...sel])
+    assert.equal(j.v.isDirty(), true, 'a paste counts as typing')
+    await j.v.flush()
+    assert.equal(j.t.disk.text, want)
+    j.v.reset()
+  }
+})
+
+test('journal menu: a selection that can no longer be read falls back to the last one that could', async () => {
+  const j = journalMenu({ clip: 'NEW' })
+  const deaf = () => {
+    for (const k of ['selectionStart', 'selectionEnd']) {
+      Object.defineProperty(j.editor, k, { get() { throw new Error('no selection here') }, configurable: true })
+    }
+  }
+  j.v.show()
+  await beats()
+  j.select(4, 7)
+  await j.rightClick()
+  deaf()
+  await j.pick('Copy')
+  assert.deepEqual(j.copied, ['two'])
+  // Unreadable from the start: there is no range, so only Paste, at the top.
+  await j.rightClick()
+  assert.deepEqual(j.labels(), ['Paste'])
+  await j.pick('Paste')
+  assert.deepEqual(j.editor.pasted, ['NEW', 0, 0])
+  let prevented = false
+  j.editor.dispatch('mousedown', { button: 2, preventDefault: () => { prevented = true } })
+  assert.equal(prevented, false)
+  j.v.reset()
 })
 
 /* A blank journal (only whitespace, e.g. a stray newline autosaved into
