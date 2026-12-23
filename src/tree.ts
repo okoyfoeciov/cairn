@@ -48,7 +48,14 @@
 
 import { chevron, paintIcons } from './icons'
 import { adopt, type TreeBlob } from './treeblob'
-import { openInlineRow, splitExt, type NameEditorHandle, type NameEditorOptions } from './inline-edit'
+import {
+  basename,
+  openInlineRow,
+  parentOf,
+  splitExt,
+  type NameEditorHandle,
+  type NameEditorOptions,
+} from './inline-edit'
 
 /**
  * §3.3, errata 2 (Y5).  The pool is `ceil(clientHeight / --row-h) + 2*OVERSCAN + 1`
@@ -1413,8 +1420,8 @@ export function createTree(host: TreeHost): TreeController {
   }
 
   /** A deliberate toggle — a click on the row, or the keyboard. Animates. */
-  function toggle(i: number, animate = true): void {
-    setOpen(i, (ui[i]! & 1) === 0, animate)
+  function toggle(i: number): void {
+    setOpen(i, (ui[i]! & 1) === 0, true)
   }
 
   function clampScroll(): void {
@@ -1890,17 +1897,11 @@ export function createTree(host: TreeHost): TreeController {
    * Pure helpers (`dropTargetFor`, `isValidDrop`, `filterTopLevel`) are exported
    * on `debug` for unit tests; the event handlers below are thin. */
 
-  /** Parent of `path`: `a/b.md` -> `a`, `a.md` -> `''` (vault root). */
-  function parentOfPath(path: string): string {
-    const cut = path.lastIndexOf('/')
-    return cut < 0 ? '' : path.slice(0, cut)
-  }
-
   /** Display name for the ghost/action: a file's title is its basename
    *  without the last extension — the same `splitExt` rule the row draws
    *  (`.md`, `.epub`, or an attachment's own, E112); folders keep theirs. */
   function shortNameOf(path: string, isDir: boolean): string {
-    const base = path.slice(path.lastIndexOf('/') + 1)
+    const base = basename(path)
     return isDir ? base : splitExt(base).stem
   }
 
@@ -1928,7 +1929,7 @@ export function createTree(host: TreeHost): TreeController {
     if (n < 0) return ''
     const isDir = (blob.kind[n]! & 1) !== 0
     const p = blob.pathOf(n)
-    return isDir ? p : parentOfPath(p)
+    return isDir ? p : parentOf(p)
   }
 
   /** SA + already-there, over the RESOLVED entries (not the raw event):
@@ -1940,13 +1941,12 @@ export function createTree(host: TreeHost): TreeController {
     for (const s of sources) {
       if (s.path === target) return false // onto itself
       if (s.isDir && (target === s.path || target.startsWith(s.path + '/'))) return false // SA: into self/descendant
-      if (parentOfPath(s.path) !== target) moves = true
+      if (parentOf(s.path) !== target) moves = true
     }
     return moves
   }
 
-  /** Blob-order selection entries — the inner half of the controller's
-   *  `getSelection()` (which is defined below and not in scope here). */
+  /** The shift-selection in blob order: the controller's `getSelection()`. */
   function selectionEntries(): { path: string; isDir: boolean }[] {
     if (!blob || selPaths.size === 0) return []
     const out: { path: string; isDir: boolean }[] = []
@@ -1993,9 +1993,7 @@ export function createTree(host: TreeHost): TreeController {
   }
 
   function dropLabelFor(target: string): string {
-    if (target === '') return host.getVaultName?.() ?? 'vault'
-    const cut = target.lastIndexOf('/')
-    return cut < 0 ? target : target.slice(cut + 1)
+    return target === '' ? host.getVaultName?.() ?? 'vault' : basename(target)
   }
 
   /** Remove the ghost, the timer and both highlight bits. Idempotent. */
@@ -2588,15 +2586,7 @@ export function createTree(host: TreeHost): TreeController {
      * Empty until the first shift-click.  main.ts's delete subject reads this;
      * NOTHING else does, and nothing here deletes anything.
      */
-    getSelection(): { path: string; isDir: boolean }[] {
-      if (!blob || selPaths.size === 0) return []
-      const out: { path: string; isDir: boolean }[] = []
-      for (let i = 0; i < blob.n; i++) {
-        const p = blob.pathOf(i)
-        if (selPaths.has(p)) out.push({ path: p, isDir: (blob.kind[i]! & 1) !== 0 })
-      }
-      return out
-    },
+    getSelection: selectionEntries,
 
     /**
      * Command 25's answer, applied.  Re-resolves against the live blob with
