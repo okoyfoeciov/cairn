@@ -289,6 +289,28 @@ Obsidian's 32px bottom margin is not mentioned, so no recorded decision covers i
 
 ---
 
+### LP-24 · A note full of pasted pictures can come back at another line 🟡
+
+**Opened 2026-12-24.** A note comes back at the line it was left at (`reading-place.test.mjs`). In a
+note with many pasted pictures it can land some lines away, when the pane was moved by 4,000 px or
+more at once and the note was left straight after that: 3 of 24 returns, and none of 126 after a mouse
+wheel. The heights in CodeMirror's own map are still wrong at that moment. It says so with
+"Measure loop restarted more than 5 times", and can then move the pane by itself, with or without a
+return. *Closed by:* a height for a pasted picture that is known before it is drawn.
+
+### LP-25 · A letter typed on the line of a large pasted picture costs about 20 ms 🟡
+
+**Opened 2026-12-24.** A pasted picture is its data, on one line of the note: megabytes. Measured with
+2.8 MB: 17 to 23 ms of page work for each letter on that line, so frames are missed, and about half of
+it is CodeMirror comparing the line with what is on the screen. On every other line a letter costs
+what it costs in any note. *Closed by:* pictures kept outside the text, which is another file format.
+
+### LP-26 · Several keys within one frame can leave the note 19 px further down 🟡
+
+**Opened 2026-12-24.** It needs both at once: more than one input in the same frame, and in that
+frame the first word of a list item outgrows its row. 2 of 8 such bursts, sent by a program; 0 of 8
+with a frame between the inputs, which is what typing is. *Closed by:* nobody has met it.
+
 ## 2. The Properties block (§5.4.5, CONTRACT §0.24)
 
 ### PR-2 · The fold state is remembered per note-open, not per file
@@ -1045,6 +1067,10 @@ save and a delete of one note apart. Search has threads of its own. What it cost
 - **A UTF-16 note is searched, with two exceptions** that hardly exist: in one with a NUL character
   in its first 64 KiB the part before it is not searched, and in one with two byte order marks the
   second counts as text.
+- **A UTF-16 note that carries the credentials mark is searched like any other note**, so its lines can
+  show in the results (measured). The mark is looked for in the bytes of the file, before they are
+  converted. Cairn never writes such a file and cannot open one. *Closed by:* looking for the mark
+  after the conversion too.
 
 ### X-23 · The Syncthing suite has not run with this core 🟡
 
@@ -1059,6 +1085,14 @@ code does that, in the core or in the page: a vault with `P` and `Q` open, reope
 answers `['P', 'Q']`. Nothing is drawn for such an entry, and the folder opens by itself if it comes
 back. The cost is only the cap: with more than 2,000 entries the newest are not kept.
 *Closed by:* pruning in `openVault`, or striking the sentence in the contract.
+
+### X-25 · A browser that Cairn starts does not use the slow cores either 🟡
+
+**Opened 2026-12-24.** Linux only, and only on a processor with a few very slow cores: the start script
+(CONTRACT §0.20.5) keeps the app off them, and a program that the app starts inherits that. So a
+browser that was not running when a link was clicked has 12 of 14 cores until it is closed (measured on
+the one such processor there is here). *Closed by:* giving the cores back around `open_external`, which
+costs about 14 ms for each link.
 
 ## 4. What is verified, and what only looks it
 
@@ -1289,6 +1323,7 @@ each will do it again.
 | A **skip is a third kind of green**: no summary line separates "16 skipped" from "16 that cannot fail here" | CONTRACT §0.22.2 E40 |
 | **A test that reads the wrong file cannot fail**, and neither can a feature nobody has executed | CONTRACT §0.20.6.1 E36 |
 | **A relaunch while Cairn is open keeps the OLD renderer**: the single-instance lock hands the new process back to the existing window, and a cached `app.js` can outlive a rebuild. `npm run electron:app` then builds new files that nobody executes — every screenshot still shows the old bug | Dev shell: `app-main.mjs` reloads when the bundle stamp changes; `build-app.mjs` hashes the `app.js` URL |
+| **In a steady glide the page that hangs can show MORE frames.** Chromium waits for a page that is quick, and stops waiting for one that hangs. A mouse wheel moves in notches, and there the quick page wins. Read the longest gaps, not only the frames per second | `tools/scroll-bench.mjs`, its header |
 | Screenshot colour is **framebuffer bytes, not colour**, without `--force-color-profile=srgb` | CONTRACT §0.22.8 |
 | A **relative unit declared twice down one chain is applied twice** — `0.875em` on both the cell and its child is 12.25px | CONTRACT §0.24.9 E58 |
 | **A settle scroll is not neutral.** Scrolling the document twice before reading a line height re-creates every line's DOM, and the re-created lines take whatever strikes are cached — which is why four passes of the 0.8px-line investigation read 24.0 in instances that would have read 24.8. Read the first render, then settle | CONTRACT §0.50.5 E98 |

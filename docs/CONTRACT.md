@@ -541,7 +541,11 @@ a packaging mistake cannot fall back to the welcome screen. `electron-shell/pack
 the shipped binary through a real tree-row click and a real contenteditable insertion and then reads
 the bytes on disk. There is no `Depends:` line in the control file — a dependency list is a promise
 about machines, and §9 E5 says the only machines are the author's. `postinst` sets the setuid bit on
-`chrome-sandbox`. **macOS packaging is verified** (packaged, signed and launched 2026-09-09, K8):
+`chrome-sandbox`. `/usr/bin/cairn` is `tools/launcher.sh`: it sets the two window flags that app code
+sets too late, leaves out processor cores that are less than half as fast as the best and have no
+third cache, and starts the app with room for 512 open files. A step that cannot be done on a computer
+is left out in silence, and the app starts all the same (`tests/frontend/launcher.test.mjs` runs the
+script on made-up computers). **macOS packaging is verified** (packaged, signed and launched 2026-09-09, K8):
 releases ship the signed `.dmg` through the 1.0.0 release; day-to-day dev still runs from
 the checkout with `npm run electron:app`.
 
@@ -4926,7 +4930,7 @@ electron-shell/*.test.mjs     07  the real-engine suites; `ls electron-shell/*.t
                                   list, so this table cannot fall behind it
 tools/verify-geometry.js      01  the G9 probe (§5.11)
 tools/run-g9-electron.sh      01  one G9 run (§5.11)
-tools/pixel-gate.mjs          06  two builds of Cairn, the same screens, zero different pixels
+tools/pixel-gate.mjs          06  two builds of Cairn, the same screens: zero different pixels, every line in the same place
 tools/png.mjs                 06  a PNG reader and writer for the suites that look at a picture
 tools/gen-vault.sh            06  the fixture vaults: G3's 5,000 notes, G4's 10 MB
 tools/scroll-bench.mjs        06  the scroll bench (§5.12.6(d))
@@ -4934,7 +4938,8 @@ tools/package-electron.mjs    07  the .deb / macOS package, no electron-builder
 tools/sign-macos.sh           07  the four-step ad-hoc signing order
 tools/cairn.entitlements      07  what lets the signed app launch at all (§0.22.1)
 tools/verify-electron-pin.mjs 07  gate G-PIN (§6.5)
-tools/verify-launcher.mjs     07  the flags of the packaged launcher
+tools/launcher.sh             07  /usr/bin/cairn: the window flags, no slow cores, a large table of open files
+tools/verify-launcher.mjs     07  the flags of that launcher, and that it is the one packaged
 tools/obsidian-live.mjs       06  the live-Obsidian instrument (§0.41)
 tools/newest-asar.mjs         06  which of Obsidian's asars is the newest; no side effect on import
 THIRD-PARTY-NOTICES.md        07  dependency notices
