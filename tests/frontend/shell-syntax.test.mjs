@@ -136,8 +136,10 @@ test('the package ships every file the shell loads by name', () => {
   for (const f of ['confine.mjs', 'drafts.mjs', 'native.mjs']) {
     assert.ok(seen.has(f), `the walk never reached ${f}, so it proves nothing`)
   }
-  for (const f of SHELL_FILES) {
-    if (/\.[mc]js$/.test(f)) assert.ok(existsSync(join(SHELL, f)), `shell-files.mjs names ${f}, which does not exist`)
+  // A shipped probe is not reached above: harness/index.mjs loads it by its table.
+  for (const f of SHELL_FILES.filter((n) => /\.[mc]js$/.test(n))) {
+    assert.ok(existsSync(join(SHELL, f)), `shell-files.mjs names ${f}, which does not exist`)
+    walk(f, 'shell-files.mjs')
   }
 })
 
@@ -169,8 +171,9 @@ test('F59: a CAIRN_VAULT launch is hermetic, a plain launch is untouched', () =>
 test('F60: the totp/secrets probes give the clipboard back', () => {
   for (const f of ['totp.mjs', 'secrets.mjs']) {
     const src = readFileSync(join(SHELL, 'harness', f), 'utf8')
-    assert.match(src, /const savedClipboard = \(\(\) => \{ try \{ return clipboard\.readText\(\)/, `${f} takes no snapshot`)
-    assert.match(src, /clipboard\.writeText\(savedClipboard\)/, `${f} does not put it back`)
+    // harness-page.test.mjs runs both halves.
+    assert.match(src, /^  const putBack = keepClipboard\(\)$/m, `${f} takes no snapshot when it is armed`)
+    assert.match(src, /clipboard\.readText\(\)\n\s*putBack\(\)/, `${f} does not put it back after the read`)
   }
 })
 

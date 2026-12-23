@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url'
 
 /** electron-shell/, one level up. */
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)))
-const PIXELTEST = process.env.CAIRN_PIXELTEST === '1'
 
 /* CONTRACT §5.11's probe. Tauri compiles it in (`lib.rs:103`, `include_str!`)
    and injects it with `initialization_script`; the Electron equivalent is an
@@ -13,9 +12,7 @@ const PIXELTEST = process.env.CAIRN_PIXELTEST === '1'
    in the page -- is not subject to the page's CSP.
    Read at startup rather than per-injection so a mid-run edit of the file
    cannot make two injections disagree. */
-const PROBE_JS = PIXELTEST
-  ? readFileSync(join(HERE, '..', 'tools', 'verify-geometry.js'), 'utf8')
-  : null
+const PROBE_JS = readFileSync(join(HERE, '..', 'tools', 'verify-geometry.js'), 'utf8')
 
 let probeInjected = false
 /**
@@ -31,7 +28,7 @@ let probeInjected = false
  * never a silent green. That asymmetry is the whole design.
  */
 async function injectProbe(win) {
-  if (!PIXELTEST || probeInjected || !win || win.isDestroyed()) return
+  if (probeInjected || !win || win.isDestroyed()) return
   probeInjected = true
   await win.webContents.executeJavaScript(PROBE_JS).catch((e) => {
     console.error('PIXELTEST: probe injection failed:', e && e.message)
@@ -48,7 +45,7 @@ export function onEmit(event, payload) {
      `emitGeometryReport` (ipc.ts:369), which is one `emit('geometry-report')`.
      Print it as ONE JSON line, then exit 0 iff `ok`. THAT EXIT CODE IS GATE G9,
      and no other process needs to understand the event. */
-  if (event === 'geometry-report' && PIXELTEST) {
+  if (event === 'geometry-report') {
     console.log(JSON.stringify(payload))
     // `ok` already folds fail AND skip (§5.11 errata 2: the field is `skip`,
     // singular, and there is no `skips` alias to read). A missing `ok` is a

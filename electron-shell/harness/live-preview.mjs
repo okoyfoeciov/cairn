@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { FONT_REFERENCE } from './page.mjs'
 
 /* §5.4.4's live preview end to end, for `live-preview.test.mjs`. Inert unless
    asked for, and it REPORTS rather than asserting.
@@ -25,38 +26,12 @@ export async function afterLoad({ win }) {
     new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done((() => {
       const box = document.querySelector('.nc-task input')
       const line = box && box.closest('.cm-line')
-      /* THE FONT REFERENCES (2026-09-13) -- a box laid out by this engine at
-         this scale, in the computed font of refSrc, and NOT the element under
-         test. Two assertions below depend on the font the stack lands on
-         and so cannot be literals: the continuation span is two SPACE
-         ADVANCES plus 16px, and the th's min-width is 6ch of its own face.
-         The span's reference font comes from .cm-content, never from the
-         span: a reference that copied the span's letter-spacing would move
-         with the defect and the assertion could not fail (the same rule and
-         the same mutation as CAIRN_INDENT_PROBE's). The th's comes from the
-         th, because 6ch is defined against the th's own font -- what is under
-         test there is the min-width, not the face. Body-level, hidden,
-         removed before the report; nothing enters .cm-content, where CM6's
-         DOM observer would read it as typing.
-         NO BACKTICKS IN HERE (S0.24.10). */
-      const FONT_PROPS = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch',
-        'fontVariant', 'fontFeatureSettings', 'fontVariationSettings', 'fontKerning',
-        'fontOpticalSizing', 'fontSynthesis', 'fontSizeAdjust', 'letterSpacing',
-        'wordSpacing', 'textRendering']
-      const refBox = (refSrc, css, text) => {
-        const sc = getComputedStyle(refSrc)
-        const host = document.createElement('div')
-        host.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;margin:0;padding:0;border:0'
-        const s = document.createElement('span')
-        s.style.cssText = 'display:inline-block;white-space:pre;text-indent:0;margin:0;padding:0;border:0;min-width:0;' + css
-        for (const k of FONT_PROPS) s.style[k] = sc[k]
-        s.textContent = text
-        host.appendChild(s)
-        document.body.appendChild(host)
-        const out = { w: s.getBoundingClientRect().width, minWidth: getComputedStyle(s).minWidth }
-        host.remove()
-        return out
-      }
+      /* Two assertions depend on the font the stack lands on and cannot be
+         literals: the continuation span is two SPACE ADVANCES plus 16px, and the
+         th's min-width is 6ch of its own face. The th's reference font is the
+         th's own, because 6ch is defined against it: what is under test there is
+         the min-width, not the face. */
+      ${FONT_REFERENCE}
       return {
         tasks: document.querySelectorAll('.nc-task input').length,
         dataTask: box ? box.getAttribute('data-task') : null,
@@ -99,8 +74,7 @@ export async function afterLoad({ win }) {
                    linePadTop: lc.paddingTop, linePadBottom: lc.paddingBottom }
         }),
         /* The reference runs for contIndents' width: n spaces in
-           .cm-content's font, snapped by this engine at this scale. See
-           FONT_PROPS above for why the source is .cm-content. */
+           .cm-content's font, snapped by this engine at this scale. */
         fontRef: (() => {
           const refSrc = document.querySelector('.cm-content')
           if (!refSrc) return null
