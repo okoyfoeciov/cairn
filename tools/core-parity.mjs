@@ -235,6 +235,8 @@ function tame(op, r) {
   if (s.fault) return { fault: true }
   if (s.err) {
     delete s.err.diskMtimeMs
+    /* The addon prints the internals of its trash library here. */
+    if (s.err.kind === 'trashUnavailable') s.err.message = typeof s.err.message
     return s
   }
   if (s.ok && typeof s.ok === 'object' && 'epoch' in s.ok) delete s.ok.epoch
