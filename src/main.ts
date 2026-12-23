@@ -343,13 +343,22 @@ async function importEpubInto(parent: string): Promise<void> {
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /** §3.5: FULL REBUILD, ALWAYS.  There is no delta path and there must not be
- *  one — the blob crosses the IPC once and the frontend re-flattens. */
+ *  one — the blob crosses the IPC once and the frontend re-flattens.
+ *
+ *  A reply that lands after a vault switch belongs to the closed vault and is
+ *  dropped.  Only the root is compared: a vault that is merely lost still shows
+ *  its tree. */
 async function refreshTree(): Promise<void> {
+  const root = vault?.root
   try {
-    tree.applySnapshot(await treeSnapshot())
+    const snapshot = await treeSnapshot()
+    if (vault?.root !== root) return
+    tree.applySnapshot(snapshot)
     // Command 25, same refresh: the secret rows' mark.  A rel the blob does
     // not hold falls out in `setSecrets` and reconciles on the next refresh.
-    tree.setSecrets(await secretNotes())
+    const secrets = await secretNotes()
+    if (vault?.root !== root) return
+    tree.setSecrets(secrets)
   } catch (err) {
     reportError(err, 'tree-snapshot')
   }
@@ -1738,6 +1747,10 @@ async function offerStuckText(stuck: HeldDraft[]): Promise<void> {
 }
 
 async function applyVaultInfo(info: VaultInfo): Promise<void> {
+  // Asked after every `await`: a slow reply must not put this vault's scroll,
+  // note or sort into the one opened meanwhile.  A rescan keeps the root, so it
+  // stops nothing.
+  const replaced = (): boolean => vault?.root !== info.root
   const switched = vault === null || vault.root !== info.root
   // The vault whose loss this page is showing: its note may still be held here.
   const cameBack = vaultLostPath === info.root
@@ -1823,6 +1836,7 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   const recovered = recoverDrafts(info.root).note
   if (switched) tree.setExpanded(info.expanded)
   await refreshTree()
+  if (replaced()) return
   if (switched) tree.setScrollTop(info.scrollTop)
 
   // A recovered note IS the open one; `lastNote` may name an older one.
@@ -1834,6 +1848,7 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
     preview?.path() !== info.lastNote
   ) {
     await openNoteAt(info.lastNote)
+    if (replaced()) return
   } else if ((recovered || cameBack || !switched) && currentNoteState() === 'vault-lost') {
     // F66: the vault is back on the same root and the note is still marked
     // vault-lost — return it to live (the base-mtime guard still detects a
@@ -1863,11 +1878,13 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   if (info.sort !== 0) {
     try {
       await setSort(0)
+      if (replaced()) return
       patchUi({ sort: 0 })
       await refreshTree()
     } catch (err) {
       reportError(err, 'pin-sort')
     }
+    if (replaced()) return
   }
 
   // §7.4 row 3.  On a vault with no `lastNote` — every first open of a new

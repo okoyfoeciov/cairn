@@ -999,3 +999,106 @@ test('a note opened while the previewed file is being deleted keeps the tab', as
   assert.equal(tabs.st.path, 'a.md', 'the tab lost the note that is open')
   assert.deepEqual(lastNotes(calls), [], 'lastNote no longer names it')
 })
+
+/* ═══ a reply of the vault before touches nothing of the open one ═════════ */
+
+/** Tree replies held by hand: `reply(i)` lets the i-th request through.  Each
+ *  tree is a string, so a test reads WHICH one was applied. */
+async function bootHeldTree(extra = {}) {
+  const asked = []
+  let release
+  const booted = await bootPreview({
+    './ipc:treeSnapshot': () => new Promise((r) => { asked.push(r) }),
+    './ipc:secretNotes': () => Promise.resolve(['secret.md']),
+    './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return new Proxy({}, { get: () => () => undefined }) },
+    ...extra,
+  })
+  return {
+    ...booted,
+    release: (reason) => release(reason),
+    reply: async (i, tree) => { asked[i](tree); await drain() },
+  }
+}
+
+const A = vaultInfo({ lastNote: 'only-in-A.md', scrollTop: 777, sort: 2 })
+const B = vaultInfo({ root: '/tmp/B', name: 'B', scrollTop: 5, lastNote: 'in-B.md' })
+/** What an apply does to the page after its first await. */
+const applied = (calls) => calls.log
+  .filter((c) => ['applySnapshot', 'setSecrets', 'setScrollTop', 'openNote', 'setSort'].includes(c.name))
+  .map((c) => c.name + ' ' + c.args[0])
+
+test('a tree reply of the vault before is dropped, with the scroll, the note and the sort that wait behind it', async () => {
+  const { calls, apply, release, reply } = await bootHeldTree()
+  await apply(A)
+  await release('switch')
+  await apply(B)
+  calls.clear()
+  await reply(0, 'tree A')
+  assert.deepEqual(applied(calls), [], 'the closed vault wrote into the open one')
+  await reply(1, 'tree B')
+  assert.deepEqual(applied(calls), ['applySnapshot tree B', 'setSecrets secret.md', 'setScrollTop 5', 'openNote in-B.md'])
+})
+
+test('secret marks that arrive after a switch are dropped too', async () => {
+  const marks = []
+  const { calls, apply, release, reply } = await bootHeldTree({
+    './ipc:secretNotes': () => new Promise((r) => { marks.push(r) }),
+  })
+  await apply(A)
+  await reply(0, 'tree A')
+  await release('switch')
+  await apply(B)
+  calls.clear()
+  marks[0](['A.md'])
+  await drain()
+  assert.deepEqual(applied(calls), [])
+})
+
+test('a switch while the sort order is being corrected leaves the next vault\'s sort alone', async () => {
+  let done
+  const { calls, apply, release, reply } = await bootHeldTree({ './ipc:setSort': () => new Promise((r) => { done = r }) })
+  await apply(A)
+  await reply(0, 'tree A')
+  assert.equal(typeof done, 'function', 'fixture: the sort was never corrected')
+  await release('switch')
+  await apply(B)
+  calls.clear()
+  done()
+  await drain()
+  assert.equal(calls.argsOf('patchUi').some((a) => 'sort' in a[0]), false)
+  assert.equal(calls.countOf('treeSnapshot'), 0)
+})
+
+test('a rescan during the open, a refused release and a lost vault do not stop the open vault\'s own replies', async () => {
+  {
+    const { calls, apply, reply } = await bootHeldTree()
+    await apply(A)
+    await apply(A)
+    calls.clear()
+    await reply(1, 'rescan')
+    await reply(0, 'first')
+    assert.ok(applied(calls).includes('setScrollTop 777'), 'a rescan cancelled the restored scroll')
+    assert.ok(applied(calls).includes('openNote only-in-A.md'), 'a rescan cancelled lastNote')
+  }
+  {
+    let dirty = false
+    const { calls, apply, release, reply } = await bootHeldTree({ './editor:isDirty': () => dirty })
+    await apply(A)
+    dirty = true
+    await assert.rejects(() => release('switch'))
+    dirty = false
+    calls.clear()
+    await reply(0, 'tree A')
+    assert.deepEqual(applied(calls).slice(0, 4),
+      ['applySnapshot tree A', 'setSecrets secret.md', 'setScrollTop 777', 'openNote only-in-A.md'])
+  }
+  {
+    const { calls, got, apply, reply } = await bootHeldTree()
+    await apply(A)
+    got.chromeDeps.onVaultLost(A.root)
+    calls.clear()
+    await reply(0, 'tree A')
+    assert.deepEqual(applied(calls).slice(0, 2), ['applySnapshot tree A', 'setSecrets secret.md'],
+      'a lost vault lost the tree it still shows')
+  }
+})
