@@ -47,7 +47,7 @@ import { readBook, readFile, readNote } from './read.ts'
 import { walkVault } from './scan.ts'
 import { Search } from './search.ts'
 import { SelfWrites } from './self-writes.ts'
-import { isFolder, lstatOrUndefined, mtimeMs } from './stat.ts'
+import { isFolder, lstatOrUndefined, mtimeMs, unixSeconds } from './stat.ts'
 import { SORT_NAME_ASC, sortFrom } from './tree.ts'
 import type { TreeNode } from './tree.ts'
 import { openAt, Vault, vaultInfo } from './vault.ts'
@@ -217,7 +217,7 @@ export class Core {
     if (sort === undefined) throw VaultError.invalidPath('<sort>', 'sort must be 0, 1, 2 or 3')
     const vault = this.#requireVault()
     const epoch = ++this.#epoch
-    vault.tree.setSort(sort, epoch)
+    vault.tree.setSort(sort)
     vault.tree.epoch = epoch
     this.#prefs?.edit((s) => applyPatch(s, vault.root, { sort }))
     this.#prefs?.saveDebounced()
@@ -559,8 +559,4 @@ export class Core {
 /** `path` itself, or anything inside it. */
 function isAtOrUnder(rel: string, path: string): boolean {
   return rel === path || rel.startsWith(`${path}/`)
-}
-
-function unixSeconds(ms: number): number {
-  return Math.floor(Math.max(ms, 0) / 1000)
 }

@@ -13,8 +13,8 @@
 import { VaultError } from './error.ts'
 
 /** Bytes, not characters. */
-export const MAX_NAME_BYTES = 255
-export const MAX_COMPONENTS = 255
+const MAX_NAME_BYTES = 255
+const MAX_COMPONENTS = 255
 
 const RESERVED = /[\\/:*?"<>|]/
 const CONTROL = /[\u0000-\u001f]/

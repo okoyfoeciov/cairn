@@ -36,7 +36,7 @@ import type {
  *  written. */
 export const CLOSE_DEADLINE_MS = 2_000
 /** The end even if writes keep going. */
-export const CLOSE_HARD_CAP_MS = 15_000
+const CLOSE_HARD_CAP_MS = 15_000
 const CLOSE_POLL_MS = 50
 /** How long the last `state.json` write may take, which first waits for what the
  *  core is doing. */

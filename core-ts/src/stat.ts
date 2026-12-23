@@ -8,6 +8,14 @@ export function mtimeMs(st: BigIntStats): number {
   return Number(st.mtimeNs / 1_000_000n)
 }
 
+const MAX_U32 = 0xffff_ffff
+
+/** The time that the tree keeps of a file: 0 before 1970, and never more than
+ *  32 bits. */
+export function unixSeconds(ms: number): number {
+  return Math.min(Math.max(Math.floor(ms / 1000), 0), MAX_U32)
+}
+
 /** `undefined` when nothing is there, or when the disk cannot say. */
 export function lstatOrUndefined(abs: string): BigIntStats | undefined {
   try {

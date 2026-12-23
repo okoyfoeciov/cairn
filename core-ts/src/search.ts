@@ -63,7 +63,7 @@ export function nameSpans(text: string, needle: string): [number, number][] {
 
 /** Names that contain the query, most occurrences first. The whole path counts
  *  only when the query has a `/`: with it, deep vaults match everything. */
-export function filenameHits(snapshot: VaultSnapshot, rawQuery: string): FileGroup[] {
+function filenameHits(snapshot: VaultSnapshot, rawQuery: string): FileGroup[] {
   const needle = trimQuery(rawQuery)
   const usePath = needle.includes('/')
   const hits: { count: number; group: FileGroup }[] = []
