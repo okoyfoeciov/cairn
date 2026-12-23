@@ -466,10 +466,12 @@
 .tr.is-drop         { color: var(--text-accent); }
 .tr.is-drag::before { background-color: var(--accent); }
 .tr.is-drag         { color: var(--text-on-accent); }
-/* The hand cursor everywhere during a drag.  A hovered source row needs no
- * guard: `.tr.is-drag::before` comes after `.tr:hover::before` at equal
- * specificity, and no rule sets a text colour on a hovered row. */
-body.is-grabbing, body.is-grabbing *:not(.workspace-leaf-resize-handle) {
+/* The hand cursor everywhere during a drag, except on the sidebar's edge: it
+ * captures the pointer while it is dragged, so its own `col-resize` shows, as on
+ * Obsidian's `.workspace-leaf-resize-handle` (app.css:3246).  A hovered source
+ * row needs no guard: `.tr.is-drag::before` comes after `.tr:hover::before` at
+ * equal specificity, and no rule sets a text colour on a hovered row. */
+body.is-grabbing, body.is-grabbing *:not(.sidebar-resize) {
   cursor: grabbing !important;
 }
 

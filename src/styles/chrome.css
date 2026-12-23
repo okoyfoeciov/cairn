@@ -377,8 +377,8 @@
 .sidebar-resize:hover,
 .sidebar-resize.is-active { background: var(--accent); border-color: var(--accent); }
 
-/* Nothing may select during a drag.  The cursor is tree.css's
- * `body.is-grabbing` rule. */
+/* Nothing may select during a drag.  tree.css's `body.is-grabbing` rule sets
+ * the cursor everywhere but on the handle, which keeps the one above. */
 .is-grabbing, .is-grabbing * { user-select: none; }
 
 .editor {

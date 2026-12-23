@@ -1,14 +1,22 @@
 /**
  * electron-shell/sidebar.test.mjs -- the parts of the sidebar's look that only
- * the engine can answer: what a glyph paints.
+ * the engine can answer: what a glyph paints, and which pointer shows.
  *
  * The arrow of a search result group is the tree's own mark (CONTRACT §4.5), so
  * the two are compared with each other, in computed style and in pixels.  The
  * frontend tests see the element and its class, and both are right when nothing
  * is drawn.
+ *
+ * The pointer is read twice during a real drag: the computed `cursor`, and the
+ * shape the engine hands the window (`cursor-changed`), which also knows about
+ * pointer capture.  Only the main process hears that event, so the app is
+ * started through a small file that listens and then loads `app-main.mjs`.
  */
 
 import { strict as assert } from 'node:assert'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import process from 'node:process'
 import { after, before, describe, test } from 'node:test'
 import { decodePng } from '../tools/png.mjs'
@@ -23,11 +31,23 @@ const FILES = {
   'Three.md': 'Up the river.\n',
 }
 
+const LISTEN = `import { app } from 'electron'
+app.on('web-contents-created', (_e, wc) => wc.on('cursor-changed', (_e2, type) => console.error('CURSOR ' + type)))
+await import(${JSON.stringify(new URL('app-main.mjs', import.meta.url).href)})
+`
+
 describe('the sidebar, real engine', { skip: SKIP }, () => {
   /** @type {any} */ let app
+  const work = mkdtempSync(join(tmpdir(), 'cairn-sidebar-'))
 
-  before(async () => { app = await launch({ files: FILES, note: 'Note.md' }) })
-  after(async () => { await app?.close() })
+  before(async () => {
+    writeFileSync(join(work, 'main.mjs'), LISTEN)
+    app = await launch({ files: FILES, note: 'Note.md', main: join(work, 'main.mjs') })
+  })
+  after(async () => {
+    await app?.close()
+    rmSync(work, { recursive: true, force: true })
+  })
 
   const until = async (what, expr) => {
     for (let i = 0; i < 100; i++) {
@@ -124,5 +144,67 @@ describe('the sidebar, real engine', { skip: SKIP }, () => {
     // The closed arrow's tip, so the press lands on the drawn line itself.
     await press(group(one), 26)
     assert.equal(await app.evaluate(`${group(one)}.classList.contains('is-collapsed')`), false, 'a press on the arrow\'s own line did not fold')
+  })
+
+  test('dragging the sidebar\'s edge keeps the resize pointer; dragging a row shows the hand', async () => {
+    const mouse = (type, x, y, buttons = 0) => app.send('Input.dispatchMouseEvent',
+      { type, x, y, buttons, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 })
+    /** The shape the window shows, and what the edge and a row compute. */
+    const look = async () => {
+      await app.frames()
+      await sleep(60)
+      const shapes = app.stderr().split('\n').filter((l) => l.startsWith('CURSOR '))
+      return {
+        shown: shapes.at(-1)?.slice(7) ?? null,
+        ...await app.evaluate(`(() => {
+          const row = [...document.querySelectorAll('.tr')].find((r) => !r.hidden)
+          return {
+            edge: getComputedStyle(document.querySelector('.sidebar-resize')).cursor,
+            row: row ? getComputedStyle(row).cursor : null,
+            dragging: document.body.classList.contains('is-grabbing'),
+          }
+        })()`),
+      }
+    }
+    // The tree, whichever of the two views the test before left up.
+    await app.evaluate(`(document.querySelector('.search-panel:not([hidden]) .sr-back')?.click(), 1)`)
+    await until('the tree', `[...document.querySelectorAll('.tr')].some((r) => !r.hidden && r.textContent === 'Three' && r.getBoundingClientRect().height > 0)`)
+
+    const edge = await app.evaluate(`(() => { const b = document.querySelector('.sidebar-resize').getBoundingClientRect(); return { x: b.left + 1, y: b.top + 300 } })()`)
+    const width = () => app.evaluate(`document.querySelector('.sidebar').getBoundingClientRect().width`)
+    const before = await width()
+    await mouse('mouseMoved', edge.x, edge.y)
+    const seen = { over: await look() }
+    await mouse('mousePressed', edge.x, edge.y, 1)
+    seen.pressed = await look()
+    await mouse('mouseMoved', edge.x - 60, edge.y, 1)
+    seen.dragged = await look()
+    assert.equal(await width(), before - 62, 'fixture: the drag did not move the edge')
+    // Past the narrowest sidebar the pointer leaves the edge, which holds it.
+    await mouse('mouseMoved', 20, edge.y, 1)
+    seen.left = await look()
+    await mouse('mouseMoved', edge.x, edge.y, 1)
+    await mouse('mouseReleased', edge.x, edge.y)
+    // The edge now ends at the pointer, so what shows there is not its cursor.
+    seen.released = { ...await look(), shown: null }
+    const resize = { shown: 'col-resize', edge: 'col-resize' }
+    assert.deepEqual(seen, {
+      over: { ...resize, row: 'auto', dragging: false },
+      pressed: { ...resize, row: 'grabbing', dragging: true },
+      dragged: { ...resize, row: 'grabbing', dragging: true },
+      left: { ...resize, row: 'grabbing', dragging: true },
+      released: { ...resize, shown: null, row: 'auto', dragging: false },
+    })
+
+    await app.send('Input.setInterceptDrags', { enabled: true })
+    const row = await app.evaluate(`(() => { const b = [...document.querySelectorAll('.tr')].find((r) => !r.hidden && r.textContent === 'Three').getBoundingClientRect(); return { x: b.left + 50, y: b.top + 13 } })()`)
+    await mouse('mouseMoved', row.x, row.y)
+    await mouse('mousePressed', row.x, row.y, 1)
+    for (const d of [3, 8, 15]) await mouse('mouseMoved', row.x + d, row.y - d, 1)
+    const dragged = await look()
+    await app.send('Input.dispatchDragEvent', { type: 'dragCancel', x: row.x, y: row.y, data: { items: [], dragOperationsMask: 1 } })
+    await mouse('mouseReleased', row.x, row.y)
+    assert.deepEqual({ dragged, dropped: (await look()).dragging },
+      { dragged: { shown: 'grabbing', edge: 'col-resize', row: 'grabbing', dragging: true }, dropped: false })
   })
 })
