@@ -4933,6 +4933,8 @@ electron-shell/shell-files.mjs 07  the one list of shell files the package ships
 electron-shell/build-app.mjs  07  the frontend build (§6.3)
 electron-shell/build-native.mjs 07  core/cairn.node, release by default
 electron-shell/app-chrome.css 07  the drag region (§5.7)
+electron-shell/run-probe.mjs  07  one launch of the app for a suite that reads a probe
+electron-shell/cdp-drive.mjs  07  one launch for a suite that drives the page over DevTools
 electron-shell/*.test.mjs     07  the real-engine suites; `ls electron-shell/*.test.mjs` is the
                                   list, so this table cannot fall behind it
 tools/verify-geometry.js      01  the G9 probe (§5.11)

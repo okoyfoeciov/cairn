@@ -210,7 +210,7 @@ test('only the harness keeps what the page logs', () => {
 
 /** app-main.mjs's own test for "is a probe asked for". */
 const HARNESS_VARIABLE = new RegExp(
-  declLine(APP_MAIN, 'const', 'HARNESS', 'app-main.mjs').match(/\/(\^.*\$)\/\.test\(k\)/)[1],
+  declLine(APP_MAIN, 'const', 'PROBES_ASKED', 'app-main.mjs').match(/\/(\^.*\$)\/\.test\(k\)/)[1],
 )
 
 test('every probe a suite asks for is in the table, its file exists, and its suite reads it', () => {
@@ -236,7 +236,7 @@ test('every probe a suite asks for is in the table, its file exists, and its sui
 test('the harness is the only thing app-main.mjs loads late, and only when asked', () => {
   const code = APP_MAIN.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
   assert.deepEqual(code.match(/\bimport\s*\([^)]*\)/g), ["import('./harness/index.mjs')"])
-  const guard = 'if (HARNESS.length > 0) {'
+  const guard = 'if (PROBES_ASKED.length > 0) {'
   assert.ok(braceBlock(APP_MAIN, APP_MAIN.indexOf(guard), guard).includes("import('./harness/index.mjs')"))
 })
 

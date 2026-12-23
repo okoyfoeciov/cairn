@@ -10,7 +10,7 @@
  *
  * The editor view is reached through CM6's own DOM back-pointer
  * (`.cm-content` -> `cmTile.root.view`, which is what `EditorView.findFromDOM`
- * reads), so no harness seam is needed in `preload.cjs`.  `ready()` fails
+ * reads), so no harness seam is needed in `preload.cjs`.  `launch` fails
  * loudly if that pointer ever stops resolving.
  */
 

@@ -43,6 +43,10 @@ const addon = loadAddon()
 // /usr/bin/cairn launcher (tools/package-electron.mjs). With no flag this
 // Electron picks Wayland on a Wayland session, XWayland's DISPLAY or not
 // (measured: no X11 window exists unless X11 is forced).
+//
+// Nor is the scale factor: a Wayland compositor overrides that switch (measured),
+// and gate G9 compares on the device grid, so it runs at any scale (CONTRACT
+// §0.19.2).
 
 // Before anything asks for a path: `userData` is made from this name.  The About
 // panel shows it too; the macOS menu bar takes its title from the bundle's
@@ -55,7 +59,7 @@ const PIXELTEST = process.env.CAIRN_PIXELTEST === '1'
 
 /** The test probes this launch asks for (harness/index.mjs); none in the user's
  *  app, which then never loads that folder. */
-const HARNESS = Object.keys(process.env).filter((k) => /^CAIRN_(PIXELTEST|CAPTURE|[A-Z_]+_PROBE)$/.test(k))
+const PROBES_ASKED = Object.keys(process.env).filter((k) => /^CAIRN_(PIXELTEST|CAPTURE|[A-Z_]+_PROBE)$/.test(k))
 let harness = null
 
 /**
@@ -167,10 +171,6 @@ app.on('second-instance', () => {
   win.focus()
 })
 
-/* No switch sets the scale factor: a Wayland compositor overrides it (measured),
-   and gate G9 compares on the device grid, so it runs at any scale (CONTRACT
-   §0.19.2). */
-
 const send = (event, payload) => {
   // The other direction, page to shell, is printed at `cairn:emit`.
   if (process.env.CAIRN_DIAG === '1') {
@@ -261,10 +261,6 @@ const COMMANDS = {
     clipboard.writeImage(image)
   },
 }
-
-/** E112. Chromium's built-in PDF viewer extension; its id is fixed in the
-    engine (`extension_misc::kPdfExtensionId`). */
-const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
 
 /* §0.60 E113: a folder the user did not choose is refused here, before the core
    would write it to state.json; only this process knows what was picked.
@@ -377,6 +373,10 @@ app.commandLine.appendSwitch('disable-features', withFeaturesOff(app.commandLine
 const CLIP_ORIGIN = clipOrigin(process.env.CAIRN_MW_ORIGIN)
 if (CLIP_ORIGIN === null) console.error('CAIRN_MW_ORIGIN refused: not a loopback http origin; no pronunciation clip is fetched')
 
+/** E112. Chromium's built-in PDF viewer extension; its id is fixed in the
+    engine (`extension_misc::kPdfExtensionId`). */
+const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
+
 /* Starts the core.  Before `whenReady`: the page's commands are already answered
    above, and one that came first would find no core.
 
@@ -404,12 +404,12 @@ addon.start(
 )
 
 app.whenReady().then(async () => {
-  if (HARNESS.length > 0) {
+  if (PROBES_ASKED.length > 0) {
     try {
       harness = await (await import('./harness/index.mjs')).loadHarness()
     } catch (e) {
       // Exit, or the run that asked for a probe waits for a report that never comes.
-      console.error(`cairn: a test probe could not be loaded (${HARNESS.join(', ')}): ${e && e.message}`)
+      console.error(`cairn: a test probe could not be loaded (${PROBES_ASKED.join(', ')}): ${e && e.message}`)
       app.exit(1)
       return
     }
@@ -488,7 +488,7 @@ app.whenReady().then(async () => {
   const size = windowSize(process.env)
   const { width, height } = size
   const display = screen.getPrimaryDisplay()
-  // Never under --pixeltest: every x that gate G9 asserts is a function of
+  // Never under CAIRN_PIXELTEST: every x that gate G9 asserts is a function of
   // --sidebar-w, and a width dragged yesterday would fail it for no fault.
   const saved = PIXELTEST ? { sidebarW: null, explainH: null } : savedSizes(prefsPath())
 
@@ -650,7 +650,7 @@ app.whenReady().then(async () => {
 
   /* Maximized on launch, which is Cairn's choice and not Obsidian's default; but
      like Obsidian, before it is shown, so the small window is never painted.  Not
-     under --pixeltest: gate G9 asserts the window's own size (§5.11). */
+     under CAIRN_PIXELTEST: gate G9 asserts the window's own size (§5.11). */
   const startMaximized = !PIXELTEST && !HEADLESS
   if (!HEADLESS) {
     win.once('ready-to-show', () => {
