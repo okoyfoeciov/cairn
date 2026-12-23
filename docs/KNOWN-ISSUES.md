@@ -36,7 +36,7 @@ decorator adds `is-unresolved`, and the sheet (`app.css:13495`) gives it `--link
 accent — so a broken link is visibly broken there and is not here.
 
 **THIS is the part that needs the metadata cache**, and it is worth being exact about, because
-`livepreview.ts:20` used to name the cache as the reason the whole construct was absent: the cache
+the header of `livepreview.ts` used to name the cache as the reason the whole construct was absent: the cache
 decides RESOLVED vs UNRESOLVED. Rendering never needed it. The decorator would need one lookup per
 wikilink per rebuild — a name→path map the Rust core can answer from the tree it already holds — and
 a decision about what "resolved" means when two notes share a basename.
@@ -48,7 +48,7 @@ decoration rebuild is a different cost and needs its own measurement.
 
 ### LP-2 · Seven markdown constructs are absent, by decision
 
-`src/livepreview.ts:20` names them: `![[embed]]`, `#tag`, `[^footnote]`, callouts, math, mermaid,
+The header of `src/livepreview.ts` names them: `![[embed]]`, `#tag`, `[^footnote]`, callouts, math, mermaid,
 non-pasted images, inline HTML. Each needs something the app does not have — a second parser or a renderer — so
 the absence is scope, not oversight. `ConstructKind` is a union and §4 is a switch, so none of them is
 structurally blocked.
@@ -137,11 +137,11 @@ Worth pricing before starting.
 
 ### LP-3 · A paragraph longer than 200 lines or 20,000 characters renders its tail raw
 
-`PARA_LOOKBACK = 200` (`src/livepreview.ts:578`) and `INLINE_SLICE = 20_000` (`:574`) bound the
+`PARA_LOOKBACK = 200` and `INLINE_SLICE = 20_000` (`src/livepreview.ts`) bound the
 paragraph-scoped inline scan so that seam rule 5 keeps binding. Past either bound the scanner stops
 backing up, so a `**` that opened 201 lines earlier is not seen and its run renders with its
 asterisks showing. **Nothing warns; it just looks unformatted.** The same bound applies to
-frontmatter through `FM_MAX_LINES = 1000` (`src/livepreview.ts:284`), which is Cairn's and not Obsidian's — `tP` walks
+frontmatter through `FM_MAX_LINES = 1000` (the same file), which is Cairn's and not Obsidian's — `tP` walks
 to the end of the document.
 
 Deliberate, and the trade is stated where the constants are. It is here because the failure is silent
@@ -169,7 +169,7 @@ contract's errata and in `tokens.css`'s provenance comment, not as an open issue
 Obsidian and **12.78** in Cairn: **+1.78px**.
 - **Obsidian:** `.markdown-source-view.mod-cm6 .hr { display: flex; align-items: center }` (app.css:13028).
 - **Cairn:** `.nc-hr-rule { display: inline-block; width: 100%; vertical-align: middle }`
-  (`src/styles/editor.css:906`).
+  (`src/styles/editor.css`).
 
 In absolute y the rule lands **+3.97px** low, which includes the drift LP-18 and PR-8 add above it.
 
@@ -198,7 +198,7 @@ Obsidian's rule is:
 ```
 
 It outranks `.mod-cm6 .HyperMD-list-line.cm-line { padding-top: var(--list-spacing) }` (:13236).
-Cairn's list padding is `src/styles/editor.css:668-670`, and Cairn has no counterpart to the rule.
+Cairn's list padding is on `.cm-line.nc-li` in `src/styles/editor.css`, and Cairn has no counterpart to the rule.
 
 > **THE CONTRACT SAYS THIS RULE CANNOT CHANGE A PIXEL. THE MEASUREMENT SAYS IT DOES.**
 >
@@ -223,7 +223,7 @@ already disposed of the stated reason not to.
 **+4.000**, and the task's text moves by the same 4px.
 
 Obsidian has `.markdown-source-view.mod-cm6 .task-list-label { padding: 0; margin-inline-start: -0.25em }`
-(app.css:~14132); −0.25em is −4px at 16px. Cairn's `.nc-task` (`src/styles/editor.css:829`) has no
+(app.css:~14132); −0.25em is −4px at 16px. Cairn's `.nc-task` (`src/styles/editor.css`) has no
 counterpart.
 
 No ruling covers it.
@@ -235,7 +235,7 @@ No ruling covers it.
 **Opened 2026-09-13 (candidate 6).** Measured: the tick in a ticked box is `#ffffff` in Cairn and
 dark — the ground colour — in Obsidian.
 
-**The cite is right about the line and wrong about what applies.** `src/styles/tokens.css:654` sets
+**The cite is right about the line and wrong about what applies.** `src/styles/tokens.css` sets
 `--checkbox-marker-color: var(--text-on-accent)` and cites `app.css:3254`. In 1.13.7 that declaration
 (:3324) is scoped to `.attachments-gallery .download-attachment-item`. The value on `body` is
 `var(--background-primary)` (:2158).
@@ -251,7 +251,7 @@ No ruling covers it.
 
 **Opened 2026-09-13 (candidate 10). Recorded nowhere before this pass.** Obsidian's `.external-link`
 (app.css:13358) takes `padding-inline-end: 0.9em` = **14.4px**, plus a background glyph. Cairn's
-`.nc-link` (`src/styles/editor.css:525-530`) has neither, so everything after the link on that line sits
+`.nc-link` (`src/styles/editor.css`) has neither, so everything after the link on that line sits
 **14.39px left** in Cairn.
 
 
@@ -280,7 +280,7 @@ This pass did not record the line of Obsidian's guide rule, and Cairn has no rul
 **Opened 2026-09-13; measured outside every gated region.** Same note, `clientHeight` 924: the
 scroller's `scrollHeight` is **1333** in Obsidian and **1303** in Cairn.
 - **Obsidian** pads `.cm-scroller`'s bottom by `--file-margins`, which is 32.
-- **Cairn's** bottom padding is `0`: `src/styles/editor.css:95`,
+- **Cairn's** bottom padding is `0`: `.cm-scroller` in `src/styles/editor.css`,
   `padding: var(--editor-inset-y) var(--editor-inset-x) 0 var(--editor-inset-x)`.
 
 **You see it as a longer scrollbar thumb and a shorter maximum scroll.**
@@ -297,7 +297,7 @@ Obsidian's 32px bottom margin is not mentioned, so no recorded decision covers i
 
 ### PR-2 · The fold state is remembered per note-open, not per file
 
-The fold lives in a `StateField` (`properties.ts:1051`), whose lifetime is the whole reason it is the
+The fold lives in a `StateField` (`collapsedField`, `properties.ts`), whose lifetime is the whole reason it is the
 right home: a note switch is `view.setState(EditorState.create(…))` (M70), which builds a fresh field,
 so the fold resets per note without anything having to notice a switch, and a document edit is a
 transaction the field survives. The remembered state is applied as `display: none` directly, not by
@@ -311,7 +311,7 @@ on a switch.
 
 ### PR-3 · Three property features are absent, and each needs something upstream of it
 
-`src/properties.ts:67` states them: **delete** (Obsidian puts it on a context menu, which is §0.13's
+The header of `src/properties.ts` states them: **delete** (Obsidian puts it on a context menu, which is §0.13's
 open ground), **list editing** for `tags` / `aliases` / any block sequence (gated by `isScalar`,
 because a one-line write cannot reach a value that lives on the following lines), and the **type
 picker / drag-reorder / vault-wide autocomplete** (all of which want a `metadataTypeManager` Cairn has
@@ -320,12 +320,12 @@ data-loss pass; whatever adds list editing has to keep it or earn its own pass.
 
 ### PR-4 · Two deliberate divergences from Obsidian, both stated in the source
 
-- **`inferType(null)` is `'text'`, where `app.js:33085` gives `unknown`** (`src/properties.ts:285-302`).
+- **`inferType(null)` is `'text'`, where `app.js:33085` gives `unknown`** (`src/properties.ts`).
   Obsidian never reaches that branch, because its type manager remembers a type per key across the
   vault; a literal transcription would render every empty `key:` as an orange `null` that cannot be
   edited, so a property you had just added could never be filled in.
 - **`app.css:11188`'s `.is-collapsed .metadata-property { display: none }` is NOT copied**
-  (`src/properties.ts:359`). With `setCollapse` adding the class before the slide runs, the two
+  (`src/properties.ts`, at `slideFold`). With `setCollapse` adding the class before the slide runs, the two
   halves of Obsidian disagree, and copying both would reproduce exactly the abrupt fold the user
   reported. **This one is a guess that renders correctly, not a reading** — it is the item in this
   file most likely to be wrong, and the way to settle it is to watch the real app's rows during a
@@ -356,8 +356,8 @@ the note just above LP-16 in §1):
 Obsidian's box also takes `margin: var(--input-padding)`. Its rules are app.css:12360, plus the global
 `input[type=checkbox]` rule at :14009.
 
-Cairn's checkbox rules are scoped to `.nc-task input[type=checkbox]` (`src/styles/editor.css:820`), and
-the property row's box matches none of them. **`editor.css:1214`'s comment is false**: it says the
+Cairn's checkbox rules are scoped to `.nc-task input[type=checkbox]` (`src/styles/editor.css`), and
+the property row's box matches none of them. **The comment on `.metadata-input-checkbox` there is false**: it says the
 checkbox *"reuses §5's task-box rules"*, and it does not. §0.24.6 E55 made the box toggle, so it works;
 it is just unstyled.
 
@@ -407,7 +407,7 @@ such feature under the block is already offset, so deleting one *lowers* the cou
 
 ### X-1 · `base.css`'s blanket `transition: none !important` is a rule whose reason was deleted
 
-`src/styles/base.css:164`. §5.1 rule 5 is in force and was **not** unilaterally repealed, but its
+The `*, *::before, *::after` rule of `src/styles/base.css`. §5.1 rule 5 is in force and was **not** unilaterally repealed, but its
 stated rationale is §5.12.6's main-thread scroll path, which was WebKitGTK with async scrolling off —
 an engine this repo deleted (§0.20.6 E35), whose successor sustains 105 fps (spike P). **FIVE**
 exemptions now exist (CONTRACT §5.1 lists them):
@@ -481,8 +481,8 @@ with a `/var/…` spelling, or with a symlink, of the vault that is OPEN, and it
 **does nothing** — it neither refuses nor forgets. Both spellings were measured through the addon on
 macOS.
 
-The Rust function is `core/src/app.rs:557`. `open_vault` stores the root canonicalised, on purpose;
-`core/src/prefs.rs:33-54` says so: *"IF YOU ADD A CALLER, CANONICALISE BEFORE YOU CALL"*.
+The Rust function is `forget_vault` in `core/src/app.rs`. `open_vault` stores the root canonicalised, on purpose;
+the header of `core/src/prefs.rs` says so: *"IF YOU ADD A CALLER, CANONICALISE BEFORE YOU CALL"*.
 
 **It was found through a test, not through the app.** `native.test.mjs`'s §0.30 E70 row built its
 vault under `os.tmpdir()`. On a Mac that path begins `/var/folders/…`, and `/var` is a symlink to
@@ -493,7 +493,7 @@ failed on macOS, and passes on Debian, where `/tmp` is a real directory. The tes
 **Why no data is at risk:** every root the frontend hands to command 21 comes out of
 `recent_vaults`, which already holds the canonical spelling.
 
-**One more quirk, INFERRED, NOT MEASURED:** `switchTo` (`src/vaultbar.ts:137`) compares the raw
+**One more quirk, INFERRED, NOT MEASURED:** `switchTo` (`src/vaultbar.ts`) compares the raw
 `pick_vault` path with the canonical `current.root`. So picking a symlink spelling of the open vault
 would release it and reopen it, where it should do nothing. The release flushes first, so nothing is
 lost. Whether macOS's open panel even returns such a spelling was not measured.
@@ -530,19 +530,20 @@ value, which Oceanic has now replaced in Cairn by `--bg-titlebar`.
 
 ### UI-4 · `--shadow-popover` is not Obsidian's modal shadow, and §5.1's "one permitted shadow" is false
 
-**The modal half is TAKEN** (measured 2026-09-14): `src/modal.ts:194` draws Obsidian's own
+**The modal half is TAKEN** (measured 2026-09-14): `src/modal.ts` draws Obsidian's own
 `--shadow-l`, the three-layer value under `.modal-container.mod-dim .modal` (app.css:8894/2944) —
-which is the dimming confirm case Cairn's modal is. See `tokens.css:212-225` for the value and the
+which is the dimming confirm case Cairn's modal is. See `--shadow-l` in `tokens.css` for the value and the
 light/dark twins.
 
-**What remains is the token and two consumers.** `--shadow-popover` (`tokens.css:199`, the single
+**What remains is the token and three consumers.** `--shadow-popover` (`tokens.css`, the single
 `0 2px 8px`) still backs:
 
 - `src/name-prompt.ts` — the `promptForName` dialog;
-- `src/styles/chrome.css:910` — `.inline-edit-msg`.
+- `src/styles/chrome.css` — `.inline-edit-msg`;
+- `src/styles/find.css` — the find bar.
 
-So the app draws two different shadows, and `tokens.css:199`'s comment ("the one permitted shadow",
-from §5.1) is stale: it describes one, and a second is now measured and in use. Either those two
+So the app draws two different shadows, and "the one permitted shadow", which `src/modal.ts` still
+quotes from §5.1, is stale: it describes one, and a second is now measured and in use. Either those
 consumers take a measured token of their own, or §5.1's sentence gets an erratum.
 
 *Closed by:* a measurement for the inline-message/prompt shadow, or a ruling that it does not matter.
@@ -560,8 +561,8 @@ pixels over an 11×10 region differ, max 6 of 255, same grounds and size in both
 
 ### UI-7 · `-webkit-font-smoothing: antialiased` is Cairn's, not Obsidian's 🟡
 
-**Opened 2026-09-13 (candidate 1).** Cairn declares it twice: `src/styles/base.css:58` and
-`src/styles/editor.css:176`. **Obsidian 1.13.7's `app.css` declares no font smoothing anywhere.** The
+**Opened 2026-09-13 (candidate 1).** Cairn declares it on `body` (`src/styles/base.css`) and on
+`.cm-content` (`src/styles/editor.css`). **Obsidian 1.13.7's `app.css` declares no font smoothing anywhere.** The
 declaration came from `docs/spec-01-visual.md:371` (*"grayscale AA, matches macOS default"*), which
 is design detail and not a ruling.
 
@@ -595,8 +596,8 @@ not. **G9 cannot see it**, because it measures box edges. It is part of the `tre
 residual (2,993 px).
 
 **THE CAUSE IS INFERRED FROM CSS, NOT ISOLATED.** The two rows are built differently:
-- **Cairn:** `line-height: var(--row-h)` = 27px (`src/styles/tree.css:211`), with a 25px hover/active
-  fill drawn by a 2px inset shadow (`:376`).
+- **Cairn:** `line-height: var(--row-h)` = 27px (`.tr` in `src/styles/tree.css`), with a 25px
+  hover/active fill on `.tr::before`.
 - **Obsidian:** `padding-top` 4, `line-height` 1.3 and `margin-bottom` 2 (app.css:10353-10363).
 
 Read that way, the offset dates from the scaffold and affects every platform. But the first diagnosis
@@ -674,9 +675,9 @@ either. Each remaining absence is a decision by construction, not an accidental 
 
 **Measured, and a conflict with CONTRACT §5.12.4.3**, which allows a third rendered scroller only
 where §5.12.4's table rules one. On the Memoir tab the rendered-box test counts three:
-the sidebar's scroller, `textarea#mm-editor` (`overflow-y: auto`, `memoir.css:133`) and the check
-drawer's `.mm-scroll` (`overflow-y: auto`, `memoir.css:216`). The drawer counts **open or closed**,
-because closed is `transform: translateX(100%)` (`memoir.css:176`), not `display: none`: the box is
+the sidebar's scroller, `textarea#mm-editor` (`overflow-y: auto`, `memoir.css`) and the check
+drawer's `.mm-scroll` (`overflow-y: auto`, `memoir.css`). The drawer counts **open or closed**,
+because closed is `transform: translateX(100%)`, not `display: none`: the box is
 clipped by `.editor`'s paint containment but still has client rects. G9 never opens Memoir, so no
 gate sees it. §5.12.4's table now records the count as measured and unruled. The reader's
 explanation band, by contrast, has a ruled third scroller (§0.56 E109), a ruled fourth only while
