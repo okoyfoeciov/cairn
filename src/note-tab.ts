@@ -242,7 +242,12 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
    *  inside Memoir every route here (tree click, search hit, link, restore) steps
    *  the page aside first, not a click on the note tab alone. */
   async function openNoteAt(path: string): Promise<boolean> {
-    if (isLost() || isSwitching()) return false
+    if (isLost()) return false
+    if (isSwitching()) {
+      // F54: put the row back, or the next vault marks its row of the same name.
+      tree().setActivePath(openDocumentPath())
+      return false
+    }
     if (path === MEMOIR_PATH) return openMemoir()
     if (isBookPath(path)) return openBookAt(path)
     // E112: the one gate in front of the editor.  A path that is not a note

@@ -1600,6 +1600,7 @@ test('releaseVault: a document clicked at any moment of a switch never opens in 
             await readAll()
             assert.deepEqual(st, { note: null, book: null, file: null, journal: false }, leg)
             assert.equal(tabs.st.path, null, leg)
+            assert.equal(activeRow(), null, `${leg}: the next vault draws that row as the open one`)
 
             await clickRow('b.md')
             await readAll()
