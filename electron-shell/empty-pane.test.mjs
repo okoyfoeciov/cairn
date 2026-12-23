@@ -24,75 +24,25 @@
  */
 
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import process from 'node:process'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { BIN, SKIP } from './cdp-drive.mjs'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = dirname(HERE)
+import { SKIP } from './cdp-drive.mjs'
+import { runProbe } from './run-probe.mjs'
 
 /** `tokens.css`'s `--caret-color: #d7dfe9 [C]` (Oceanic == `--text-normal`). */
 const CARET = 'rgb(215, 223, 233)'
 
-function runProbe(openNote) {
-  const work = mkdtempSync(join(tmpdir(), 'cairn-empty-'))
-  const vault = join(work, 'vault')
-  mkdirSync(join(vault, 'Agent'), { recursive: true })
-  writeFileSync(join(vault, 'Agent', 'Memory.md'), 'x\n')
-
-  const inner = new Promise((resolve, reject) => {
-
-    const child = spawn(BIN, [join(HERE, 'app-main.mjs')], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        CAIRN_HEADLESS: '1',
-        CAIRN_EMPTY_PROBE: '1',
-        CAIRN_VAULT: vault,
-        CAIRN_STATE_DIR: join(work, 'state'),
-        CAIRN_ELECTRON_GEOM: '1200x800',
-        ...(openNote
-          ? { CAIRN_PIXELTEST_EXPANDED: 'Agent', CAIRN_PIXELTEST_NOTE: 'Agent/Memory.md' }
-          : {}),
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
-    let out = ''
-    let err = ''
-    child.stdout.on('data', (d) => { out += d })
-    child.stderr.on('data', (d) => { err += d })
-
-    const kill = setTimeout(() => {
-      child.kill('SIGKILL')
-      reject(new Error('empty probe timed out\nstdout:\n' + out + '\nstderr:\n' + err))
-    }, 90_000)
-
-    child.on('error', (e) => { clearTimeout(kill); reject(e) })
-    child.on('exit', () => {
-      clearTimeout(kill)
-      const line = out.split('\n').find((l) => l.startsWith('EMPTY '))
-      if (!line) {
-        reject(new Error('no EMPTY line\nstdout:\n' + out + '\nstderr:\n' + err))
-        return
-      }
-      resolve(JSON.parse(line.slice('EMPTY '.length)))
-    })
-  })
-  return inner.finally(() => {
-    try { rmSync(work, { recursive: true, force: true }) } catch {}
-  })
-}
+const probe = (openNote) => runProbe({
+  tag: 'EMPTY',
+  env: { CAIRN_EMPTY_PROBE: '1', ...openNote },
+  files: { 'Agent/Memory.md': 'x\n' },
+})
 
 let noNote = null
 let withNote = null
-const probeEmpty = async () => (noNote ??= await runProbe(false))
-const probeOpen = async () => (withNote ??= await runProbe(true))
+const probeEmpty = async () => (noNote ??= await probe({}))
+const probeOpen = async () => (withNote ??= await probe({
+  CAIRN_PIXELTEST_EXPANDED: 'Agent', CAIRN_PIXELTEST_NOTE: 'Agent/Memory.md',
+}))
 
 test('§0.45 E91 with no note open the pane is EMPTY — no element, no text', {
   skip: SKIP,
