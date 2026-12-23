@@ -45,37 +45,22 @@
   <!-- content x 0..411.  The first 88px are the macOS traffic-light reserve
        (§5.6): the discs span content x 21..73. -->
   <div class="titlebar-left">
-    <!-- §0.6 E8, A USER DECISION: the `search` and `folder-open` buttons that
-         stood here are DELETED, and both are still reachable — Search is
-         Mod-Shift-F (§7.2, chrome.ts's keydown) and the vault switcher is the
-         `.vault-switch` button in the vault bar at the bottom left (§5.10 R2).
-         Nothing became unreachable, which is the only thing that made this
-         safe to do; it is E4's "no inert decoration" applied one step further,
-         to a control that duplicated another.
-
-         THE ELEMENT ITSELF STAYS, and it is not decoration: it is what reserves
-         --sidebar-w so `.tab-strip` starts on 412, and it is a drag region
-         (§5.7).  Deleting it would move the tab off its measured x 430. -->
+    <!-- No buttons here (§0.6 E8): search is Mod-Shift-F and the vault switcher
+         is in the vault bar.  `.titlebar-left` STAYS: it reserves --sidebar-w so
+         `.tab-strip` starts on 412, and it is a drag region (§5.7). -->
     <div class="spacer"></div>
   </div>
 
   <!-- content x 412..1919.  Tab left edge 430 = 412 + 18. -->
   <div class="tab-strip">
-    <!-- TWO FIXED TABS: the note tab and the `Memoir` tab (user features
-         2026-09-15 and 2026-09-16).  NEITHER carries a close button — user
-         ruling 2026-09-16: *"Please remove the close button on the first tab:
-         We don't need that. Two tabs will be always on this app. Fixed. Can't
-         close!"*  The note tab is hidden with no note open (§7.4 row 3); the
-         Memoir tab is visible whenever a vault is open and opens vault-root
-         `Memoir.md` (created lazily on first select), hidden from the sidebar
-         (src/tree.ts's MEMOIR_PATH) so it appears ONLY here.  Inactive styling
-         (transparent, faint text, hover pill) is transcribed from Obsidian
-         1.13.7's own `.workspace-tab-header` (app.css:6706-7060): an inactive
-          tab carries no fill, no ring and no shoulder curves.  Behaviour is
-          owner 03's in src/tabstrip.ts.  There is no `(deleted)` marker: it is
-          STRUCK.
-          The NOTE tab ships visible and `mountChrome()` hides it at boot
-          whenever no note is open (tabstrip.ts's `hideTabUntilWired`). -->
+    <!-- TWO FIXED TABS, the note tab and `Memoir`.  Neither has a close button:
+         both are always part of the app.  The note tab ships visible and
+         `mountChrome()` hides it at boot when no note is open (tabstrip.ts's
+         `hideTabUntilWired`, §7.4 row 3).  The Memoir tab shows whenever a vault
+         is open; it opens the vault-root `Memoir.md`, created on first select
+         and left out of the sidebar (tree.ts's MEMOIR_PATH).  An inactive tab
+         has no fill, no ring and no shoulder curves, as Obsidian 1.13.7's
+         `.workspace-tab-header` (app.css:6706-7060). -->
     <div class="tab is-active" role="tab">
       <span class="tab-inner">
         <span class="tab-label">Untitled</span>
@@ -86,15 +71,8 @@
         <span class="tab-label">Memoir</span>
       </span>
     </div>
-    <!-- §0.30 E71 — THERE IS NO `+`.  The new-tab button is DELETED, at the
-         user's request: *"Remove the new tab icon. We don't need that feature.
-         We only support single-tab viewer. New note/folder works on the sidebar,
-         not here!"*  It was a NEW NOTE button wearing Obsidian's new-TAB glyph.
-         New note keeps its two real routes — Mod-N, and the tree's context menu
-         (§0.12 E14, §0.16 E18) — and those two are where the destination is
-         unambiguous.  (2026-09-15: the strip holds TWO tabs now — the note tab
-         and the fixed `Memoir` tab above — but still no `+`: Memoir is fixed,
-         not created, so there is nothing for a new-tab button to do.) -->
+    <!-- No `+`: the tabs are fixed (§0.30 E71).  A new note is Mod-N or the
+         tree's context menu. -->
   </div>
 
   <!-- §0.5 E7, spike N §3 — THE LINUX WINDOW CONTROLS.  `display: none` unless
@@ -129,23 +107,10 @@
   <!-- content x 0..411, y 40..963 at the default width. -->
   <aside class="sidebar">
 
-    <!-- §0.12 E14, A USER DECISION: the five-slot nav toolbar that stood here —
-         New note, New folder, Sort, Refresh, Collapse all — is DELETED, at the
-         source, and the 40px band it occupied is gone with it.  The tree
-         scroller now starts at content y 40, immediately under the strip, and
-         is 881 tall (the vault bar below it is 43, not the 37 §5.10 R2 gave —
-         see chrome.css `.vault-bar`).  §5.9 is STRUCK in its entirety.
-
-         NOTHING BECAME UNREACHABLE except Collapse all, which is REMOVED
-         rather than rehomed: New note is Mod-N and the row menus; New folder is
-         the row menus; Sort is pinned to file name A-Z and is no longer a
-         choice; Refresh is the `[ Refresh ]` button on the watcher-degraded
-         banner, which is the ONLY moment it was ever worth a click (§7.3
-         case 16).
-
-         This is §9 E4's "no inert decoration" applied to a whole strip: four of
-         the five duplicated an affordance that already existed, and the fifth
-         only mattered in a failure state that now draws its own control. -->
+    <!-- No nav toolbar (§0.12 E14): the tree scroller starts at content y 40,
+         directly under the strip.  New note and New folder are in the row menus,
+         the sort is fixed to file name A-Z, and Refresh is on the
+         watcher-degraded banner, the only state that needs it (§7.3 case 16). -->
 
     <!-- THE BANNER SLOT.  Three kinds of sibling are inserted HERE by
          src/chrome.ts — as siblings of the live scroller and never as children
@@ -185,14 +150,9 @@
 
     <!-- §0.7 E9 — THE RESIZE HANDLE.  A 3px column absolutely positioned at the
          sidebar's right edge, so it takes NO layout space: it overlays the
-         sidebar's own 3px right padding and the sidebar is still 412 wide at
-         rest.  LAST CHILD on purpose — every banner is inserted as a sibling of
-         the live scroller ABOVE it (§3.3), and a handle earlier in the list
-         would sit in the middle of that reconciler.  (An older revision of this
-         comment claimed the vault bar is `order: 1`.  IT IS NOT: there is no
-         `order` declaration anywhere in src/styles/, and the sidebar's column is
-         DOM order alone.  Corrected under E14 and reported as a pre-existing
-         defect rather than quietly fixed.)
+         sidebar's own 3px right padding.  LAST CHILD on purpose: the banners are
+         inserted as siblings of the live scroller above it (§3.3), and the
+         column's order is DOM order alone.
 
          `role="separator"` with `aria-orientation` is the ARIA pattern for a
          window splitter, and it is NOT a drag handle — dragging this resizes
@@ -210,42 +170,9 @@
          the 17px legacy scrollbar (§5.12.4.2, ~7 MB at 2x, a G5d failure). -->
     <div id="ed"></div>
 
-    <!-- §0.45 E91 — THERE IS NO `No note open` LINE.  §7.4's `.empty-state`
-         element stood here (a centred `--text-faint` line, toggled by owner
-         03's tabstrip.ts) and is DELETED at the user's request, in the same
-         breath as §7.5's first-run panel: *"delete that text also."*
-
-         With no note open the pane is now EMPTY, which is what Obsidian shows —
-         it has no editor in that state at all, so it has no caret and no
-         placeholder line either.  §0.45 E92 takes the caret away for the same
-         reason; the two together are the whole of what was on screen.
-
-         §7.4's table keeps its other four rows: the tab is still not rendered
-         with no note open, and the ✕ still goes through the dirty-buffer
-         guard. -->
-
-    <!-- §0.44 E89 — THERE IS NO FIRST-RUN PROMPT, and its absence is a ruling.
-         §7.5 (M65) drew a centred `Open folder as vault…` button here whenever
-         `current_vault()` answered `{state:'none'}`.  The user's words:
-         *"Remove this text and this feature.  We already have the vault picker
-         at the bottom left corner."*
-
-         M65's reason was that a fresh install would otherwise wait forever
-         behind an empty sidebar and an empty pane WITH NO PROMPT — and that
-         reason expired: §5.10 R2's vault bar is drawn in every state, its
-         `.vault-switch` button opens the recents popover in every state, and
-         that popover's last row is `Open folder as vault…` wired to the very
-         same `pickAndSwitch()` (§0.27 E67.5).  So the route is not lost, it is
-         merely singular, which is E8's own argument for deleting the title-bar
-         buttons applied one step further: a second control that duplicates
-         another is the thing §9 E4 rejects.
-
-         The pane IS blank on a fresh install, and deliberately so.  This
-         comment used to end "`.empty-state` above ships visible and reads
-         `No note open`" — that element is gone too (§0.45 E91), so there is
-         now nothing centred in `.editor` in any state and nothing left to
-         stack.  The vault bar at the bottom left is the whole of the UI a
-         user sees before they pick a vault. -->
+    <!-- Nothing is drawn here with no note open (§0.45 E91), as in Obsidian, or
+         with no vault (§0.44 E89): the vault bar's switcher is there in every
+         state and its last row is `Open folder as vault…`. -->
   </main>
 </div>
 
