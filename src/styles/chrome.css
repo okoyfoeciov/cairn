@@ -874,8 +874,8 @@
 .watch-degraded-actions { display: flex; gap: 6px; }
 
 /* The ink is `--text-muted`, NOT `--text-error`.  The vault is intact and every
- * note is still readable and writable; what stopped is the live update.  Red is
- * reserved for `.vault-lost` and for Delete, and spending it here would leave
+ * note is still readable and writable; what stopped is the live update.  Of the
+ * sidebar's banners only `.vault-lost` is red: spending it here would leave
  * nothing louder for the case where the vault is actually gone.
  * MUST come after the shared line rule: same specificity. */
 .watch-degraded-line { color: var(--text-muted); }

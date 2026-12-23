@@ -218,8 +218,8 @@
  *
  * CM6 records a block's height as `child.dom.getBoundingClientRect().height`
  * (`@codemirror/view` 6.43, `measureVisibleLineHeights`) — a BORDER BOX, which
- * excludes margins.  Both widgets carry Obsidian's own `margin-block-end`
- * (`--inline-title-margin-bottom` and `.metadata-container`'s 2rem), so the map
+ * excludes margins.  The title and the Properties panel carry Obsidian's own
+ * `margin-block-end` (`--inline-title-margin-bottom`, and 2rem), so the map
  * was short by 12.944px on every note and by 44.944px on every note with
  * frontmatter, while the layout was right.  `posAtCoords` picks the block out
  * of the MAP, so a click landed up to two lines below the pointer — reported by

@@ -1194,8 +1194,8 @@ test('§0.12 E14 — the degraded signal is a BANNER, not a lit button, at the s
                               chromeCss.indexOf('.watch-degraded-line'))
   assert.match(bar, /overflow:\s*hidden/)
   assert.equal(/overflow[^;]*:\s*(auto|scroll|overlay)/.test(bar), false)
-  // Red is kept for a vault that is gone. The muted ink wins by source order
-  // alone, so its rule must come after the one the banners share.
+  // Of the sidebar's banners only the vault that is gone is red. The muted ink
+  // wins by source order alone, so its rule must come after the shared one.
   const inks = [...chromeCss.matchAll(/([^{}]*\.watch-degraded-line)\s*\{([^}]*)\}/g)]
     .map((m) => /color:\s*([^;]+);/.exec(m[2])?.[1])
   assert.deepEqual(inks, ['var(--text-error)', 'var(--text-muted)'])
