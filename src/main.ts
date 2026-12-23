@@ -1912,6 +1912,27 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
 /* ═══════════════════════════════════════════════════════════════════════════
  * 8.  §1.6 — the flush-on-quit handshake, the frontend's half.
  * ═══════════════════════════════════════════════════════════════════════════ */
+
+/** The question behind every refused quit.  TRUE means the window is closing.
+ *
+ *  `keep` is the default, so it has the focus on open and is what Escape picks.
+ *  F52: only an explicit `quit` quits.  A dialog that could not open answers with
+ *  its own default, and an unknown answer must never discard the text. */
+async function askToQuit(title: string, detail: string, keepLabel = 'Keep editing'): Promise<boolean> {
+  const pick = await openModal({
+    title,
+    detail,
+    buttons: [
+      { id: 'keep', label: keepLabel },
+      { id: 'quit', label: 'Discard changes and quit', destructive: true },
+    ],
+    defaultId: 'keep',
+  })
+  if (pick !== 'quit') return false
+  await confirmClose(true).catch((e: unknown) => reportError(e, 'confirm-close'))
+  return true
+}
+
 async function flushAndClose(): Promise<void> {
   // EDITOR BUFFER FIRST, THE MEMOIR PAGE'S SECOND, `state.json` LAST (§1.6,
   // §7.6).  Rust closes the instant it sees `confirm_close(true)`, so every
@@ -1921,16 +1942,11 @@ async function flushAndClose(): Promise<void> {
   // below can see.
   if (heldDrafts.length > 0) {
     await confirmClose(false, 'conflict')
-    const pick = await openModal({
-      title: 'Your unsaved text is not back yet.',
-      detail: 'Cairn crashed and is still opening the vault. Quitting now discards what you had not saved.',
-      buttons: [
-        { id: 'keep', label: 'Keep Cairn open' },
-        { id: 'quit', label: 'Discard changes and quit', destructive: true },
-      ],
-      defaultId: 'keep',
-    })
-    if (pick === 'quit') await confirmClose(true).catch((e: unknown) => reportError(e, 'confirm-close'))
+    await askToQuit(
+      'Your unsaved text is not back yet.',
+      'Cairn crashed and is still opening the vault. Quitting now discards what you had not saved.',
+      'Keep Cairn open',
+    )
     return
   }
   const r = await editorFlushAndClose()
@@ -1944,18 +1960,11 @@ async function flushAndClose(): Promise<void> {
     const m = await flushMemoirForClose()
     if (!m.ok) {
       await confirmClose(false, m.kind)
-      const pick = await openModal({
-        title: 'This journal entry could not be saved.',
-        detail: 'The write was refused (' + m.kind + '). Your entry is still on the Memoir page.',
-        buttons: [
-          { id: 'keep', label: 'Keep editing' },
-          { id: 'quit', label: 'Discard changes and quit', destructive: true },
-        ],
-        defaultId: 'keep',
-      })
-      // F52: positive too — only an explicit `quit` quits.
-      if (pick === 'quit') await confirmClose(true).catch((e: unknown) => reportError(e, 'confirm-close'))
-      else void openMemoir()
+      const quitting = await askToQuit(
+        'This journal entry could not be saved.',
+        'The write was refused (' + m.kind + '). Your entry is still on the Memoir page.',
+      )
+      if (!quitting) void openMemoir()
       return
     }
     // The reader has no buffer to refuse, only a position; queue it before the
@@ -1969,25 +1978,13 @@ async function flushAndClose(): Promise<void> {
   // not for a refused write, so `confirm_close(false, kind)` DISARMS it and the
   // window stays open behind the modal.
   await confirmClose(false, r.kind)
-  // §1.6.1's first call site, printed in the contract and reproduced here.
-  // `keep` is the default, so it is focused on open and is what Escape picks —
-  // Escape can never be the button that discards the user's text.
-  // F52: the destructive arm is POSITIVE — only an explicit `quit` quits. A
-  // refused dialog answers with its own default, which is never `quit`, so an
-  // unknown answer keeps the window open rather than discarding the buffer.
-  const pick = await openModal({
-    title: 'This note could not be saved.',
-    detail: 'The write was refused (' + r.kind + '). Your changes are still in the editor.',
-    buttons: [
-      { id: 'keep', label: 'Keep editing' },
-      { id: 'quit', label: 'Discard changes and quit', destructive: true },
-    ],
-    defaultId: 'keep',
-  })
-  if (pick === 'quit') await confirmClose(true).catch((e: unknown) => reportError(e, 'confirm-close'))
-  // A refused prompt answers with its own default and leaves the open dialog
-  // up: pulling focus to the editor would steal it from that dialog.
-  else if (!modalIsOpen()) focusEditor()
+  const quitting = await askToQuit(
+    'This note could not be saved.',
+    'The write was refused (' + r.kind + '). Your changes are still in the editor.',
+  )
+  // A prompt that was refused because another dialog is up leaves that dialog
+  // open: pulling focus to the editor would steal it from there.
+  if (!quitting && !modalIsOpen()) focusEditor()
 }
 
 /** F26: flush the journal for the quit handshake. A resolved flush is not

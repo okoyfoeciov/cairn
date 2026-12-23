@@ -250,6 +250,46 @@ test('E117 — a quit before the text is back asks, and only `quit` quits', asyn
   }
 })
 
+/* ═══ §1.6 — Escape on any of the three quit dialogs keeps the window ═════ */
+
+test('Escape on a quit dialog keeps the window, and each one goes back to its own text', async () => {
+  const memoir = (over) => {
+    const log = []
+    const impl = { visible: () => false, isDirty: () => false, flush: () => Promise.resolve(), show: () => { log.push('show') }, ...over }
+    return { log, page: new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : impl[p] ?? (() => undefined)) }) }
+  }
+  const legs = {
+    'held text': { m: memoir(), extra: { ...opening, './ipc:crashDrafts': () => [heldNote()] } },
+    journal: { m: memoir({ flush: () => Promise.reject({ kind: 'conflict' }) }), extra: { './editor:onFlushAndClose': () => Promise.resolve({ ok: true }) } },
+    note: { m: memoir(), extra: { './editor:onFlushAndClose': () => Promise.resolve({ ok: false, kind: 'conflict' }) } },
+  }
+  const seen = {}
+  for (const [leg, { m, extra }] of Object.entries(legs)) {
+    const { calls, got, apply } = await bootPreview({
+      // `openModal` answers Escape with the dialog's own default.
+      './modal:openModal': (a) => Promise.resolve(a[0].defaultId),
+      './memoir:mountMemoir': () => m.page,
+      ...extra,
+    })
+    if (leg !== 'held text') await apply(vaultInfo())
+    calls.clear()
+    got.flushAndClose()
+    await drain()
+    const [spec] = calls.argsOf('openModal')[0]
+    assert.deepEqual(calls.argsOf('confirmClose'), [[false, 'conflict']], `${leg}: Escape quit`)
+    assert.equal(spec.defaultId, 'keep', leg)
+    assert.deepEqual(spec.buttons[1], { id: 'quit', label: 'Discard changes and quit', destructive: true }, leg)
+    seen[leg] = [spec.buttons[0].label, m.log.includes('show'), calls.countOf('focusEditor')]
+  }
+  // The label of the safe button, whether the journal was shown, and whether
+  // the editor took the focus.
+  assert.deepEqual(seen, {
+    'held text': ['Keep Cairn open', false, 0],
+    journal: ['Keep editing', true, 0],
+    note: ['Keep editing', false, 1],
+  })
+})
+
 /* ═══ §7.3 case 4 — renames and moves go through the write chain ═════════ */
 
 test('a tree rename runs on the write chain and hands the editor the rename itself', async () => {
