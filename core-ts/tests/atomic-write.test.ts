@@ -1,0 +1,757 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import type { BigIntStats } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { Worker } from 'node:worker_threads'
+
+import { atomicWrite, seams, writeNote } from '../src/atomic-write.ts'
+import { VaultError } from '../src/error.ts'
+import type { VaultErrorWire } from '../src/error.ts'
+import {
+  FLAG_BOM,
+  FLAG_CRLF,
+  MAX_NOTE_BYTES,
+  decodeNote,
+  type WriteArgs,
+} from '../src/note-frame.ts'
+import { readNote, readNoteFramed } from '../src/read.ts'
+import { SelfWrites, mtimeMs } from '../src/self-writes.ts'
+import { parseTempPid, sweepTemp } from '../src/temp-names.ts'
+
+const ATOMIC_WRITE_TS = new URL('../src/atomic-write.ts', import.meta.url).href
+const SELF_WRITES_TS = new URL('../src/self-writes.ts', import.meta.url).href
+const IS_ROOT = process.getuid?.() === 0
+
+afterEach(() => {
+  seams.beforeRecheck = undefined
+  seams.afterRename = undefined
+})
+
+function tempDir(t: TestContext): string {
+  const dir = mkdtempSync(join(tmpdir(), 'cairn-atomic-write-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+const bytes = (text: string): Uint8Array => Buffer.from(text)
+const text = (abs: string): string => readFileSync(abs, 'utf8')
+const stat = (abs: string): BigIntStats => statSync(abs, { bigint: true })
+const mode = (abs: string): number => lstatSync(abs).mode & 0o7777
+
+function args(rel: string, baseMtimeMs: number | null, create = false, flags = 0): WriteArgs {
+  return { rel, flags, baseMtimeMs, create }
+}
+
+function seed(dir: string, name: string, body: string): { abs: string; base: number } {
+  const abs = join(dir, name)
+  writeFileSync(abs, body)
+  return { abs, base: mtimeMs(stat(abs)) }
+}
+
+/** The error as the page gets it. */
+function refusal(op: () => unknown): VaultErrorWire {
+  let caught: unknown
+  try {
+    op()
+  } catch (e) {
+    caught = e
+  }
+  assert.ok(caught instanceof VaultError, `expected a VaultError, got ${String(caught)}`)
+  return caught.wire
+}
+
+/** Another program's save: a new file renamed over the note. */
+function replaceBy(abs: string, body: string, mtimeSeconds: number): void {
+  const theirs = join(dirname(abs), '.syncthing.tmp')
+  writeFileSync(theirs, body)
+  utimesSync(theirs, mtimeSeconds, mtimeSeconds)
+  renameSync(theirs, abs)
+}
+
+/* ── what a save leaves behind ── */
+
+test('a save leaves the note and nothing else', (t) => {
+  const dir = tempDir(t)
+  const { abs, base } = seed(dir, 'Misc.md', 'old\n')
+  writeNote(abs, args('Misc.md', base), bytes('new\n'), new SelfWrites())
+  assert.deepEqual(readdirSync(dir), ['Misc.md'])
+  assert.equal(text(abs), 'new\n')
+})
+
+test('a failed save leaves no temp behind and the old text whole', (t) => {
+  if (IS_ROOT) return t.skip('root can write anywhere')
+  const dir = tempDir(t)
+  const ro = join(dir, 'ro')
+  mkdirSync(ro)
+  const { abs } = seed(ro, 'Misc.md', 'old\n')
+  chmodSync(ro, 0o500)
+  const wire = refusal(() =>
+    writeNote(abs, args('ro/Misc.md', null), bytes('new\n'), new SelfWrites())
+  )
+  chmodSync(ro, 0o700)
+  assert.deepEqual(wire, {
+    kind: 'io',
+    path: ro,
+    code: 13,
+    message: 'Permission denied (os error 13)',
+  })
+  assert.deepEqual(readdirSync(ro), ['Misc.md'])
+  assert.equal(text(abs), 'old\n')
+})
+
+test('a rename that fails after the temp is written leaves no temp behind', (t) => {
+  if (IS_ROOT) return t.skip('root can write anywhere')
+  const dir = tempDir(t)
+  /* A file cannot be renamed over a folder. */
+  const target = join(dir, 'state.json')
+  mkdirSync(target)
+  assert.equal(refusal(() => atomicWrite(target, bytes('{}'), null)).kind, 'io')
+  assert.deepEqual(readdirSync(dir), ['state.json'])
+})
+
+test('an overwrite keeps the mode and a new note gets 0644', (t) => {
+  const dir = tempDir(t)
+  const s = new SelfWrites()
+  for (const m of [0o640, 0o600, 0o666, 0o444, 0o755]) {
+    const { abs } = seed(dir, `m${m}.md`, 'old\n')
+    chmodSync(abs, m)
+    writeNote(abs, args('m.md', null), bytes('new\n'), s)
+    assert.equal(mode(abs), m, `0${m.toString(8)}`)
+    assert.equal(text(abs), 'new\n')
+  }
+  const old = process.umask(0o077)
+  try {
+    const fresh = join(dir, 'Fresh.md')
+    writeNote(fresh, args('Fresh.md', null, true), bytes('x\n'), s)
+    assert.equal(mode(fresh), 0o644)
+  } finally {
+    process.umask(old)
+  }
+})
+
+test('a 255-byte note name saves and leaves no temp', (t) => {
+  for (const name of [`${'a'.repeat(252)}.md`, `${'日'.repeat(84)}.md`]) {
+    assert.equal(Buffer.byteLength(name), 255)
+    const dir = tempDir(t)
+    const abs = join(dir, name)
+    const s = new SelfWrites()
+    writeNote(abs, args(name, null, true), bytes(''), s)
+    for (let i = 0; i < 3; i++) {
+      writeNote(abs, args(name, null), bytes(`save ${i}\n`), s)
+      assert.equal(text(abs), `save ${i}\n`)
+    }
+    assert.deepEqual(readdirSync(dir), [name])
+  }
+})
+
+/* ── our own save is not somebody else's change ── */
+
+test('the fingerprint is recorded before the rename, and only for a save that lands', (t) => {
+  const { abs, base } = seed(tempDir(t), 'Misc.md', 'old\n')
+  const s = new SelfWrites()
+  let atRename = false
+  seams.afterRename = (p) => {
+    atRename = s.matchesOnDisk(p)
+  }
+  const r = writeNote(abs, args('Misc.md', base), bytes('new\n'), s)
+  assert.ok(atRename, 'the event for the rename can arrive before the fingerprint')
+  assert.ok(s.matchesOnDisk(abs), 'no fingerprint was recorded')
+  assert.equal(s.size, 1)
+
+  const refused = new SelfWrites()
+  seams.beforeRecheck = (p) => writeFileSync(p, 'theirs, longer\n')
+  refusal(() => writeNote(abs, args('Misc.md', r.mtimeMs), bytes('x\n'), refused))
+  assert.equal(refused.size, 0, 'a refused save left a fingerprint')
+})
+
+/* ── whether a save may create a note ── */
+
+test('a save without `create` never creates', (t) => {
+  const dir = tempDir(t)
+  const abs = join(dir, 'Gone.md')
+  for (const base of [null, 123]) {
+    assert.deepEqual(
+      refusal(() => writeNote(abs, args('Gone.md', base), bytes('typed\n'), new SelfWrites())),
+      { kind: 'notFound', path: 'Gone.md' }
+    )
+    assert.deepEqual(readdirSync(dir), [], 'an autosave resurrected a deleted note')
+  }
+})
+
+test('a save with `create` never overwrites', (t) => {
+  const dir = tempDir(t)
+  const { abs, base } = seed(dir, 'Taken.md', "somebody else's note\n")
+  for (const b of [null, base]) {
+    assert.deepEqual(
+      refusal(() => writeNote(abs, args('Taken.md', b, true), bytes('mine\n'), new SelfWrites())),
+      { kind: 'alreadyExists', path: 'Taken.md' }
+    )
+  }
+  /* A dangling symlink takes the name too. */
+  symlinkSync('nowhere', join(dir, 'Link.md'))
+  assert.equal(
+    refusal(() =>
+      writeNote(join(dir, 'Link.md'), args('Link.md', null, true), bytes('x'), new SelfWrites())
+    ).kind,
+    'alreadyExists'
+  )
+  assert.equal(text(abs), "somebody else's note\n")
+})
+
+test('a save with `create` creates', (t) => {
+  const abs = join(tempDir(t), 'SavedAs.md')
+  const r = writeNote(abs, args('SavedAs.md', null, true), bytes('mine\n'), new SelfWrites())
+  assert.equal(text(abs), 'mine\n')
+  assert.deepEqual(r, { mtimeMs: mtimeMs(stat(abs)), size: 5 })
+})
+
+test('a folder is not a note', (t) => {
+  const abs = join(tempDir(t), 'Folder.md')
+  mkdirSync(abs)
+  for (const create of [false, true]) {
+    assert.deepEqual(
+      refusal(() => writeNote(abs, args('Folder.md', null, create), bytes('x'), new SelfWrites())),
+      { kind: 'notADirectory', path: 'Folder.md' }
+    )
+  }
+})
+
+test('after an outside rename a save writes neither name, and Save As is the way out', (t) => {
+  const dir = tempDir(t)
+  const s = new SelfWrites()
+  const { abs: old, base } = seed(dir, 'Misc.md', 'original\n')
+  const moved = join(dir, 'Other.md')
+  renameSync(old, moved)
+  assert.equal(
+    refusal(() => writeNote(old, args('Misc.md', base), bytes('dirty\n'), s)).kind,
+    'notFound'
+  )
+  writeNote(join(dir, 'Rescued.md'), args('Rescued.md', null, true), bytes('dirty\n'), s)
+  assert.equal(text(join(dir, 'Rescued.md')), 'dirty\n')
+  assert.equal(
+    refusal(() => writeNote(moved, args('Other.md', null, true), bytes('dirty\n'), s)).kind,
+    'alreadyExists'
+  )
+  assert.equal(text(moved), 'original\n')
+  assert.deepEqual(readdirSync(dir).sort(), ['Other.md', 'Rescued.md'])
+})
+
+test('a note whose folder was deleted does not come back', (t) => {
+  const dir = tempDir(t)
+  mkdirSync(join(dir, 'A/B'), { recursive: true })
+  const { abs, base } = seed(join(dir, 'A/B'), 'n.md', 'open and dirty\n')
+  rmSync(join(dir, 'A'), { recursive: true })
+  for (const b of [base, null]) {
+    assert.equal(
+      refusal(() => writeNote(abs, args('A/B/n.md', b), bytes('typed\n'), new SelfWrites())).kind,
+      'notFound'
+    )
+  }
+  assert.deepEqual(readdirSync(dir), [])
+})
+
+/* ── a change made by another program ── */
+
+test('an outside edit is never overwritten without asking', (t) => {
+  const dir = tempDir(t)
+  const { abs, base } = seed(dir, 'Misc.md', 'original\n')
+  execFileSync(process.execPath, [
+    '-e',
+    `setTimeout(() => require('node:fs').writeFileSync(process.argv[1], 'their version\\n'), 20)`,
+    abs,
+  ])
+  const disk = mtimeMs(stat(abs))
+  assert.notEqual(disk, base, 'the fixture did not move the mtime')
+  /* Refused every time, not only the first. */
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(
+      refusal(() => writeNote(abs, args('Misc.md', base), bytes('mine\n'), new SelfWrites())),
+      { kind: 'conflict', path: 'Misc.md', diskMtimeMs: disk }
+    )
+  }
+  assert.equal(text(abs), 'their version\n')
+  assert.deepEqual(readdirSync(dir), ['Misc.md'])
+  /* "Keep mine": the person was asked. */
+  const r = writeNote(abs, args('Misc.md', null), bytes('mine\n'), new SelfWrites())
+  assert.equal(text(abs), 'mine\n')
+  assert.deepEqual(r, { mtimeMs: mtimeMs(stat(abs)), size: 5 })
+  assert.deepEqual(readdirSync(dir), ['Misc.md'])
+})
+
+test('a note dated before 1970 can still be saved', (t) => {
+  const { abs } = seed(tempDir(t), 'Old.md', 'old\n')
+  /* A `Date`, because a negative number means "now" to `utimes`. */
+  utimesSync(abs, new Date(-1500), new Date(-1500))
+  const base = readNote(abs, 'Old.md').mtimeMs
+  assert.equal(base, -1500)
+  writeNote(abs, args('Old.md', base), bytes('new\n'), new SelfWrites())
+  assert.equal(text(abs), 'new\n')
+})
+
+test('an in-place outside write during the save is a conflict', (t) => {
+  const dir = tempDir(t)
+  const { abs, base } = seed(dir, 'Misc.md', 'original\n')
+  const later = Math.floor(Date.now() / 1000) + 3600
+  seams.beforeRecheck = (p) => {
+    writeFileSync(p, 'their edit, longer\n')
+    utimesSync(p, later, later)
+  }
+  assert.deepEqual(
+    refusal(() => writeNote(abs, args('Misc.md', base), bytes('mine\n'), new SelfWrites())),
+    { kind: 'conflict', path: 'Misc.md', diskMtimeMs: later * 1000 }
+  )
+  assert.equal(text(abs), 'their edit, longer\n')
+  assert.deepEqual(readdirSync(dir), ['Misc.md'])
+})
+
+test('a rename over the note during the save is a conflict even with equal time and size', (t) => {
+  const dir = tempDir(t)
+  const { abs } = seed(dir, 'Misc.md', 'original\n')
+  utimesSync(abs, 1_700_000_000, 1_700_000_000)
+  const base = mtimeMs(stat(abs))
+  seams.beforeRecheck = (p) => replaceBy(p, 'REMOTE!!\n', 1_700_000_000)
+  assert.deepEqual(
+    refusal(() => writeNote(abs, args('Misc.md', base), bytes('mine\n'), new SelfWrites())),
+    { kind: 'conflict', path: 'Misc.md', diskMtimeMs: base }
+  )
+  assert.equal(text(abs), 'REMOTE!!\n')
+  assert.deepEqual(readdirSync(dir), ['Misc.md'])
+})
+
+test('a note deleted during the save is not recreated', (t) => {
+  for (const guarded of [true, false]) {
+    const dir = tempDir(t)
+    const { abs, base } = seed(dir, 'Misc.md', 'original\n')
+    seams.beforeRecheck = unlinkSync
+    assert.deepEqual(
+      refusal(() =>
+        writeNote(abs, args('Misc.md', guarded ? base : null), bytes('mine\n'), new SelfWrites())
+      ),
+      { kind: 'notFound', path: 'Misc.md' }
+    )
+    assert.deepEqual(readdirSync(dir), [], `guarded=${guarded}: the save resurrected a note`)
+  }
+})
+
+test('Save As does not replace a file that appeared during the save', (t) => {
+  const dir = tempDir(t)
+  const abs = join(dir, 'New.md')
+  seams.beforeRecheck = (p) => writeFileSync(p, "somebody else's\n")
+  assert.deepEqual(
+    refusal(() => writeNote(abs, args('New.md', null, true), bytes('mine\n'), new SelfWrites())),
+    { kind: 'alreadyExists', path: 'New.md' }
+  )
+  assert.equal(text(abs), "somebody else's\n")
+  assert.deepEqual(readdirSync(dir), ['New.md'])
+})
+
+test('Keep mine still overwrites an outside change made during the save', (t) => {
+  const { abs } = seed(tempDir(t), 'Misc.md', 'original\n')
+  seams.beforeRecheck = (p) => writeFileSync(p, 'theirs, again\n')
+  writeNote(abs, args('Misc.md', null), bytes('mine\n'), new SelfWrites())
+  assert.equal(text(abs), 'mine\n')
+})
+
+test('the receipt names our write, not a replacement that landed after the rename', (t) => {
+  const { abs, base } = seed(tempDir(t), 'Misc.md', 'original\n')
+  const theirs = 'REMOTE EDIT, a different length\n'
+  seams.afterRename = (p) => replaceBy(p, theirs, 1_700_000_000)
+  const s = new SelfWrites()
+  const r = writeNote(abs, args('Misc.md', base), bytes('mine\n'), s)
+  assert.equal(r.size, 5, 'the receipt describes the replacement')
+  assert.notEqual(r.mtimeMs, mtimeMs(stat(abs)), 'the receipt describes the replacement')
+  assert.ok(!s.matchesOnDisk(abs), 'the replacement is suppressed as our echo')
+  /* The next autosave uses the receipt as its base. */
+  assert.equal(
+    refusal(() => writeNote(abs, args('Misc.md', r.mtimeMs), bytes('mine 2\n'), s)).kind,
+    'conflict'
+  )
+  assert.equal(text(abs), theirs)
+})
+
+test('Keep mine over a symlink replaces the link, not its target, and ignores its mode', (t) => {
+  const outside = seed(tempDir(t), 'secret.md', 'secret\n').abs
+  chmodSync(outside, 0o600)
+  const abs = join(tempDir(t), 'Top.md')
+  symlinkSync(outside, abs)
+  writeNote(abs, args('Top.md', null), bytes('mine\n'), new SelfWrites())
+  assert.ok(lstatSync(abs).isFile(), 'the link is still there')
+  assert.equal(mode(abs), 0o644)
+  assert.equal(text(abs), 'mine\n')
+  assert.equal(text(outside), 'secret\n', 'it wrote through the link')
+})
+
+/* ── one save at a time ── */
+
+test('of two saves with the same base only the first lands', (t) => {
+  const abs = join(tempDir(t), 'Note.md')
+  const s = new SelfWrites()
+  for (let round = 0; round < 20; round++) {
+    writeFileSync(abs, `start ${round}\n`)
+    /* An old base, as after a stall: the new time can never equal it. */
+    utimesSync(abs, 1_700_000_000, 1_700_000_000)
+    const base = mtimeMs(stat(abs))
+    const r = writeNote(abs, args('Note.md', base), bytes(`older ${round}\n`), s)
+    assert.deepEqual(
+      refusal(() => writeNote(abs, args('Note.md', base), bytes(`newer ${round}\n`), s)),
+      { kind: 'conflict', path: 'Note.md', diskMtimeMs: r.mtimeMs }
+    )
+    assert.equal(text(abs), `older ${round}\n`)
+    assert.deepEqual(r, { mtimeMs: mtimeMs(stat(abs)), size: Number(stat(abs).size) })
+  }
+})
+
+/* Anything queued while a save runs must start after it. An `await` inside the
+ * save would let it in between the check and the rename. */
+test('a rename asked for during a save runs after it and carries the newest text', async (t) => {
+  const dir = tempDir(t)
+  const { abs, base } = seed(dir, 'Untitled.md', 'stale\n')
+  let done: Promise<void> | undefined
+  seams.beforeRecheck = (p) => {
+    done = Promise.resolve().then(() => renameSync(p, join(dir, 'My title.md')))
+  }
+  writeNote(abs, args('Untitled.md', base), bytes('newest\n'), new SelfWrites())
+  assert.equal(text(abs), 'newest\n', 'the rename ran inside the save')
+  await done
+  assert.deepEqual(readdirSync(dir), ['My title.md'])
+  assert.equal(text(join(dir, 'My title.md')), 'newest\n')
+})
+
+test('a delete asked for during a save runs after it and the note stays deleted', async (t) => {
+  const dir = tempDir(t)
+  const { abs, base } = seed(dir, 'Misc.md', 'old\n')
+  let done: Promise<void> | undefined
+  seams.beforeRecheck = (p) => {
+    done = Promise.resolve().then(() => unlinkSync(p))
+  }
+  writeNote(abs, args('Misc.md', base), bytes('new\n'), new SelfWrites())
+  assert.equal(text(abs), 'new\n', 'the delete ran inside the save')
+  await done
+  assert.deepEqual(readdirSync(dir), [])
+})
+
+/* ── the bytes ── */
+
+test('reading and saving with no edit is byte-identical', (t) => {
+  const dir = tempDir(t)
+  const s = new SelfWrites()
+  const cjk = '你好世界 😀🇯🇵'
+  const cases: Record<string, string> = {
+    'lf.md': 'one\ntwo\nthree\n',
+    'crlf.md': 'one\r\ntwo\r\nthree\r\n',
+    'bom-lf.md': '\ufeffone\ntwo\n',
+    'bom-crlf.md': '\ufeffone\r\ntwo\r\n',
+    'bom-crlf-cjk.md': `\ufeff${cjk}\r\n${cjk}\r\n`,
+    'cjk-200k.md': cjk.repeat(Math.floor((200 * 1024) / Buffer.byteLength(cjk))),
+    'ascii-1m.md': 'the quick brown fox\n'.repeat(Math.floor((1024 * 1024) / 20)),
+    'no-newline.md': 'no newline at eof',
+    'empty.md': '',
+    'bom-only.md': '\ufeff',
+    'lone-cr.md': 'old mac\rendings\rhere',
+    'utf8.md': 'héllo — 日本語 🎉\n',
+  }
+  for (const [name, original] of Object.entries(cases)) {
+    const { abs } = seed(dir, name, original)
+    const read = readNote(abs, name)
+    const got = Buffer.from(read.text)
+    assert.ok(!got.includes('\ufeff') && !got.includes('\r\n'), `${name}: BOM or CRLF in the text`)
+    writeNote(abs, args(name, read.mtimeMs, false, read.flags), read.text, s)
+    assert.ok(readFileSync(abs).equals(Buffer.from(original)), `${name} changed`)
+
+    /* And through the frame the page receives. */
+    const note = decodeNote(readNoteFramed(abs, name))
+    writeNote(abs, args(name, note.mtimeMs, false, note.flags), note.text, s)
+    assert.ok(readFileSync(abs).equals(Buffer.from(original)), `${name} changed by the frame`)
+  }
+  assert.deepEqual(readdirSync(dir).sort(), Object.keys(cases).sort())
+})
+
+test('mixed line endings are unified on CRLF, never stripped', (t) => {
+  const { abs } = seed(tempDir(t), 'mixed.md', 'crlf\r\nbare\nboth\r\n\nend')
+  const s = new SelfWrites()
+  for (let i = 0; i < 2; i++) {
+    const read = readNote(abs, 'mixed.md')
+    writeNote(abs, args('mixed.md', read.mtimeMs, false, read.flags), read.text, s)
+    assert.equal(text(abs), 'crlf\r\nbare\r\nboth\r\n\r\nend')
+  }
+})
+
+test('a save over the limit is refused, counted as it would land on the disk', (t) => {
+  const dir = tempDir(t)
+  const { abs } = seed(dir, 'AtCap.md', 'x')
+  const s = new SelfWrites()
+  const tooLarge = (body: Uint8Array, flags: number, landed: number): void =>
+    assert.deepEqual(
+      refusal(() => writeNote(abs, args('AtCap.md', null, false, flags), body, s)),
+      { kind: 'tooLarge', path: 'AtCap.md', bytes: landed, limit: MAX_NOTE_BYTES }
+    )
+  tooLarge(Buffer.alloc(MAX_NOTE_BYTES + 1, 'y'), 0, MAX_NOTE_BYTES + 1)
+  tooLarge(Buffer.alloc(MAX_NOTE_BYTES, 'y'), FLAG_BOM, MAX_NOTE_BYTES + 3)
+  const lines = Buffer.alloc(MAX_NOTE_BYTES, 'y').fill('\n', MAX_NOTE_BYTES - 4)
+  tooLarge(lines, FLAG_CRLF, MAX_NOTE_BYTES + 4)
+  assert.equal(text(abs), 'x')
+  assert.deepEqual(readdirSync(dir), ['AtCap.md'])
+
+  assert.equal(writeNote(abs, args('AtCap.md', null), lines, s).size, MAX_NOTE_BYTES)
+  assert.equal(readNote(abs, 'AtCap.md').text.length, MAX_NOTE_BYTES)
+})
+
+/* ── state.json ── */
+
+test('atomicWrite creates or replaces, and answers with the metadata of the file', (t) => {
+  const dir = tempDir(t)
+  const abs = join(dir, 'state.json')
+  const made = atomicWrite(abs, bytes('{}'), null)
+  assert.equal(mode(abs), 0o644)
+  assert.deepEqual([made.ino, made.mtimeNs, made.size], [stat(abs).ino, stat(abs).mtimeNs, 2n])
+
+  atomicWrite(abs, bytes('{"a":1}'), 0o600)
+  assert.equal(mode(abs), 0o600)
+  assert.equal(text(abs), '{"a":1}')
+  assert.deepEqual(readdirSync(dir), ['state.json'])
+
+  const nowhere = join(dir, 'no such folder')
+  const wire = refusal(() => atomicWrite(join(nowhere, 'state.json'), bytes('{}'), null))
+  assert.equal(wire.kind, 'io', 'our own temp being unwritable is not "your note is missing"')
+  assert.equal(wire.kind === 'io' && wire.path, nowhere)
+})
+
+/* ── killed in the middle, and read in the middle ── */
+
+const WRITER = `
+  import { seams, writeNote } from ${JSON.stringify(ATOMIC_WRITE_TS)}
+  import { SelfWrites } from ${JSON.stringify(SELF_WRITES_TS)}
+  import { writeSync } from 'node:fs'
+  const abs = process.argv[1]
+  const args = { rel: 'Note.md', flags: 0, baseMtimeMs: null, create: false }
+  const save = (body) => writeNote(abs, args, body, new SelfWrites())
+`
+
+function leftovers(dir: string): string[] {
+  return readdirSync(dir).filter((n) => parseTempPid(n) !== undefined)
+}
+
+test('killed between the write and the rename: the old text, and debris the sweep takes', (t) => {
+  const dir = tempDir(t)
+  const { abs } = seed(dir, 'Note.md', 'before\n')
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `${WRITER}
+       seams.beforeRecheck = () => process.kill(process.pid, 'SIGKILL')
+       save(Buffer.from('new text\\n'))`,
+      abs,
+    ],
+    { encoding: 'utf8' }
+  )
+  assert.equal(child.signal, 'SIGKILL', child.stderr)
+  assert.equal(text(abs), 'before\n')
+  const left = leftovers(dir)
+  assert.equal(left.length, 1)
+  assert.ok(sweepTemp(join(dir, left[0] ?? '')))
+  assert.deepEqual(readdirSync(dir), ['Note.md'])
+})
+
+test('killed at any moment: the note is the old text or the new, never torn', async (t) => {
+  const before = Buffer.from('OLD '.repeat(256 * 1024))
+  const after = Buffer.from('NEW '.repeat(1024 * 1024))
+  let debris = 0
+  let wrote = 0
+  for (let round = 0; round < 8; round++) {
+    const dir = tempDir(t)
+    const abs = join(dir, 'Note.md')
+    writeFileSync(abs, before)
+    const child = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `${WRITER}
+         const body = Buffer.from('NEW '.repeat(1024 * 1024))
+         writeSync(1, 'ready')
+         for (;;) save(body)`,
+        abs,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] }
+    )
+    await new Promise((resolve, reject) => {
+      child.stdout.once('data', resolve)
+      child.once('exit', () => reject(new Error('the writer ended by itself')))
+    })
+    /* The first save, and a steady state of saves, are different moments. */
+    await new Promise((resolve) => setTimeout(resolve, 1 + round * 7))
+    child.removeAllListeners('exit')
+    const gone = new Promise((resolve) => child.once('exit', resolve))
+    child.kill('SIGKILL')
+    await gone
+
+    const now = readFileSync(abs)
+    assert.ok(
+      now.equals(before) || now.equals(after),
+      `round ${round}: torn, ${now.length} bytes beginning ${now.subarray(0, 16).toString()}`
+    )
+    if (now.equals(after)) wrote += 1
+    const left = leftovers(dir)
+    if (left.length > 0) debris += 1
+    for (const name of left) assert.ok(sweepTemp(join(dir, name)), `${name} survived the sweep`)
+    assert.deepEqual(readdirSync(dir), ['Note.md'], `round ${round}`)
+  }
+  assert.ok(wrote > 0, 'no save finished, so nothing was killed in the middle of one')
+  t.diagnostic(`8 kills: ${wrote} after a finished save, ${debris} with a temp on the disk`)
+})
+
+test('a save that returned is on the disk when the process ends', (t) => {
+  const dir = tempDir(t)
+  const { abs } = seed(dir, 'Note.md', 'before\n')
+  execFileSync(process.execPath, [
+    '--input-type=module',
+    '-e',
+    `${WRITER}
+     save(Buffer.from('typed but not yet saved\\n'))
+     process.exit(0)`,
+    abs,
+  ])
+  assert.equal(text(abs), 'typed but not yet saved\n')
+  assert.deepEqual(readdirSync(dir), ['Note.md'])
+})
+
+test('a concurrent reader never sees a partial note', async (t) => {
+  const dir = tempDir(t)
+  const abs = join(dir, 'Synced.md')
+  const a = Buffer.from('OLD '.repeat(256 * 1024))
+  const b = Buffer.from('NEW '.repeat(256 * 1024))
+  writeFileSync(abs, a)
+  const stop = new Int32Array(new SharedArrayBuffer(4))
+  const reader = new Worker(
+    `const { workerData: { abs, a, b, stop }, parentPort } = require('node:worker_threads')
+     const fs = require('node:fs')
+     parentPort.postMessage('ready')
+     let reads = 0
+     const torn = []
+     while (Atomics.load(stop, 0) === 0) {
+       const got = fs.readFileSync(abs)
+       if (got.equals(a) || got.equals(b)) reads += 1
+       else torn.push(got.length)
+     }
+     parentPort.postMessage({ reads, torn })`,
+    { eval: true, workerData: { abs, a, b, stop } }
+  )
+  const next = (): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      reader.once('message', resolve)
+      reader.once('error', reject)
+    })
+  await next()
+  const s = new SelfWrites()
+  for (let i = 0; i < 40; i++) {
+    writeNote(abs, args('Synced.md', null), b, s)
+    writeNote(abs, args('Synced.md', null), a, s)
+  }
+  const report = next()
+  Atomics.store(stop, 0, 1)
+  const { reads, torn } = (await report) as { reads: number; torn: number[] }
+  assert.deepEqual(torn, [], 'a reader saw a partial note')
+  assert.ok(reads > 0, 'the reader never read anything')
+  assert.deepEqual(readdirSync(dir), ['Synced.md'])
+})
+
+/* ── extended attributes ── */
+
+const IS_MAC = process.platform === 'darwin'
+
+/** Node has no call for these. `false` when the tool or the disk refuses. */
+function setAttribute(abs: string, name: string, value: string): boolean {
+  const child = IS_MAC
+    ? spawnSync('/usr/bin/xattr', ['-w', name, value, abs])
+    : spawnSync('python3', [
+        '-I',
+        '-c',
+        'import os, sys; os.setxattr(sys.argv[1], sys.argv[2], sys.argv[3].encode())',
+        abs,
+        name,
+        value,
+      ])
+  return child.status === 0
+}
+
+function getAttribute(abs: string, name: string): string | undefined {
+  const child = IS_MAC
+    ? spawnSync('/usr/bin/xattr', ['-p', name, abs], { encoding: 'utf8' })
+    : spawnSync(
+        'python3',
+        [
+          '-I',
+          '-c',
+          'import os, sys; sys.stdout.write(os.getxattr(sys.argv[1], sys.argv[2]).decode())',
+          abs,
+          name,
+        ],
+        { encoding: 'utf8' }
+      )
+  return child.status === 0 ? child.stdout.trimEnd() : undefined
+}
+
+test('an extended attribute survives a save and the time still moves', (t) => {
+  const dir = tempDir(t)
+  /* An empty save too: with nothing to write, nothing else moves the time. */
+  for (const body of ['edited\n', '']) {
+    const { abs } = seed(dir, '-Tagged note.md', 'original text, longer\n')
+    utimesSync(abs, 1_700_000_000, 1_700_000_000)
+    if (!setAttribute(abs, 'user.cairn.tag', 'Red')) return t.skip('no extended attributes here')
+    const base = mtimeMs(stat(abs))
+    const r = writeNote(abs, args('-Tagged note.md', base), bytes(body), new SelfWrites())
+    assert.equal(text(abs), body)
+    assert.equal(getAttribute(abs, 'user.cairn.tag'), 'Red', 'the attribute was dropped')
+    assert.notEqual(r.mtimeMs, base, 'the old time was carried onto the new bytes')
+    assert.deepEqual(r, { mtimeMs: mtimeMs(stat(abs)), size: body.length })
+    assert.deepEqual(readdirSync(dir), ['-Tagged note.md'])
+  }
+})
+
+test('attributes are not taken through a symlink', (t) => {
+  const outside = seed(tempDir(t), 'secret.md', 'secret\n').abs
+  if (!setAttribute(outside, 'user.cairn.tag', 'Red')) return t.skip('no extended attributes here')
+  const abs = join(tempDir(t), 'Top.md')
+  symlinkSync(outside, abs)
+  writeNote(abs, args('Top.md', null), bytes('mine\n'), new SelfWrites())
+  assert.equal(getAttribute(abs, 'user.cairn.tag'), undefined)
+})
+
+test('a POSIX ACL survives a save', (t) => {
+  if (process.platform !== 'linux' || !existsSync('/usr/bin/setfacl')) return t.skip('no setfacl')
+  const { abs, base } = seed(tempDir(t), 'Shared.md', 'original\n')
+  chmodSync(abs, 0o640)
+  if (spawnSync('/usr/bin/setfacl', ['-m', 'u:65534:r,m:rw', abs]).status !== 0) {
+    return t.skip('this filesystem refuses ACLs')
+  }
+  const acl = (): string => execFileSync('/usr/bin/getfacl', ['-cpn', abs], { encoding: 'utf8' })
+  const before = acl()
+  assert.match(before, /user:65534:r--/)
+  assert.match(before, /mask::rw-/)
+  const beforeMode = mode(abs)
+  writeNote(abs, args('Shared.md', base), bytes('edited\n'), new SelfWrites())
+  assert.equal(acl(), before, 'the ACL was dropped')
+  assert.equal(mode(abs), beforeMode)
+  assert.equal(text(abs), 'edited\n')
+})

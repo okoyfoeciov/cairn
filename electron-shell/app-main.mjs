@@ -825,11 +825,15 @@ addon.start(
     if (event === 'nc://vault-opened') vaultGate.noteOpened(payload?.root)
     send(event, payload)
   },
-  (code) => {
+  (code, stuck = false) => {
     reportClose(true)
-    app.exit(code)
+    /* An orderly exit waits for every thread, and this one may be waiting for a
+       disk that never answers. */
+    if (stuck) process.kill(process.pid, 'SIGKILL')
+    else app.exit(code)
   },
-  prefsPath()
+  prefsPath(),
+  { trashItem: (abs) => shell.trashItem(abs) }
 )
 
 /**

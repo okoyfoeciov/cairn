@@ -1,8 +1,8 @@
 {
   "//": "The vault core: Node only, no DOM. Type-checking only; esbuild bundles it and node --test strips the types.",
   "compilerOptions": {
-    "target": "ES2023",
-    "lib": ["ES2023"],
+    "target": "ES2024",
+    "lib": ["ES2024"],
     "types": ["node"],
     "module": "ESNext",
     "moduleResolution": "bundler",

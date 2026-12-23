@@ -1,6 +1,7 @@
 /* The error every command answers with (CONTRACT §1.5). A Node error never
  * leaves the core: the page switches on `kind` and must not parse `message`. */
 
+import { constants } from 'node:os'
 import { getSystemErrorMap } from 'node:util'
 
 export type VaultErrorWire =
@@ -46,7 +47,44 @@ const OS_TEXT: Readonly<Record<string, string>> = {
   ESTALE: 'Stale file handle',
   EDQUOT: 'Disk quota exceeded',
   ETIMEDOUT: 'Connection timed out',
+  EINTR: 'Interrupted system call',
+  EAGAIN: 'Resource temporarily unavailable',
+  EFAULT: 'Bad address',
+  ENODEV: 'No such device',
+  ESPIPE: 'Illegal seek',
+  EPIPE: 'Broken pipe',
+  EDEADLK: 'Resource deadlock avoided',
+  ENOLCK: 'No locks available',
+  ENOSYS: 'Function not implemented',
+  ENODATA: 'No data available',
+  EPROTO: 'Protocol error',
+  EOVERFLOW: 'Value too large for defined data type',
+  EOPNOTSUPP: 'Operation not supported',
+  ENETUNREACH: 'Network is unreachable',
+  ECONNABORTED: 'Software caused connection abort',
+  ECONNRESET: 'Connection reset by peer',
+  ENOTCONN: 'Transport endpoint is not connected',
+  ECONNREFUSED: 'Connection refused',
+  EHOSTUNREACH: 'No route to host',
 }
+
+/** Where macOS words it differently. */
+const MAC_TEXT: Readonly<Record<string, string>> = {
+  ENXIO: 'Device not configured',
+  EBUSY: 'Resource busy',
+  EXDEV: 'Cross-device link',
+  ETIMEDOUT: 'Operation timed out',
+  EDQUOT: 'Disc quota exceeded',
+  ESTALE: 'Stale NFS file handle',
+}
+
+/** By number, because libuv has no name for some of these (EDQUOT, ESTALE). */
+const TEXT_BY_ERRNO: ReadonlyMap<number, string> = new Map(
+  Object.entries(constants.errno).flatMap(([name, n]) => {
+    const text = (process.platform === 'darwin' ? MAC_TEXT[name] : undefined) ?? OS_TEXT[name]
+    return text === undefined ? [] : [[n, text] as const]
+  })
+)
 
 export function errnoName(e: unknown): string | undefined {
   const code = (e as NodeJS.ErrnoException | null)?.code
@@ -59,8 +97,7 @@ export function osError(e: unknown): { code: number; message: string } {
   const err = e as NodeJS.ErrnoException | null
   const errno = typeof err?.errno === 'number' ? err.errno : 0
   if (errno === 0) return { code: 0, message: err instanceof Error ? err.message : String(e) }
-  const known = getSystemErrorMap().get(errno)
-  const text = OS_TEXT[known?.[0] ?? ''] ?? known?.[1] ?? String(err?.message)
+  const text = TEXT_BY_ERRNO.get(-errno) ?? getSystemErrorMap().get(errno)?.[1] ?? String(err?.message)
   return { code: -errno, message: `${text} (os error ${-errno})` }
 }
 

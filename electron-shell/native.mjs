@@ -36,22 +36,17 @@ const ADDON = join(HERE, 'cairn.node')
 /** Must match `napi/src/lib.rs`'s `CAIRN_VAULT_ERROR`. */
 const VAULT_ERROR = 'cairn.VaultError:'
 
-/**
- * Load the addon.
- *
- * NO FALLBACK, ON PURPOSE. A missing `cairn.node` used to mean "run the JS
- * backend instead", and that is exactly the arrangement step 5 exists to end:
- * a shell that can silently serve a vault from a second, untested
- * implementation is a shell whose green run proves nothing about the first.
- */
+/** `CAIRN_CORE=ts` picks the TypeScript core, `rust` the addon. Both have the
+ *  same methods, so everything above this line works with either. */
 export function loadAddon() {
+  const require = createRequire(import.meta.url)
+  if (process.env.CAIRN_CORE === 'ts') return require('./core/client.mjs')
   if (!existsSync(ADDON)) {
     throw new Error(
-      'cairn: ' + ADDON + ' is missing. Run `node electron-shell/build-native.mjs` ' +
-        '(npm run electron:native). There is no JavaScript fallback -- see this file’s header.'
+      'cairn: ' + ADDON + ' is missing. Run `node electron-shell/build-native.mjs` (npm run electron:native).'
     )
   }
-  return createRequire(import.meta.url)(ADDON)
+  return require(ADDON)
 }
 
 /**
