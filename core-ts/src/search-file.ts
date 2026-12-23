@@ -4,14 +4,13 @@
  * it: a note over 8 MB, a credentials note, and a note with a line of 64 KiB or
  * more (unless enough lines before that one matched already). */
 
-import { isUtf8 } from 'node:buffer'
 import { closeSync, readSync } from 'node:fs'
 
 import type { Snippet } from '../../src/ipc.d'
 import { MAX_NOTE_BYTES } from './note-frame.ts'
-import { findRanges } from './query.ts'
-import type { Matchers } from './query.ts'
+import type { ForQuery } from './query.ts'
 import { openRegular } from './read.ts'
+import type { Line, Matcher } from './regex-match.ts'
 import { isSecretHead } from './secret-head.ts'
 
 /** A larger note can be found by its name only. */
@@ -23,21 +22,19 @@ export const MAX_RANGES_PER_LINE = 8
 export const SNIPPET_WINDOW_CHARS = 260
 
 const LF = 0x0a
+const CR = 0x0d
 
 /* ── reading ──────────────────────────────────────────────────────────────── */
 
-export interface NoteText {
-  /** What is searched. Every byte that is not UTF-8 is a lone surrogate, which
-   *  no query can match. */
-  text: string
-  /** The same lines as they are shown, with U+FFFD, when that is different. */
-  shown: string[] | undefined
-  /** A line that is too long comes after `text`. */
+export interface NoteBytes {
+  /** What is searched, as UTF-8. Valid until the next note is loaded. */
+  bytes: Buffer
+  /** A line that is too long comes after it. */
   tooLong: boolean
 }
 
 /** `skipped` was not opened or not looked into; `unreadable` failed on the way. */
-export type LoadedNote = NoteText | 'skipped' | 'unreadable'
+export type LoadedNote = NoteBytes | 'skipped' | 'unreadable'
 
 /** Enough for nearly every note, so nothing is allocated for them. */
 const space = Buffer.allocUnsafeSlow(256 * 1024)
@@ -53,7 +50,7 @@ export function loadNote(abs: string): LoadedNote {
     if (file.st.size > MAX_SCAN_BYTES) return 'skipped'
     const bytes = readAll(file.fd, Number(file.st.size))
     if (bytes === undefined || isSecretHead(bytes)) return 'skipped'
-    return decode(bytes)
+    return searchable(bytes)
   } catch {
     return 'unreadable'
   } finally {
@@ -61,8 +58,7 @@ export function loadNote(abs: string): LoadedNote {
   }
 }
 
-/** `undefined` when the file has grown over the limit. The result is valid until
- *  the next call. */
+/** `undefined` when the file has grown over the limit. */
 function readAll(fd: number, size: number): Buffer | undefined {
   let into = size < space.length ? space : Buffer.allocUnsafeSlow(size + 1)
   let n = 0
@@ -76,7 +72,7 @@ function readAll(fd: number, size: number): Buffer | undefined {
   }
 }
 
-function decode(raw: Buffer): NoteText {
+function searchable(raw: Buffer): NoteBytes {
   let bytes = raw
   if (raw.length >= 2) {
     const mark = raw.readUInt16BE(0)
@@ -84,10 +80,8 @@ function decode(raw: Buffer): NoteText {
     else if (mark === 0xfeff) bytes = Buffer.from(new TextDecoder('utf-16be').decode(raw))
     else if (mark === 0xefbb && raw[2] === 0xbf) bytes = raw.subarray(3)
   }
-  const { end, tooLong } = searchableBytes(bytes, bytes === raw)
-  bytes = bytes.subarray(0, end)
-  if (isUtf8(bytes)) return { text: bytes.toString('utf8'), shown: undefined, tooLong }
-  return { text: decodeMarked(bytes), shown: bytes.toString('utf8').split('\n'), tooLong }
+  const { end, tooLong } = searchedLength(bytes, bytes === raw)
+  return { bytes: bytes.subarray(0, end), tooLong }
 }
 
 /** How much of the file is searched: up to a line that is too long, and up to
@@ -96,7 +90,7 @@ function decode(raw: Buffer): NoteText {
  *  Blocks matter only then. A block is what fits in 64 KiB after the unfinished
  *  line of the one before, up to its last line feed; the very first read is 3
  *  bytes, for the byte order mark. */
-function searchableBytes(bytes: Buffer, unmarked: boolean): { end: number; tooLong: boolean } {
+function searchedLength(bytes: Buffer, unmarked: boolean): { end: number; tooLong: boolean } {
   const nul = bytes.indexOf(0)
   if (nul < 0) {
     for (let start = 0; bytes.length - start >= MAX_LINE_BYTES; ) {
@@ -120,87 +114,82 @@ function searchableBytes(bytes: Buffer, unmarked: boolean): { end: number; tooLo
   }
 }
 
-/** Each byte of a broken sequence becomes U+DC00 + the byte. */
-function decodeMarked(bytes: Buffer): string {
-  let out = ''
-  let from = 0
-  for (let i = 0; i < bytes.length; ) {
-    const lead = bytes[i] as number
-    const size = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4
-    if (size === 1 || (i + size <= bytes.length && isUtf8(bytes.subarray(i, i + size)))) {
-      i += size
-      continue
-    }
-    out += bytes.toString('utf8', from, i) + String.fromCharCode(0xdc00 + lead)
-    i += 1
-    from = i
-  }
-  return out + bytes.toString('utf8', from)
-}
-
 /* ── matching ─────────────────────────────────────────────────────────────── */
 
 export interface NoteMatches {
-  /** Lines with more of the query's words first, then in the note's order. */
-  snippets: Snippet[]
-  /** A lower bound once there are `MAX_SNIPPETS_PER_FILE` snippets. */
+  /** Lines with more of the query's words first, then in the note's order. Most of
+   *  the work, so only for a result that is shown, and before another note is
+   *  loaded. */
+  snippets: () => Snippet[]
   matchCount: number
+  /** There may be more matching lines than `matchCount`. */
+  more: boolean
   /** Every word of the query is somewhere on the lines that were looked at. */
   complete: boolean
 }
 
+interface FoundLine extends Line {
+  number: number
+  /** How many of the query's words are on it. */
+  words: number
+}
+
 /** `undefined` when the search came to a line that is too long: then nothing of
- *  the note counts. `stopped` is asked at every matching line. */
+ *  the note counts. */
 export function searchNote(
-  note: NoteText,
-  { any, tokens, fullMask }: Matchers,
-  stopped: () => boolean
+  { bytes, tooLong }: NoteBytes,
+  { any, words }: ForQuery<Matcher>,
+  maxSnippets: number
 ): NoteMatches | undefined {
-  const { text } = note
-  const found: { snippet: Snippet; words: number }[] = []
+  const allWords = (1 << words.length) - 1
+  const lines: FoundLine[] = []
   let matchCount = 0
   let seen = 0
-  let line = 1
+  let number = 1
   let counted = 0
   let enough = false
-  for (let from = 0; from < text.length && !enough && !stopped(); ) {
-    any.lastIndex = from
-    if (!any.test(text)) break
-    /* No match contains a line feed, so its end is on the matching line. */
-    const at = any.lastIndex
-    const start = at === 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1
-    /* After the last line feed there is no line. */
-    if (start === text.length) break
-    const lf = text.indexOf('\n', at)
-    const end = lf < 0 ? text.length : lf
-    from = end + 1
+  for (let from = 0; !enough; ) {
+    const line = any.nextLine(bytes, from)
+    if (line === undefined) break
+    from = line.end + 1
     matchCount += 1
 
-    const wanted = found.length < MAX_SNIPPETS_PER_FILE
-    if (wanted) {
-      for (let i = text.indexOf('\n', counted); i >= 0 && i < start; i = text.indexOf('\n', i + 1)) {
-        line += 1
-      }
-      counted = start
-    }
-    let raw = text.slice(start, end)
-    if (raw.endsWith('\r')) raw = raw.slice(0, -1)
-    let mask = tokens.length === 1 ? 1 : 0
-    if (tokens.length > 1) {
-      for (let i = 0; i < tokens.length; i++) if (tokens[i]?.test(raw)) mask |= 1 << i
+    let mask = 0
+    for (const [i, word] of words.entries()) {
+      /* With enough lines, only a word that was not seen yet matters. */
+      const isKnown = lines.length >= MAX_SNIPPETS_PER_FILE && (seen & (1 << i)) !== 0
+      if (!isKnown && word.isOn(bytes, line)) mask |= 1 << i
     }
     seen |= mask
-    if (wanted) {
-      const shown = note.shown?.[line - 1]?.replace(/\r$/, '') ?? raw
-      found.push({ snippet: makeSnippet(shown, line, any), words: bitCount(mask) })
+    if (lines.length < MAX_SNIPPETS_PER_FILE) {
+      const { start } = line
+      for (let i = bytes.indexOf(LF, counted); i >= 0 && i < start; i = bytes.indexOf(LF, i + 1)) {
+        number += 1
+      }
+      counted = start
+      lines.push({ ...line, number, words: bitCount(mask) })
     }
     /* Not simply after 8 lines: a later one may have the last word, and without
      * it the note would be lost from the results. */
-    enough = found.length >= MAX_SNIPPETS_PER_FILE && seen === fullMask
+    enough = lines.length >= MAX_SNIPPETS_PER_FILE && seen === allWords
   }
-  if (note.tooLong && !enough) return undefined
-  found.sort((a, b) => b.words - a.words || a.snippet.line - b.snippet.line)
-  return { snippets: found.map((f) => f.snippet), matchCount, complete: seen === fullMask }
+  if (tooLong && !enough) return undefined
+  return {
+    snippets: () =>
+      lines
+        .sort((a, b) => b.words - a.words || a.number - b.number)
+        .slice(0, maxSnippets)
+        .map((line) => makeSnippet(textOf(bytes, line), line.number, any)),
+    matchCount,
+    more: lines.length >= MAX_SNIPPETS_PER_FILE,
+    complete: seen === allWords,
+  }
+}
+
+/** The pattern has seen a `\r` at the end of the line, the person does not. */
+function textOf(bytes: Buffer, { start, end }: Line): string {
+  const hasCr = end > start && bytes[end - 1] === CR
+  return bytes.toString('utf8', start, hasCr ? end - 1 : end)
 }
 
 function bitCount(mask: number): number {
@@ -210,8 +199,8 @@ function bitCount(mask: number): number {
 }
 
 /** `text` is one line without its end. */
-export function makeSnippet(text: string, line: number, any: RegExp): Snippet {
-  const found = findRanges(any, text, MAX_RANGES_PER_LINE)
+export function makeSnippet(text: string, line: number, any: Matcher): Snippet {
+  const found = any.ranges(text, MAX_RANGES_PER_LINE)
   const [first, firstEnd] = found[0] ?? [0, 0]
   const { from, to } = snippetWindow(text, first)
   const lead = from > 0 ? '…' : ''

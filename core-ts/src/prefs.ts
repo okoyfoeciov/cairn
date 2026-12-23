@@ -409,16 +409,21 @@ export class PrefsStore {
       this.#timer.refresh()
       return
     }
-    this.#timer = setTimeout(() => {
-      this.#timer = undefined
-      try {
-        this.flushNow()
-      } catch (e) {
-        log(`could not write ${this.path}: ${(e as Error).message}`)
-      }
-    }, this.#debounceMs)
+    this.#timer = setTimeout(() => this.flushPending(), this.#debounceMs)
     /* The quit path flushes; the timer alone must not keep a process alive. */
     this.#timer.unref()
+  }
+
+  /** Writes at once what `saveDebounced` still waits with. Never throws. */
+  flushPending(): void {
+    if (this.#timer === undefined) return
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    try {
+      this.flushNow()
+    } catch (e) {
+      log(`could not write ${this.path}: ${(e as Error).message}`)
+    }
   }
 
   /** The bytes are on disk when this returns: the quit path depends on that.

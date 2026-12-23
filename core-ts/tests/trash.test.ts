@@ -2,7 +2,9 @@
  * the trash of the person who runs it. */
 
 import assert from 'node:assert/strict'
-import {
+import { execFileSync } from 'node:child_process'
+import fs, {
+  appendFileSync,
   chmodSync,
   existsSync,
   lstatSync,
@@ -15,10 +17,12 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 
@@ -26,9 +30,12 @@ import { deleteEntry } from '../src/entries.ts'
 import { VaultError } from '../src/error.ts'
 import { SelfWrites } from '../src/self-writes.ts'
 import { encodePath, parseMounts, trashOnLinux, trashWithMounts } from '../src/trash.ts'
+import { patchBuiltin } from './patch-builtin.ts'
 
 const UID = String(process.getuid?.())
 const LINUX_ONLY = { skip: process.platform !== 'linux' }
+/** Not valid UTF-8. */
+const ODD_NAME = Buffer.concat([Buffer.from('odd-'), Buffer.from([0xff])])
 
 interface Fixture {
   dir: string
@@ -52,6 +59,9 @@ function fixture(t: TestContext): Fixture {
 }
 
 const entries = (dir: string): string[] => readdirSync(dir).sort()
+/** What lies in the two folders of a trash. */
+const contents = (trash: string): string[] =>
+  ['files', 'info'].flatMap((dir) => entries(join(trash, dir)).map((name) => join(dir, name)))
 const read = (abs: string): string => readFileSync(abs, 'utf8')
 
 function info(trash: string, name: string): { path: string; date: string } {
@@ -117,6 +127,38 @@ test('without XDG_DATA_HOME it is in HOME, and without both it is refused', (t) 
   writeFileSync(join(vault, 'b.md'), 'b')
   assert.throws(() => trashWithMounts(join(vault, 'b.md'), ['/']), /neither XDG_DATA_HOME nor HOME/)
   assert.ok(existsSync(join(vault, 'b.md')))
+})
+
+test('a relative XDG_DATA_HOME is ignored', (t) => {
+  const { dir, vault } = fixture(t)
+  const home = process.env['HOME']
+  t.after(() => {
+    if (home !== undefined) process.env['HOME'] = home
+  })
+  process.env['XDG_DATA_HOME'] = 'data'
+  process.env['HOME'] = join(dir, 'home')
+  writeFileSync(join(vault, 'a.md'), 'a')
+  trashWithMounts(join(vault, 'a.md'), ['/'])
+  assert.equal(read(join(dir, 'home/.local/share/Trash/files/a.md')), 'a')
+
+  process.env['HOME'] = 'home'
+  writeFileSync(join(vault, 'b.md'), 'b')
+  assert.throws(() => trashWithMounts(join(vault, 'b.md'), ['/']), /neither XDG_DATA_HOME nor HOME/)
+  assert.ok(existsSync(join(vault, 'b.md')))
+})
+
+test('nobody else can look into a trash made here', (t) => {
+  const { dir, vault, trash } = fixture(t)
+  const usb = join(dir, 'usb')
+  mkdirSync(usb)
+  writeFileSync(join(vault, 'n.md'), 'x')
+  writeFileSync(join(usb, 'n.md'), 'x')
+  trashWithMounts(join(vault, 'n.md'), ['/', usb])
+  trashWithMounts(join(usb, 'n.md'), ['/', usb])
+  const own = join(usb, `.Trash-${UID}`)
+  for (const made of [trash, own, join(own, 'files'), join(own, 'info')]) {
+    assert.equal(statSync(made).mode & 0o777, 0o700, made)
+  }
 })
 
 test('a folder goes whole', (t) => {
@@ -212,8 +254,8 @@ test('a path is percent-encoded byte by byte', (t) => {
   assert.equal(decodeURIComponent(info(trash, name).path), join(vault, name))
 })
 
-test('a refused trash keeps the note where it was, byte for byte', (t) => {
-  const { vault } = fixture(t)
+test('a refused trash keeps the note where it was and leaves nothing in the trash', (t) => {
+  const { vault, trash } = fixture(t)
   mkdirSync(join(vault, 'Notes'))
   const note = join(vault, 'Notes/Deep.md')
   writeFileSync(note, 'deep\n')
@@ -235,6 +277,33 @@ test('a refused trash keeps the note where it was, byte for byte', (t) => {
   )
   assert.equal(read(note), 'deep\n')
   assert.equal(sw.size, 0)
+  assert.deepEqual(contents(trash), [])
+
+  mkdirSync(join(vault, 'Notes/Sub'))
+  assert.throws(
+    () => whileReadOnly(join(vault, 'Notes'), () => trashWithMounts(join(vault, 'Notes/Sub'), ['/'])),
+    /Permission denied/
+  )
+  assert.deepEqual(entries(join(vault, 'Notes')), ['Deep.md', 'Sub'])
+  assert.deepEqual(contents(trash), [])
+})
+
+/* A limit on the size of a written file stands in for a disk that fills up. */
+test('a record that cannot be written is not left behind', LINUX_ONLY, (t) => {
+  const { vault, trash } = fixture(t)
+  writeFileSync(join(vault, 'n.md'), 'kept')
+  const script = `
+    import { trashWithMounts } from ${JSON.stringify(new URL('../src/trash.ts', import.meta.url).href)}
+    try {
+      trashWithMounts(process.argv[1], ['/'])
+    } catch (e) {
+      console.log(e.message)
+    }`
+  const args = ['-c', 'ulimit -f 0; exec "$0" "$@"', process.execPath]
+  args.push('--input-type=module', '-e', script, join(vault, 'n.md'))
+  assert.match(execFileSync('bash', args, { encoding: 'utf8' }), /File too large/)
+  assert.equal(read(join(vault, 'n.md')), 'kept')
+  assert.deepEqual(contents(trash), [])
 })
 
 test('a trash that cannot be made is refused, and the note stays', (t) => {
@@ -268,6 +337,16 @@ test('an item on another disk goes to the trash at the top of that disk', (t) =>
   assert.equal(read(join(own, 'files/n.md.2')), 'two')
   assert.equal(info(own, 'n.md').path, join(usb, 'deep/Vault/n.md'))
   assert.ok(!existsSync(trash), 'the home trash was used')
+})
+
+test('a folder that is a disk itself is refused, and nothing is made on it', (t) => {
+  const { dir, vault, trash } = fixture(t)
+  const share = join(vault, 'Share')
+  mkdirSync(share)
+  writeFileSync(join(share, 'n.md'), 'x')
+  assert.throws(() => trashWithMounts(share, ['/', dir, share]), /^Error: it is a disk of its own/)
+  assert.deepEqual(entries(share), ['n.md'])
+  assert.ok(!existsSync(trash))
 })
 
 test('a shared .Trash is used only when it is sticky, real, and has our folder', (t) => {
@@ -344,13 +423,12 @@ test('a copy to another disk is whole before the original goes', LINUX_ONLY, (t)
   mkdirSync(join(vault, 'A/B'), { recursive: true })
   writeFileSync(join(vault, 'A/B/n.md'), 'nested')
   symlinkSync('B/n.md', join(vault, 'A/link'))
-  const odd = Buffer.concat([Buffer.from(join(vault, 'A/odd-')), Buffer.from([0xff])])
-  writeFileSync(odd, 'odd')
+  writeFileSync(Buffer.concat([Buffer.from(join(vault, 'A/')), ODD_NAME]), 'odd')
   trashWithMounts(join(vault, 'A'), ['/'])
   assert.deepEqual(entries(vault), [])
   assert.equal(read(join(trash, 'files/A/B/n.md')), 'nested')
   assert.equal(readlinkSync(join(trash, 'files/A/link')), 'B/n.md')
-  const copied = Buffer.concat([Buffer.from(join(trash, 'files/A/odd-')), Buffer.from([0xff])])
+  const copied = Buffer.concat([Buffer.from(join(trash, 'files/A/')), ODD_NAME])
   assert.equal(readFileSync(copied, 'utf8'), 'odd')
 
   /* A copy that cannot be finished: the original must still be complete. */
@@ -361,4 +439,228 @@ test('a copy to another disk is whole before the original goes', LINUX_ONLY, (t)
   assert.throws(() => trashWithMounts(join(vault, 'C'), ['/']), /Permission denied/)
   assert.deepEqual(entries(join(vault, 'C')), ['a.md', 'b.md'])
   assert.ok(!existsSync(join(trash, 'info/C.trashinfo')))
+  assert.ok(!existsSync(join(trash, 'files/C')), 'half a copy is still in the trash')
+})
+
+/** Every rename answers as if the trash were on another disk. */
+function pretendOtherDisk(t: TestContext): void {
+  patchBuiltin(t, fs, {
+    renameSync: () => {
+      throw Object.assign(new Error('EXDEV'), { code: 'EXDEV', errno: -18 })
+    },
+  })
+}
+
+test('a note that changes while it is copied is refused, whichever way', (t) => {
+  const { vault, trash } = fixture(t)
+  const note = join(vault, 'n.md')
+  pretendOtherDisk(t)
+  const changes: [string, () => void][] = [
+    ['longer', () => appendFileSync(note, 'THE LAST LINE')],
+    ['shorter', () => truncateSync(note, 1_000)],
+    ['as long as before', () => writeFileSync(note, Buffer.alloc(3_000_000, 'b'))],
+  ]
+  for (const [how, change] of changes) {
+    writeFileSync(note, Buffer.alloc(3_000_000, 'a'))
+    /* Long ago: two writes in the same few milliseconds can get one time. */
+    utimesSync(note, 1_700_000_000, 1_700_000_000)
+    const { readSync } = fs
+    const restore = patchBuiltin(t, fs, {
+      readSync: ((...args: Parameters<typeof readSync>) => {
+        const got = readSync(...args)
+        restore()
+        change()
+        return got
+      }) as typeof readSync,
+    })
+    assert.throws(() => trashWithMounts(note, ['/']), /changed while it was being copied/, how)
+    assert.ok(statSync(note).size > 0, how)
+    assert.deepEqual(contents(trash), [], how)
+  }
+})
+
+test('a note that grows as fast as it is read is refused, and not copied for ever', (t) => {
+  const { vault, trash } = fixture(t)
+  const note = join(vault, 'log.md')
+  writeFileSync(note, 'one line\n')
+  pretendOtherDisk(t)
+  const { readSync } = fs
+  let reads = 0
+  patchBuiltin(t, fs, {
+    readSync: ((...args: Parameters<typeof readSync>) => {
+      reads += 1
+      if (reads > 100) assert.fail('it is still reading')
+      appendFileSync(note, 'one line\n')
+      return readSync(...args)
+    }) as typeof readSync,
+  })
+  assert.throws(() => trashWithMounts(note, ['/']), /changed while it was being copied/)
+  assert.deepEqual(contents(trash), [])
+})
+
+test('when the disk of the trash is full, the message names the trash', LINUX_ONLY, (t) => {
+  const { vault, trash } = fixture(t)
+  const note = join(vault, 'n.md')
+  writeFileSync(note, 'text')
+  pretendOtherDisk(t)
+  const copy = join(trash, 'files/n.md')
+  const { writeSync } = fs
+  patchBuiltin(t, fs, {
+    writeSync: ((...args: Parameters<typeof writeSync>) => {
+      if (readlinkSync(`/proc/self/fd/${args[0]}`) !== copy) return writeSync(...args)
+      throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC', errno: -28 })
+    }) as typeof writeSync,
+  })
+  assert.throws(
+    () => trashWithMounts(note, ['/']),
+    (e: Error) => e.message === `“${copy}”: No space left on device (os error 28)`
+  )
+  assert.equal(read(note), 'text')
+  assert.deepEqual(contents(trash), [])
+})
+
+test('a folder that changes while it is copied is refused', LINUX_ONLY, (t) => {
+  const { vault, trash } = fixture(t)
+  const folder = join(vault, 'A')
+  pretendOtherDisk(t)
+  /* The first note whose copy is finished: its turn does not come again. */
+  const changes: [string, (copied: string) => void][] = [
+    ['another text', (copied) => writeFileSync(join(folder, copied), 'new')],
+    ['a new note', () => writeFileSync(join(folder, 'late.md'), 'new')],
+  ]
+  for (const [how, change] of changes) {
+    mkdirSync(folder, { recursive: true })
+    for (const name of ['a.md', 'b.md']) writeFileSync(join(folder, name), 'old')
+    for (const path of ['a.md', 'b.md', '']) utimesSync(join(folder, path), 1_700_000_000, 1_700_000_000)
+    const { fsyncSync } = fs
+    const restore = patchBuiltin(t, fs, {
+      fsyncSync: (fd) => {
+        fsyncSync(fd)
+        const copied = basename(readlinkSync(`/proc/self/fd/${fd}`))
+        if (!/^[ab]\.md$/.test(copied)) return
+        restore()
+        change(copied)
+      },
+    })
+    assert.throws(() => trashWithMounts(folder, ['/']), /changed while it was being copied/, how)
+    assert.ok(entries(folder).some((name) => read(join(folder, name)) === 'new'), how)
+    assert.deepEqual(contents(trash), [], how)
+  }
+})
+
+test('the original goes only after the record and every part of the copy are on the disk', LINUX_ONLY, (t) => {
+  const { vault, trash } = fixture(t)
+  mkdirSync(join(vault, 'A/B'), { recursive: true })
+  writeFileSync(join(vault, 'A/B/n.md'), 'x')
+  pretendOtherDisk(t)
+  const { fsyncSync, unlinkSync } = fs
+  const steps: string[] = []
+  patchBuiltin(t, fs, {
+    fsyncSync: (fd) => {
+      steps.push(`fsync ${readlinkSync(`/proc/self/fd/${fd}`)}`)
+      fsyncSync(fd)
+    },
+    unlinkSync: (path) => {
+      steps.push(`unlink ${basename(String(path))}`)
+      unlinkSync(path)
+    },
+  })
+  trashWithMounts(join(vault, 'A'), ['/'])
+  assert.deepEqual(steps, [
+    `fsync ${join(trash, 'info/A.trashinfo')}`,
+    `fsync ${join(trash, 'files/A/B/n.md')}`,
+    `fsync ${join(trash, 'files/A/B')}`,
+    `fsync ${join(trash, 'files/A')}`,
+    `fsync ${join(trash, 'files')}`,
+    'unlink n.md',
+  ])
+})
+
+/* A program that ignores the rules of the trash can take the name after it was
+ * found free. */
+test('a copy never deletes what somebody else put in the trash', (t) => {
+  const { vault, trash } = fixture(t)
+  mkdirSync(join(vault, 'folder'))
+  writeFileSync(join(vault, 'folder/ours.md'), 'ours')
+  writeFileSync(join(vault, 'file'), 'ours')
+  symlinkSync('ours', join(vault, 'link'))
+  for (const name of ['folder', 'file', 'link']) {
+    const theirs = join(trash, 'files', name)
+    patchBuiltin(t, fs, {
+      renameSync: () => {
+        mkdirSync(theirs)
+        writeFileSync(join(theirs, 'theirs.md'), 'precious')
+        throw Object.assign(new Error('EXDEV'), { code: 'EXDEV', errno: -18 })
+      },
+    })
+    assert.throws(() => trashWithMounts(join(vault, name), ['/']), {
+      message: `“${theirs}”: File exists (os error 17)`,
+    })
+    assert.equal(read(join(theirs, 'theirs.md')), 'precious')
+  }
+  assert.deepEqual(entries(vault), ['file', 'folder', 'link'])
+  assert.deepEqual(entries(join(vault, 'folder')), ['ours.md'])
+  assert.deepEqual(entries(join(trash, 'info')), [])
+})
+
+test('a full copy keeps its record when the original will not go', (t) => {
+  if (process.getuid?.() === 0) return t.skip('root can delete anything')
+  const { vault, trash } = fixture(t)
+  for (const name of ['a', 'b', 'c']) {
+    mkdirSync(join(vault, 'part', name), { recursive: true })
+    writeFileSync(join(vault, 'part', name, 'n.md'), name)
+  }
+  pretendOtherDisk(t)
+  whileReadOnly(join(vault, 'part/b'), () =>
+    assert.throws(
+      () => trashWithMounts(join(vault, 'part'), ['/']),
+      /a full copy is in the Trash, but the original could not be deleted: .*Permission denied/
+    )
+  )
+  assert.deepEqual(contents(trash), ['files/part', 'info/part.trashinfo'])
+  assert.equal(info(trash, 'part').path, join(vault, 'part'))
+  for (const name of ['a', 'b', 'c']) {
+    assert.equal(read(join(trash, 'files/part', name, 'n.md')), name)
+  }
+})
+
+test('a copied folder is no more open than it was, and a link stays a link', LINUX_ONLY, (t) => {
+  const { vault, trash } = fixture(t)
+  mkdirSync(join(vault, 'Private'))
+  chmodSync(join(vault, 'Private'), 0o700)
+  symlinkSync(ODD_NAME, join(vault, 'link'))
+  pretendOtherDisk(t)
+  trashWithMounts(join(vault, 'Private'), ['/'])
+  trashWithMounts(join(vault, 'link'), ['/'])
+  assert.equal(statSync(join(trash, 'files/Private')).mode & 0o777, 0o700)
+  assert.deepEqual(readlinkSync(join(trash, 'files/link'), 'buffer'), ODD_NAME)
+  assert.deepEqual(entries(vault), [])
+})
+
+test('nobody else can read a copy that is not finished', (t) => {
+  const { vault, trash } = fixture(t)
+  writeFileSync(join(vault, 'n.md'), 'x')
+  chmodSync(join(vault, 'n.md'), 0o600)
+  pretendOtherDisk(t)
+  const { readSync } = fs
+  const modes = new Set<number>()
+  patchBuiltin(t, fs, {
+    readSync: ((...args: Parameters<typeof readSync>) => {
+      modes.add(statSync(join(trash, 'files/n.md')).mode & 0o777)
+      return readSync(...args)
+    }) as typeof readSync,
+  })
+  trashWithMounts(join(vault, 'n.md'), ['/'])
+  assert.deepEqual([...modes], [0o600])
+})
+
+test('a pipe in a folder is refused, not waited for', (t) => {
+  const { vault, trash } = fixture(t)
+  mkdirSync(join(vault, 'A'))
+  writeFileSync(join(vault, 'A/a.md'), 'x')
+  execFileSync('mkfifo', [join(vault, 'A/pipe')])
+  pretendOtherDisk(t)
+  assert.throws(() => trashWithMounts(join(vault, 'A'), ['/']), /pipe.*not a file, a folder or a link/)
+  assert.deepEqual(entries(join(vault, 'A')), ['a.md', 'pipe'])
+  assert.deepEqual(contents(trash), [])
 })

@@ -28,16 +28,22 @@ function onDisk(bytes: string | Uint8Array): string {
   return path
 }
 
-type Result = NoteMatches | 'skipped' | 'unreadable' | undefined
+const matchers = (query: string) => buildMatchers(parseQuery(query), () => false)
+
+interface Matches extends Omit<NoteMatches, 'snippets'> {
+  snippets: Snippet[]
+}
+type Result = Matches | 'skipped' | 'unreadable' | undefined
 function searchPath(path: string, query: string): Result {
   const note = loadNote(path)
   if (typeof note === 'string') return note
-  return searchNote(note, buildMatchers(parseQuery(query)), () => false)
+  const found = searchNote(note, matchers(query), MAX_SNIPPETS_PER_FILE)
+  return found && { ...found, snippets: found.snippets() }
 }
 const search = (bytes: string | Uint8Array, query: string): Result =>
   searchPath(onDisk(bytes), query)
 
-function matches(bytes: string | Uint8Array, query: string): NoteMatches {
+function matches(bytes: string | Uint8Array, query: string): Matches {
   const result = search(bytes, query)
   assert.ok(typeof result === 'object', `${query}: ${result}`)
   return result
@@ -46,7 +52,7 @@ const lines = (bytes: string | Uint8Array, query: string): number[] =>
   matches(bytes, query).snippets.map((s) => s.line)
 
 const snippet = (query: string, text: string, line = 1): Snippet =>
-  makeSnippet(text, line, buildMatchers(parseQuery(query)).any)
+  makeSnippet(text, line, matchers(query).any)
 const marked = (s: Snippet): string[] => s.ranges.map(([a, b]) => s.text.slice(a, b))
 
 const utf16 = (text: string, bigEndian: boolean): Buffer => {
@@ -149,12 +155,44 @@ test('the search goes on after eight lines while a word is missing', () => {
   assert.equal(last.snippets.length, MAX_SNIPPETS_PER_FILE)
 })
 
-test('a search that is told to stop stops at the next line', () => {
-  const note = loadNote(onDisk('a\n'.repeat(100)))
+test('only as many snippets are made as are asked for, the best ones', () => {
+  const note = loadNote(onDisk('aa\nbb\naa bb\nbb\n'))
   assert.ok(typeof note === 'object')
-  let asked = 0
-  const result = searchNote(note, buildMatchers(parseQuery('a b')), () => ++asked > 3)
-  assert.equal(result?.matchCount, 3)
+  const found = searchNote(note, matchers('aa bb'), 2)
+  assert.deepEqual(found?.snippets().map((s) => s.line), [3, 1])
+  assert.equal(found?.matchCount, 4)
+})
+
+test('what the matchers have met in one note does not change the next one', () => {
+  /* The line with the whole query matches at its start, so the characters after
+   * that are first met while the match is marked. */
+  const word = Array.from({ length: 40 }, (_, i) => String.fromCodePoint(0x4e00 + i))
+  const query = `ab ${word.join('')}`
+  for (const last of word) {
+    const used = matchers(query)
+    const matchCounts = ['ab', query, last, query].map(
+      (text) => searchNote({ bytes: Buffer.from(text), tooLong: false }, used, 2)?.matchCount
+    )
+    assert.deepEqual(matchCounts, [1, 1, 0, 1], last)
+  }
+})
+
+test('a wide gap in a pattern costs little in lines as long as a paragraph', () => {
+  const words = 'the of and answer Bottle under that was in question yellow near every little'.split(' ')
+  let seed = 1
+  const word = (): string => words[(seed = (seed * 48271) % 0x7fff_ffff) % words.length] as string
+  const paragraph = (): string => `${Array.from({ length: 100 }, word).join(' ')}.\n\n`
+  const bytes = Buffer.from(Array.from({ length: 1500 }, paragraph).join(''))
+  const queries = [
+    '/[a-m].{100}#/', '/\\w+ .{20,200} needle/', '/(the|of) .{0,80}needle/', '/the.{0,100}\\?$/',
+    '/a.{50}\\d/', '/(\\w+ ){10,40}needle/',
+  ]
+  for (const query of queries) {
+    const t0 = performance.now()
+    assert.equal(searchNote({ bytes, tooLong: false }, matchers(query), 2)?.matchCount, 0)
+    const ms = performance.now() - t0
+    assert.ok(ms < 200, `${query}: ${ms} ms`)
+  }
 })
 
 /* ── what is not searched ─────────────────────────────────────────────────── */

@@ -1,9 +1,16 @@
 /* The query language of the search box: words, or one `/regular expression/`.
  * There is no option and no setting for it anywhere. */
 
-import { PatternError, escapeLiteral, compilePattern } from './regex.ts'
+import { Matcher } from './regex-match.ts'
+import { compile } from './regex-program.ts'
+import type { Program } from './regex-program.ts'
+import { PatternError, literal, parsePattern, tooBig } from './regex.ts'
+import type { Node } from './regex.ts'
 
 export const MAX_TOKENS = 8
+/** Compiled in well under 100 ms, whatever it is: that is done on the thread that
+ *  also saves the notes. */
+const MAX_LENGTH = 1 << 16
 
 export type Query =
   | { kind: 'empty' }
@@ -11,9 +18,15 @@ export type Query =
   | { kind: 'literal'; tokens: string[] }
   | { kind: 'regex'; pattern: string }
 
+const isSpace = (c: string): boolean => /^\p{White_Space}/u.test(c)
+
 /** Unicode White_Space at both ends, which is not what `trim` removes. */
 export function trimQuery(raw: string): string {
-  return raw.replace(/^\p{White_Space}+/u, '').replace(/\p{White_Space}+$/u, '')
+  let from = 0
+  let to = raw.length
+  while (from < to && isSpace(raw.charAt(from))) from += 1
+  while (to > from && isSpace(raw.charAt(to - 1))) to -= 1
+  return raw.slice(from, to)
 }
 
 /** A regular expression has at least one character between its slashes, so `/`
@@ -24,7 +37,7 @@ export function parseQuery(raw: string): Query {
   if (q.length >= 3 && q.startsWith('/') && q.endsWith('/')) {
     return { kind: 'regex', pattern: q.slice(1, -1) }
   }
-  return { kind: 'literal', tokens: q.split(/\p{White_Space}+/u).slice(0, MAX_TOKENS) }
+  return { kind: 'literal', tokens: q.split(/\p{White_Space}+/u, MAX_TOKENS) }
 }
 
 function needle(q: Query): string {
@@ -51,55 +64,41 @@ export function smartCaseEngaged(q: Query): boolean {
   return hasUpper(needle(q))
 }
 
-export interface Matchers {
-  /** Finds the lines. Global: the caller sets `lastIndex`. */
-  any: RegExp
-  /** Which words are on a line that `any` found. Each has its own smart case. */
-  tokens: RegExp[]
-  /** One bit per word; 0 for a regular expression. */
-  fullMask: number
+/** One of `T` for the whole query and, when it has several words, one for each. */
+export interface ForQuery<T> {
+  /** Finds the lines, and what to mark on them. */
+  any: T
+  /** Which words are on such a line. Each has its own smart case. */
+  words: T[]
 }
 
-function literalMatcher(tokens: readonly string[], global: string): RegExp {
-  const flags = tokens.some(hasUpper) ? 'v' : 'iv'
-  return new RegExp(tokens.map(escapeLiteral).join('|'), global + flags)
+function wordsNode(words: readonly string[]): Node {
+  const ignoreCase = !words.some(hasUpper)
+  const parts = words.map((word): Node => ({
+    kind: 'sequence',
+    parts: Array.from(word, (c) => literal(c, ignoreCase)),
+  }))
+  return { kind: 'choice', parts }
 }
 
 /** Throws `PatternError` with the message for the person. */
-export function buildMatchers(q: Query): Matchers {
+export function compileQuery(q: Query): ForQuery<Program> {
+  if (needle(q).length > MAX_LENGTH) throw tooBig()
   switch (q.kind) {
     case 'empty':
       throw new PatternError('empty query')
     case 'regex':
-      return { any: compilePattern(q.pattern, 'g'), tokens: [], fullMask: 0 }
+      return { any: compile(parsePattern(q.pattern)), words: [] }
     case 'literal':
       return {
-        any: literalMatcher(q.tokens, 'g'),
-        tokens: q.tokens.map((t) => literalMatcher([t], '')),
-        fullMask: (1 << q.tokens.length) - 1,
+        any: compile(wordsNode(q.tokens)),
+        words: q.tokens.length === 1 ? [] : q.tokens.map((word) => compile(wordsNode([word]))),
       }
   }
 }
 
-/** The first `limit` matches in `text`, as UTF-16 offsets. */
-export function findRanges(any: RegExp, text: string, limit: number): [number, number][] {
-  const found: [number, number][] = []
-  let from = 0
-  let lastEnd = -1
-  while (found.length < limit && from <= text.length) {
-    any.lastIndex = from
-    const m = any.exec(text)
-    if (m === null) break
-    const start = m.index
-    const end = start + m[0].length
-    if (start === end && end === lastEnd) {
-      /* An empty match right behind the last one does not count. */
-      from += (text.codePointAt(from) ?? 0) > 0xffff ? 2 : 1
-      continue
-    }
-    found.push([start, end])
-    from = end
-    lastEnd = end
-  }
-  return found
+/** Throws `PatternError`, and later `Stopped` when `stopped` says so. */
+export function buildMatchers(q: Query, stopped: () => boolean): ForQuery<Matcher> {
+  const { any, words } = compileQuery(q)
+  return { any: new Matcher(any, stopped), words: words.map((word) => new Matcher(word, stopped)) }
 }

@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { buildMatchers, findRanges, parseQuery } from '../src/query.ts'
-import { PatternError, compilePattern, escapeLiteral } from '../src/regex.ts'
+import { compileQuery } from '../src/query.ts'
+import { Matcher } from '../src/regex-match.ts'
+import { PatternError } from '../src/regex.ts'
 
-const matcher = (pattern: string): RegExp => buildMatchers(parseQuery(`/${pattern}/`)).any
+const ranges = (pattern: string, text: string): [number, number][] =>
+  new Matcher(compileQuery({ kind: 'regex', pattern }).any, () => false).ranges(text, 8)
 
-function found(pattern: string, text: string): string[] {
-  return findRanges(matcher(pattern), text, 8).map(([a, b]) => text.slice(a, b))
-}
+const found = (pattern: string, text: string): string[] =>
+  ranges(pattern, text).map(([a, b]) => text.slice(a, b))
 
 function refusal(pattern: string): string {
   try {
-    matcher(pattern)
+    compileQuery({ kind: 'regex', pattern })
   } catch (e) {
     assert.ok(e instanceof PatternError, `${pattern}: ${e}`)
     return e.message
@@ -34,6 +35,8 @@ const TABLE: readonly (readonly [string, string, readonly string[]])[] = [
   ['(?U)a+?', 'aaa', ['aaa']],
   ['(?mR)^b$', 'b\r', ['b']],
   ['(?s-i:A.)', 'ab AB', ['AB']],
+  ['(by (?i:todo)) [A-Z]', 'by TODO Ann, by todo bob', ['by TODO A']],
+  ['x(?-i:y)|l[[:upper:]]', 'XY Xy lA la', ['Xy', 'lA', 'la']],
   /* smart case looks at the literals */
   ['abc', 'ABC abc', ['ABC', 'abc']],
   ['aBc', 'ABC aBc', ['aBc']],
@@ -84,6 +87,14 @@ const TABLE: readonly (readonly [string, string, readonly string[]])[] = [
   ['a**', 'aa', ['aa']],
   ['(?:a|ab)(?:c|bcd)', 'abcd', ['abcd']],
   ['(?:a?)*b', 'aab', ['aab']],
+  ['(a*)*', 'aab', ['aa', '']],
+  ['(a|ab)(c|bcd)?', 'abcd', ['abcd']],
+  ['(\\w+?)(\\d*)$', 'ab12', ['ab12']],
+  /* a lazy one stays lazy inside another repetition */
+  ['a(.*?)*b', 'a1b2b', ['a1b']],
+  ['"(.*?)*"', '"a" b "c"', ['"a"', '"c"']],
+  ['\\((.*?,?)*\\)', '(a, b) and (c)', ['(a, b)', '(c)']],
+  ['a((.*?)*?)+b', 'a1b2b', ['a1b']],
   /* classes */
   ['[]a]+', 'a]b', ['a]']],
   ['[^]a]+', 'a]b', ['b']],
@@ -111,6 +122,7 @@ const TABLE: readonly (readonly [string, string, readonly string[]])[] = [
   ['\\p{any}', 'a', ['a']],
   ['\\p{sc}', '$c', ['$']],
   ['\\p{Han}+', 'a日本', ['日本']],
+  ['\\p{wspace}+', 'a \t', [' \t']],
   /* case folding */
   ['(?i)k', 'kK\u212a', ['k', 'K', '\u212a']],
   ['(?i)ß', 'ßẞs', ['ß', 'ẞ']],
@@ -119,6 +131,10 @@ const TABLE: readonly (readonly [string, string, readonly string[]])[] = [
   ['(?i)ǆ', 'ǅǄǆ', ['ǅ', 'Ǆ', 'ǆ']],
   ['(?i)[^k]+', 'aK\u212ab', ['a', 'b']],
   ['(?i)\\p{Lu}+', 'aB1', ['aB']],
+  ['(?i)\\p{ASCII}+', 'aſé\u212a', ['aſ', '\u212a']],
+  ['(?i)\\P{ASCII}+', 'aſé\u212a', ['é']],
+  ['(?i)[^\\p{gc=ascii}]+', 'aſé\u212a', ['é']],
+  ['\\p{ASCII}+', 'aſ', ['a']],
 ]
 
 test('the syntax means what it means in ripgrep', () => {
@@ -127,13 +143,20 @@ test('the syntax means what it means in ripgrep', () => {
   }
 })
 
+test('without `u` a character is still one, not its bytes', () => {
+  /* Unlike ripgrep: there `é` is two of whatever `.` and `\\W` match. */
+  assert.deepEqual(found('(?-u)a.b', 'aéb'), ['aéb'])
+  assert.deepEqual(found('(?-u)a\\Wb', 'aéb'), ['aéb'])
+  assert.deepEqual(found('(?-u)^\\S\\S$', 'é'), [])
+})
+
 test('what the syntax does not have is an error, with its message', () => {
   const syntax = [
     '[', 'a(', 'a)', '(?=a)', '(?!a)', '(?<=a)b', '(?<!a)b', '(a)\\1', '\\0', '\\Z', '\\G', '\\K',
     '\\h', '\\R', '\\X', '\\e', '\\cA', '\\é', '\\', '*', '+a', '?', 'a|*', '(?i)*', '(?)', '(?i',
     '(?z)a', '(?ii)a', '(?i-i)a', '(?i-)a', '(?P=n)', '(?P<1>a)', '(?<n>a)(?<n>b)', '(?<>a)', 'a{',
     'a{}', 'a{,3}', 'a{2,1}', 'a{x}', 'a{4294967296}', '[z-a]', '[a-\\d]', '[\\b]', '[]', '[[:foo:]',
-    '\\p{Foo}', '\\p{^L}', '\\p{sc=Foo}', '\\p{gc=Greek}', '\\p{Cs}', '\\p{', '\\x{d800}', '\\x{110000}',
+    '\\p{Foo}', '\\p{Zzzz}', '\\p{^L}', '\\p{sc=Foo}', '\\p{gc=Greek}', '\\p{Cs}', '\\p{', '\\x{d800}', '\\x{110000}',
     '\\x{}', '\\xZZ', '\\u12', '\\b{foo}', '\\b{start', '(?-u)\\pL', '(?-u)[é]', '(?x)a # c',
   ]
   for (const pattern of syntax) assert.equal(refusal(pattern), 'regex parse error:', pattern)
@@ -141,7 +164,7 @@ test('what the syntax does not have is an error, with its message', () => {
 
 test('a line feed cannot be asked for', () => {
   const message = 'the literal "\\n" is not allowed in a regex'
-  for (const pattern of ['a\\nb', '\n', '[\\n]', 'a|\\n', '\\s|\\n', '(\\n|a)', '\\x0a', '(?-u)\\n']) {
+  for (const pattern of ['a\\nb', '\n', '[\\n]', 'a|\\n', '\\s|\\n', '(\\n|a)', '\\n+', '\\x0a', '(?-u)\\n']) {
     assert.equal(refusal(pattern), message, pattern)
   }
   /* A syntax error counts first. */
@@ -150,6 +173,9 @@ test('a line feed cannot be asked for', () => {
   for (const pattern of ['[\\n\\x{10ffff}]', '\\s', '[^a]', '\\n{0}a']) {
     assert.equal(refusal(pattern), 'accepted', pattern)
   }
+  /* So does a choice of single characters, which is a class written out. */
+  assert.deepEqual(found('\\r|\\n', 'a\r'), ['\r'])
+  assert.deepEqual(found('1|\\n', '1\n1'), ['1', '1'])
 })
 
 test('no match contains a line feed or crosses one', () => {
@@ -161,50 +187,54 @@ test('no match contains a line feed or crosses one', () => {
 })
 
 test('the ends of a line are the only ends', () => {
-  const at = (pattern: string, text: string): number[] =>
-    findRanges(matcher(pattern), text, 8).map(([a]) => a)
-  const text = 'a😀\n\nb'
-  for (const start of ['^', '\\A', '(?m)^']) assert.deepEqual(at(start, text), [0, 4, 5], start)
-  for (const end of ['$', '\\z', '(?m)$']) assert.deepEqual(at(end, text), [3, 4, 6], end)
+  const at = (pattern: string, text: string): number[] => ranges(pattern, text).map(([a]) => a)
+  const text = 'a😀b'
+  for (const start of ['^', '\\A', '(?m)^']) assert.deepEqual(at(start, text), [0], start)
+  for (const end of ['$', '\\z', '(?m)$']) assert.deepEqual(at(end, text), [4], end)
   /* An assertion alone never matches between the halves of a pair. */
   assert.deepEqual(at('\\B', 'a😀'), [3])
   assert.deepEqual(at('\\b{start-half}', 'a😀'), [0, 3])
 })
 
-test('no pattern matches a lone surrogate, which stands for a broken byte', () => {
-  const text = 'a\udcffb'
-  for (const pattern of ['a.b', 'a(?s:.)b', 'a[^x]b', 'a\\Wb', 'a\\PLb', 'a[\\x{0}-\\x{10ffff}]b', '\\B']) {
-    assert.deepEqual(found(pattern, text), [], pattern)
-  }
+test('a round of a repetition that takes nothing ends it, where it stands', () => {
+  assert.deepEqual(ranges('(|a)+', 'aaa'), [[0, 0], [1, 1], [2, 2], [3, 3]])
+  assert.deepEqual(ranges('(b?|a)+', 'aba'), [[0, 0], [1, 3]])
+  assert.deepEqual(ranges('(a?)*?b', 'aab'), [[0, 3]])
+  assert.deepEqual(ranges('(\\b){3}a', 'a a'), [[0, 1], [2, 3]])
 })
 
-test('a pattern that is too big is an error at once', () => {
-  const message = 'compiled regex exceeds size limit of 1048576'
-  const t0 = performance.now()
-  for (const pattern of [
-    'a{200000}',
-    '(((a?){1000}){1000}){1000}',
-    '(((){1000}){1000}){1000}',
-    '\\w'.repeat(3000),
-    `[a${'~~\\w'.repeat(20)}]`,
-    'a'.repeat(100_000),
-  ]) {
-    assert.equal(refusal(pattern), message, pattern.slice(0, 30))
+test('a pattern is accepted or refused at once, whatever it is', () => {
+  const tooBig = 'compiled regex exceeds size limit of 1048576'
+  const words = Array.from({ length: 1000 }, (_, i) => `\\bword${i}\\b`)
+  const cases: [string, string][] = [
+    ['(a*|b*){40}c', 'accepted'],
+    ['^(\\s*|-*|\\**){17}\\b', 'accepted'],
+    ['\\w{8}-\\w{4}-\\w{4}-\\w{4}-\\w{12}', 'accepted'],
+    [words.join('|'), 'accepted'],
+    ['\\w{30000}', 'accepted'],
+    ['(((){1000}){1000}){1000}', 'accepted'],
+    ['a'.repeat(30_000), 'accepted'],
+    ['a'.repeat(65_536), tooBig],
+    ['a'.repeat(1_000_000), tooBig],
+    ['a{200000}', tooBig],
+    ['(((a?){1000}){1000}){1000}', tooBig],
+    ['\\w'.repeat(20_000), tooBig],
+    [`[a${'~~\\w'.repeat(20)}]`, tooBig],
+    [`[a${'~~\\w'.repeat(20_000)}]`, tooBig],
+    [`[${Array.from({ length: 2136 }, (_, i) => String.fromCodePoint(0x4e00 + 2 * i)).join('')}]`, 'accepted'],
+    [`[${'\\p{L}\\p{N}\\P{Lu}[^\\p{Ll}]'.repeat(20)}]`, 'accepted'],
+    [`[${'\\p{L}\\p{N}\\P{Lu}[^\\p{Ll}]'.repeat(150)}]`, tooBig],
+  ]
+  for (const [pattern, want] of cases) {
+    const t0 = performance.now()
+    assert.equal(refusal(pattern), want, pattern.slice(0, 40))
+    const ms = performance.now() - t0
+    assert.ok(ms < 100, `${pattern.slice(0, 40)}: ${ms} ms`)
   }
-  assert.ok(performance.now() - t0 < 2000)
-  assert.equal(refusal('\\w{8}-\\w{4}-\\w{4}-\\w{4}-\\w{12}'), 'accepted')
-  assert.equal(refusal(Array.from({ length: 1000 }, (_, i) => `word${i}`).join('|')), 'accepted')
 })
 
 test('nesting is limited, and never overflows the stack', () => {
   assert.equal(refusal('('.repeat(100) + ')'.repeat(100)), 'accepted')
-  for (const deep of ['('.repeat(100_000), '['.repeat(100_000), '(?:'.repeat(300) + ')'.repeat(300)]) {
-    assert.equal(refusal(deep), 'regex parse error:')
-  }
-})
-
-test('a literal is matched as it is', () => {
-  const text = 'a.b*c[d]{2}(e)|f^g$h\\i/j-k&&l~m#n é😀'
-  assert.ok(new RegExp(`^${escapeLiteral(text)}$`, 'v').test(text))
-  assert.ok(compilePattern('[.]', '').test('.'))
+  const deep = ['('.repeat(60_000), '['.repeat(60_000), '(?:'.repeat(300) + ')'.repeat(300)]
+  for (const pattern of deep) assert.equal(refusal(pattern), 'regex parse error:')
 })

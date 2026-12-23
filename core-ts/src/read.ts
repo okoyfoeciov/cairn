@@ -8,7 +8,7 @@ import { isUtf8 } from 'node:buffer'
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 
-import { VaultError, errnoName } from './error.ts'
+import { about, errnoName, VaultError } from './error.ts'
 import { MAX_NOTE_BYTES, encodeNote, normalise } from './note-frame.ts'
 import { isEpub, isMd } from './path.ts'
 import { mtimeMs } from './self-writes.ts'
@@ -34,7 +34,7 @@ const GROWTH_CHUNK = 64 * 1024
  *    swapped between the check and the read.
  *
  *  Anything but a regular file is `ENOENT`: the entry the tree listed is gone. */
-export function openRegular(abs: string): { fd: number; st: BigIntStats } {
+export function openRegular(abs: string | Buffer): { fd: number; st: BigIntStats } {
   let fd: number
   try {
     fd = openSync(abs, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
@@ -52,28 +52,28 @@ export function openRegular(abs: string): { fd: number; st: BigIntStats } {
   }
 }
 
-function noEntry(abs: string): Error {
-  return Object.assign(new Error(`ENOENT: not a regular file, open '${abs}'`), {
+function noEntry(abs: string | Buffer): Error {
+  const path = abs.toString()
+  return Object.assign(new Error(`ENOENT: not a regular file, open '${path}'`), {
     code: 'ENOENT',
     errno: -2,
     syscall: 'open',
-    path: abs,
+    path,
   })
 }
 
-/** Run `use` on the open file. An open that fails names `rel`, the path the
- *  person sees, never the absolute one. */
-function withRegular<R>(abs: string, rel: string, use: (fd: number, st: BigIntStats) => R): R {
-  let file: { fd: number; st: BigIntStats }
+/** Run `use` on the open file. An open that fails names `shown`, the path the
+ *  person knows. */
+export function withRegular<R>(
+  abs: string | Buffer,
+  shown: string,
+  use: (fd: number, st: BigIntStats) => R
+): R {
+  const { fd, st } = about(shown, () => openRegular(abs))
   try {
-    file = openRegular(abs)
-  } catch (e) {
-    throw VaultError.fromIo(rel, e)
-  }
-  try {
-    return use(file.fd, file.st)
+    return use(fd, st)
   } finally {
-    closeSync(file.fd)
+    closeSync(fd)
   }
 }
 

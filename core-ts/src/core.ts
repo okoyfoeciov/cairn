@@ -2,7 +2,7 @@
  * disk means to the page. One command runs at a time, to completion, so nothing
  * here needs a lock; `worker.ts` is the thread it runs in. */
 
-import { promises as fsp, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 
 import type {
@@ -19,6 +19,7 @@ import type {
   WriteReceipt,
 } from '../../src/ipc.d'
 import { writeNote } from './atomic-write.ts'
+import type { DirProbe } from './disk-probe.ts'
 import {
   canonicalRoot,
   createFolder,
@@ -30,14 +31,15 @@ import {
   renameTarget,
   revealInOs,
 } from './entries.ts'
-import { errnoName, VaultError } from './error.ts'
+import { VaultError } from './error.ts'
+import { decodeNote } from './note-frame.ts'
 import type { WriteArgs } from './note-frame.ts'
 import { baseName, isMd, joinRel, parentRel, validateName, validateRelForLookup } from './path.ts'
 import { applyPatch, PrefsStore, touchVault } from './prefs.ts'
 import { readBook, readFile, readNoteFramed } from './read.ts'
 import { walkVault } from './scan.ts'
 import { Search } from './search.ts'
-import { mtimeMs, SelfWrites } from './self-writes.ts'
+import { lstatOrUndefined, mtimeMs, SelfWrites } from './self-writes.ts'
 import { SORT_NAME_ASC, sortFrom } from './tree.ts'
 import type { TreeNode } from './tree.ts'
 import { openAt, Vault, vaultInfo } from './vault.ts'
@@ -52,15 +54,12 @@ export interface CoreHost {
   /** True from the start of a vault open to its end, so `current_vault` can
    *  answer "loading" while this thread is busy with the walk. */
   setLoading(on: boolean): void
+  /** Answers soon, also for a folder on a dead network disk. */
+  probeDir(path: string): Promise<DirProbe>
+  /** False while a thread of this process holds a file on a dead disk: a new
+   *  process closes its copy of that first, and whoever starts it waits. */
+  mayStartPrograms(): boolean
 }
-
-/** How long a vault root on a dead network mount may delay an answer. */
-export const DIR_PROBE_MS = 300
-/** Stats that may hang at once. libuv has four threads for the whole process:
- *  the watcher's own root check can hold a third, and one must stay free. */
-const MAX_PROBES = 2
-
-type DirProbe = 'dir' | 'gone' | 'unknown'
 
 const logLine = (text: string): void => {
   process.stderr.write(`cairn: ${text}\n`)
@@ -69,28 +68,32 @@ const logLine = (text: string): void => {
 export class Core {
   readonly #host: CoreHost
   readonly #prefs: PrefsStore | undefined
-  readonly #selfWrites = new SelfWrites()
   readonly #search: Search
-  readonly #probing = new Set<string>()
   #vault: Vault | undefined
+  #selfWrites = new SelfWrites()
   #watcher: VaultWatcher | undefined
   /** The one file the page shows, so an outside change to it is announced. */
   #openNote: string | null = null
-  #epoch = 0
+  /** The note in the page's editor, with the time of the text that the page has or
+   *  was told about. It stays there while a book or a preview is shown. */
+  #inEditor: { rel: string; mtimeMs: number } | undefined
+  #epoch: number
 
-  constructor(host: CoreHost, prefsPath: string | null, search = new Search()) {
+  constructor(host: CoreHost, prefsPath: string | null, search = new Search(), epoch = 0) {
     this.#host = host
     this.#prefs = prefsPath === null ? undefined : PrefsStore.load(prefsPath)
     this.#search = search
+    this.#epoch = epoch
   }
 
   /* ── the vault ──────────────────────────────────────────────────────────── */
 
   openVault(path: string): VaultInfo {
+    /* The page has just said where it was in the last vault. This thread may now be
+     * busy for long, or never come back. */
+    this.#prefs?.flushPending()
     const root = canonicalRoot(path)
-    this.#search.cancelAll()
-    this.#stopWatcher()
-    this.#vault = undefined
+    this.#leaveVault()
 
     this.#host.setLoading(true)
     let vault: Vault
@@ -126,14 +129,15 @@ export class Core {
       : { state: 'open', info: this.#info(this.#vault) }
   }
 
-  async recentVaults(): Promise<RecentVault[]> {
+  recentVaults(): Promise<RecentVault[]> {
     const roots = this.#prefs?.snapshot().recents ?? []
-    const probes = await this.#probeDirs(roots)
-    return roots.map((root, i) => ({
-      root,
-      name: basename(root) || root,
-      exists: probes[i] === 'dir',
-    }))
+    return Promise.all(
+      roots.map(async (root) => ({
+        root,
+        name: basename(root) || root,
+        exists: (await this.#host.probeDir(root)) === 'dir',
+      }))
+    )
   }
 
   forgetVault(root: string): void {
@@ -154,15 +158,12 @@ export class Core {
     const vault = this.#requireVault()
     const root = vault.root
     if (!isDirectory(root)) throw VaultError.notFound(root)
-    /* A change between the old watcher's end and the new one's start reaches
-     * neither. */
-    const before = this.#openNoteTime(vault)
     this.#stopWatcher()
     this.#startWatcher(root)
     const epoch = this.#repair()
     if (epoch === undefined) throw VaultError.notFound(root)
     this.#host.emit('nc://tree-changed', { epoch })
-    if (before !== undefined) this.#announceIfChanged(vault, before)
+    this.#announceMissedChange(vault)
     const info = this.#info(vault)
     this.#host.emit('nc://vault-opened', info)
     return info
@@ -175,8 +176,7 @@ export class Core {
     await this.pruneMissingVaults()
     const path = this.#prefs.snapshot().vault
     if (path === null) return undefined
-    const [probe] = await this.#probeDirs([path])
-    return probe === 'dir' ? path : undefined
+    return (await this.#host.probeDir(path)) === 'dir' ? path : undefined
   }
 
   /** Only a root that is certainly gone. One that did not answer in time may be
@@ -186,7 +186,7 @@ export class Core {
     if (prefs === undefined) return false
     const { recents, vault } = prefs.snapshot()
     const roots = [...new Set(vault === null ? recents : [...recents, vault])]
-    const probes = await this.#probeDirs(roots)
+    const probes = await Promise.all(roots.map((root) => this.#host.probeDir(root)))
     const gone = new Set(roots.filter((_, i) => probes[i] === 'gone'))
     if (gone.size === 0) return false
     const changed = prefs.edit((s) => {
@@ -231,7 +231,10 @@ export class Core {
     const { abs } = this.#resolveFile(path)
     if (!isMd(path)) throw VaultError.invalidPath(path, 'not a note')
     const framed = readNoteFramed(abs, path)
-    if (claimOpen) this.#openNote = path
+    if (claimOpen) {
+      this.#openNote = path
+      this.#inEditor = { rel: path, mtimeMs: decodeNote(framed).mtimeMs }
+    }
     return framed
   }
 
@@ -265,8 +268,12 @@ export class Core {
     }
     if (!isMd(args.rel)) throw VaultError.invalidPath(args.rel, 'not a note')
 
-    const receipt = writeNote(abs, args, body, this.#selfWrites)
+    const mayStartPrograms = this.#host.mayStartPrograms() && !this.#search.isHeld
+    const receipt = writeNote(abs, args, body, this.#selfWrites, mayStartPrograms)
     vault.invalidateSecret(args.rel)
+    if (args.create || this.#inEditor?.rel === args.rel) {
+      this.#inEditor = { rel: args.rel, mtimeMs: receipt.mtimeMs }
+    }
     if (args.create) {
       this.#openNote = args.rel
       this.#repairAndEmit()
@@ -292,6 +299,7 @@ export class Core {
   importEpub(source: string, parent: string): CreateResult {
     const dest = this.#resolve(parent)
     if (!dest.isDir) throw VaultError.notADirectory(parent)
+    this.#prefs?.flushPending() // a big book from another disk takes long
     const abs = importEpub(source, dest.abs, this.#selfWrites)
     return { path: joinRel(parent, baseName(abs)), epoch: this.#repairAndEmit() }
   }
@@ -300,7 +308,7 @@ export class Core {
     const src = this.#resolveEntry(path)
     const dst = renameTarget(src.abs, newName, !src.isDir)
     const done = renameEntry(src.abs, dst, this.#selfWrites)
-    return this.#moved(path, joinRel(parentRel(path), baseName(done)), src.isDir)
+    return this.#moved(path, joinRel(parentRel(path), baseName(done)))
   }
 
   moveEntry(path: string, destParent: string): RenameResult {
@@ -320,14 +328,13 @@ export class Core {
     }
     if (parentRel(path) === destParent) return { path, epoch: this.#epoch }
     const done = moveEntry(src.abs, dest.abs, src.isDir, this.#selfWrites)
-    return this.#moved(path, joinRel(destParent, baseName(done)), src.isDir)
+    return this.#moved(path, joinRel(destParent, baseName(done)))
   }
 
   deleteEntry(path: string, permanent: boolean): DeleteResult {
-    const { abs, isDir } = this.#resolveEntry(path)
+    const { abs } = this.#resolveEntry(path)
     deleteEntry(abs, path, permanent, this.#selfWrites, (p) => this.#host.trash(p))
-    const open = this.#openNote
-    if (open !== null && (isDir ? isAtOrUnder(open, path) : open === path)) this.#openNote = null
+    if (this.#openNote !== null && isAtOrUnder(this.#openNote, path)) this.#openNote = null
     return { epoch: this.#repairAndEmit() }
   }
 
@@ -422,12 +429,11 @@ export class Core {
 
   /** The open note keeps being the open note when it, or a folder above it, is
    *  renamed or moved. */
-  #moved(from: string, to: string, isDir: boolean): RenameResult {
-    const open = this.#openNote
-    if (open !== null) {
-      if (open === from) this.#openNote = to
-      else if (isDir && isAtOrUnder(open, from)) this.#openNote = to + open.slice(from.length)
-    }
+  #moved(from: string, to: string): RenameResult {
+    const after = (rel: string): string =>
+      isAtOrUnder(rel, from) ? to + rel.slice(from.length) : rel
+    if (this.#openNote !== null) this.#openNote = after(this.#openNote)
+    if (this.#inEditor !== undefined) this.#inEditor.rel = after(this.#inEditor.rel)
     return { path: to, epoch: this.#repairAndEmit() }
   }
 
@@ -465,6 +471,18 @@ export class Core {
     })
   }
 
+  /** Asks nothing of the vault's disk, which may be dead: with no vault open,
+   *  the last words of the watcher do not lead to another reading, and no later
+   *  save looks at what was saved here. */
+  #leaveVault(): void {
+    this.#vault = undefined
+    this.#openNote = null
+    this.#inEditor = undefined
+    this.#selfWrites = new SelfWrites()
+    this.#search.cancelAll()
+    this.#stopWatcher()
+  }
+
   #stopWatcher(): void {
     this.#watcher?.close()
     this.#watcher = undefined
@@ -473,7 +491,12 @@ export class Core {
   /** A vault that cannot be watched still opens; the page shows its banner. */
   #startWatcher(root: string): void {
     try {
-      this.#watcher = VaultWatcher.start(root, this.#selfWrites, (ev) => this.#onWatch(ev))
+      this.#watcher = VaultWatcher.start(
+        root,
+        this.#selfWrites,
+        (ev) => this.#onWatch(ev),
+        () => this.#openNote
+      )
     } catch (e) {
       if (!(e instanceof WatchStartError)) throw e
       this.#emitDegraded(e.reason, degradeHint(e.reason))
@@ -490,10 +513,7 @@ export class Core {
         this.#onFlush(ev)
         return
       case 'vaultLost':
-        this.#search.cancelAll()
-        this.#stopWatcher()
-        this.#vault = undefined
-        this.#openNote = null
+        this.#leaveVault()
         this.#host.emit('nc://vault-lost', { path: ev.path })
         return
       case 'degraded':
@@ -504,88 +524,30 @@ export class Core {
   #onFlush(flush: Extract<WatchEvent, { kind: 'flush' }>): void {
     const vault = this.#vault
     if (vault === undefined) return
-    const openAbs = this.#openNote === null ? undefined : joinAbs(vault.root, this.#openNote)
-    const hit = flush.contentHits.find((h) => h.abs === openAbs)
-    if (hit !== undefined && this.#openNote !== null) {
-      this.#host.emit('nc://note-external-change', {
-        path: this.#openNote,
-        mtimeMs: hit.mtimeMs,
-        size: hit.size,
-      })
-    }
-
-    /* A flood of changes stops the watcher from listing each file, so the open
-     * note's own change may not be in the list. */
-    const before =
-      flush.fullRescan && hit === undefined ? this.#openNoteTime(vault) : undefined
+    const open = this.#openNote
+    const abs = open === null ? undefined : joinAbs(vault.root, open)
+    const hit = flush.contentHits.find((h) => h.abs === abs)
+    if (open !== null && hit !== undefined) this.#announce(open, hit.mtimeMs, hit.size)
     const epoch = this.#repair()
     if (epoch !== undefined) this.#host.emit('nc://tree-changed', { epoch })
-    if (before !== undefined) this.#announceIfChanged(vault, before)
+    if (flush.fullRescan && hit === undefined) this.#announceMissedChange(vault)
   }
 
-  /** The open note's time in the tree. Taken BEFORE a repair, which renews it. */
-  #openNoteTime(vault: Vault): { rel: string; seconds: number } | undefined {
-    const rel = this.#openNote
-    if (rel === null || !isMd(rel)) return undefined
-    const node = vault.tree.resolve(rel)
-    return node === undefined ? undefined : { rel, seconds: node.mtime }
+  #announce(rel: string, mtimeMs: number, size: number): void {
+    if (this.#inEditor?.rel === rel) this.#inEditor.mtimeMs = mtimeMs
+    this.#host.emit('nc://note-external-change', { path: rel, mtimeMs, size })
   }
 
-  /** Never for an unchanged file: the page would reload the note and lose its
-   *  undo history. The tree keeps whole seconds, so a change within the same
-   *  second is missed here. */
-  #announceIfChanged(vault: Vault, before: { rel: string; seconds: number }): void {
-    const abs = joinAbs(vault.root, before.rel)
-    try {
-      const st = statSync(abs, { bigint: true })
-      const ms = mtimeMs(st)
-      if (unixSeconds(ms) === before.seconds || this.#selfWrites.matchesOnDisk(abs)) return
-      this.#host.emit('nc://note-external-change', {
-        path: before.rel,
-        mtimeMs: ms,
-        size: Number(st.size),
-      })
-    } catch (e) {
-      if (errnoName(e) === undefined) throw e
-    }
-  }
-
-  /** What each path is, within `DIR_PROBE_MS`. A path that hung last time and is
-   *  still hanging is not asked again. */
-  async #probeDirs(paths: readonly string[]): Promise<DirProbe[]> {
-    const out: DirProbe[] = paths.map(() => 'unknown')
-    const waiting = paths.map((path, i) => ({ path, i }))
-    const lane = async (): Promise<void> => {
-      for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
-        const { path, i } = next
-        if (this.#probing.has(path)) continue
-        this.#probing.add(path)
-        try {
-          out[i] = await probeDir(path)
-        } finally {
-          this.#probing.delete(path)
-        }
-      }
-    }
-    const lanes = Math.max(0, MAX_PROBES - this.#probing.size)
-    let timer: NodeJS.Timeout | undefined
-    const deadline = new Promise<void>((done) => {
-      timer = setTimeout(done, DIR_PROBE_MS)
-    })
-    await Promise.race([Promise.all(Array.from({ length: lanes }, lane)), deadline])
-    clearTimeout(timer)
-    /* Nothing may start, or land in the answer, after this. */
-    waiting.length = 0
-    return [...out]
-  }
-}
-
-async function probeDir(path: string): Promise<DirProbe> {
-  try {
-    return (await fsp.stat(path)).isDirectory() ? 'dir' : 'gone'
-  } catch (e) {
-    const code = errnoName(e)
-    return code === 'ENOENT' || code === 'ENOTDIR' ? 'gone' : 'unknown'
+  /** After a flood, when the watcher no longer lists each file, and after a time
+   *  without a watcher. Never for an unchanged note: the page would reload it and
+   *  lose its undo history. */
+  #announceMissedChange(vault: Vault): void {
+    const note = this.#inEditor
+    if (note === undefined || note.rel !== this.#openNote) return
+    const abs = joinAbs(vault.root, note.rel)
+    const st = lstatOrUndefined(abs)
+    if (st === undefined || mtimeMs(st) === note.mtimeMs) return
+    if (!this.#selfWrites.matches(abs, st)) this.#announce(note.rel, mtimeMs(st), Number(st.size))
   }
 }
 

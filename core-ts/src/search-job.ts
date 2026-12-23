@@ -11,37 +11,36 @@ export const MAX_SNIPPETS_IPC = 2
 
 /* One search has one block of Int32 cells that all its threads count in. */
 
-/** 1: every thread stops at the next line. */
-export const STOP = 0
 /** The first note that no thread has taken. */
-export const CURSOR = 1
-export const FILES_HIT = 2
-export const MATCHES = 3
-export const SCANNED = 4
-export const SKIPPED = 5
-/** Thread time spent in the pattern, in milliseconds. */
-export const MATCH_MS = 6
-const COUNTERS = 7
-
-/* Then two cells for each thread. They say where to go on without it. */
-
-/** `2 * note + 1` while the pattern runs over that note, `2 * (note + 1)` after. */
-export const progressCell = (place: number): number => COUNTERS + 2 * place
-/** The end of the notes it has taken. */
-export const chunkEndCell = (place: number): number => COUNTERS + 2 * place + 1
-export const controlBytes = (threads: number): number =>
-  (COUNTERS + 2 * threads) * Int32Array.BYTES_PER_ELEMENT
+export const CURSOR = 0
+export const FILES_HIT = 1
+export const MATCHES = 2
+export const SCANNED = 3
+export const SKIPPED = 4
+export const COUNTS_BYTES = 5 * Int32Array.BYTES_PER_ELEMENT
 
 export interface ScanRequest {
-  scan: number
-  control: SharedArrayBuffer
-  place: number
+  kind: 'scan'
+  counts: SharedArrayBuffer
   query: string
   root: string
   /** Vault paths with NUL between them: one string crosses faster than a list. */
   rels: string
-  /** What is left of the notes that a lost thread had taken. */
-  resume: { from: number; to: number } | undefined
+}
+
+export interface ExpandRequest {
+  kind: 'expand'
+  query: string
+  abs: string
+}
+
+export type SearchRequest = ScanRequest | ExpandRequest
+
+/** What a thread is sent. */
+export interface Task {
+  request: SearchRequest
+  /** One Int32, which is 1 when nobody waits for the answer any more. */
+  stop: SharedArrayBuffer
 }
 
 export interface NoteHit {
@@ -53,10 +52,7 @@ export interface NoteHit {
   more: boolean
 }
 
-/** Without a `hit` the thread is done with the scan. */
-export interface ScanReply {
-  scan: number
-  hit?: NoteHit
-}
+/** Any number of hits, then one `done`, with the lines when they were asked for. */
+export type SearchReply = { kind: 'hit'; hit: NoteHit } | { kind: 'done'; snippets: Snippet[] }
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))

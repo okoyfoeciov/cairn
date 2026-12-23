@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -26,6 +26,7 @@ import {
   sweepTemp,
   tempPath,
 } from '../src/temp-names.ts'
+import { patchBuiltin } from './patch-builtin.ts'
 
 /** Above every real pid limit, so no such process can exist. */
 const DEAD_PID = 4_000_000_000
@@ -206,6 +207,23 @@ test('rename recovery never overwrites an existing destination', (t) => {
   writeFileSync(tmp, 'stale\n')
   writeFileSync(join(root, 'notes.md'), 'live\n')
   assert.equal(recoverRenameTmps(root), 0)
+  assert.equal(readFileSync(join(root, 'notes.md'), 'utf8'), 'live\n')
+  assert.equal(readFileSync(tmp, 'utf8'), 'stale\n')
+})
+
+test('rename recovery leaves a name alone when the disk cannot say whether it is taken', (t) => {
+  const root = tempDir(t)
+  const tmp = join(root, `.notes.md.rn-${DEAD_PID}-0`)
+  writeFileSync(tmp, 'stale\n')
+  writeFileSync(join(root, 'notes.md'), 'live\n')
+  const { lstatSync } = fs
+  const restore = patchBuiltin(t, fs, {
+    lstatSync: (() => {
+      throw Object.assign(new Error('EIO'), { code: 'EIO', errno: -5 })
+    }) as typeof lstatSync,
+  })
+  assert.equal(recoverRenameTmps(root), 0)
+  restore()
   assert.equal(readFileSync(join(root, 'notes.md'), 'utf8'), 'live\n')
   assert.equal(readFileSync(tmp, 'utf8'), 'stale\n')
 })

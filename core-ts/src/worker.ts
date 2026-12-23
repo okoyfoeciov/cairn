@@ -1,14 +1,18 @@
 /* The thread the vault core runs in: takes one call at a time, checks its
  * arguments, answers it. */
 
+import { readlinkSync } from 'node:fs'
+import { basename } from 'node:path'
 import { parentPort, receiveMessageOnPort, workerData } from 'node:worker_threads'
 
 import type { UiPatch } from '../../src/ipc.d'
 import { Core } from './core.ts'
+import type { DirProbe } from './disk-probe.ts'
 import { VaultError } from './error.ts'
 import { parseUiPatch } from './prefs.ts'
-import { LOADING, TRASH_SIGNAL } from './protocol.ts'
-import type { Call, CoreInit, FromCore, TrashReply } from './protocol.ts'
+import { AT_WORK, LOADING, NO_PROGRAMS, OS_THREAD, TRASH_SIGNAL } from './protocol.ts'
+import type { Call, CoreInit, FromCore, ProbeReply, ToCore, TrashReply } from './protocol.ts'
+import { Search } from './search.ts'
 import { trashOnLinux } from './trash.ts'
 
 /* Electron makes a `.asar` file look like a folder to `fs`. In a vault it is an
@@ -49,13 +53,32 @@ function trashInMain(abs: string): void {
   }
 }
 
+if (process.platform === 'linux') {
+  Atomics.store(shared, OS_THREAD, Number(basename(readlinkSync('/proc/thread-self'))))
+}
+
+const probes = new Map<number, (found: DirProbe) => void>()
+let lastProbe = 0
+
+function probeInMain(path: string): Promise<DirProbe> {
+  const { promise, resolve } = Promise.withResolvers<DirProbe>()
+  const request = ++lastProbe
+  probes.set(request, resolve)
+  post({ probe: path, request })
+  return promise
+}
+
 const core = new Core(
   {
     emit: (event, payload) => post({ event, payload }),
     trash: process.platform === 'darwin' ? trashInMain : trashOnLinux,
     setLoading: (on) => Atomics.store(shared, LOADING, on ? 1 : 0),
+    probeDir: probeInMain,
+    mayStartPrograms: () => Atomics.load(shared, NO_PROGRAMS) === 0,
   },
-  init.prefsPath
+  init.prefsPath,
+  new Search(),
+  init.epoch
 )
 
 /* ── arguments ────────────────────────────────────────────────────────────── */
@@ -167,8 +190,19 @@ function refuse(id: number, method: string, e: unknown): void {
   post({ id, ok: false, message: `cairn: ${method}: ${what}` })
 }
 
-port.on('message', ({ id, method, args }: Call) => {
+port.on('message', (message: ToCore) => {
+  if ('method' in message) take(message)
+  else heard(message)
+})
+
+function heard({ request, found }: ProbeReply): void {
+  probes.get(request)?.(found)
+  probes.delete(request)
+}
+
+function take({ id, method, args }: Call): void {
   const run = Object.hasOwn(COMMANDS, method) ? COMMANDS[method] : undefined
+  Atomics.store(shared, AT_WORK, id)
   try {
     if (run === undefined) throw new BadArgument('there is no such command')
     const result = run(args)
@@ -184,8 +218,10 @@ port.on('message', ({ id, method, args }: Call) => {
     }
   } catch (e) {
     refuse(id, method, e)
+  } finally {
+    Atomics.store(shared, AT_WORK, 0)
   }
-})
+}
 
 /* A bug in one timer or watch callback must not take every later save with it. */
 process.on('uncaughtException', (e) => {

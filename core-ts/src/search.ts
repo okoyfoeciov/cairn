@@ -5,35 +5,24 @@
  * The page owns the generation number. This side never makes one up: it notes
  * the newest it has seen, and every other search is out of date. */
 
-import { setImmediate as nextTurn } from 'node:timers/promises'
-import { runInNewContext } from 'node:vm'
+import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises'
 
 import type { FileGroup, SearchMsg, Snippet } from '../../src/ipc.d'
 import { baseName, displayName } from './path.ts'
 import { siblingUrl } from './protocol.ts'
+import { compileQuery, needleLength, parseQuery, smartCaseEngaged, trimQuery } from './query.ts'
 import {
-  buildMatchers,
-  needleLength,
-  parseQuery,
-  smartCaseEngaged,
-  trimQuery,
-} from './query.ts'
-import type { Matchers } from './query.ts'
-import { loadNote, searchNote } from './search-file.ts'
-import {
+  COUNTS_BYTES,
   FILES_HIT,
   MATCHES,
-  MATCH_MS,
   MAX_FILES,
   MAX_SNIPPETS_IPC,
   MAX_TOTAL_MATCHES,
   SCANNED,
   SKIPPED,
-  STOP,
-  controlBytes,
   errorText,
 } from './search-job.ts'
-import type { NoteHit } from './search-job.ts'
+import type { NoteHit, ScanRequest } from './search-job.ts'
 import { SearchThread } from './search-thread.ts'
 import type { VaultSnapshot } from './tree.ts'
 
@@ -45,12 +34,8 @@ export const MAX_FILENAME_HITS = 20
 export const BATCH_FLUSH_MS = 16
 export const BATCH_MAX_GROUPS = 8
 export const BATCH_MAX_BYTES = 6000
-/** Thread time that one search may spend in its pattern. Notes in the thousands
- *  need a few milliseconds; only a regular expression that backtracks without
- *  end gets here, and then the results so far are reported as cut short. */
-export const MAX_MATCH_MS = 8000
-/** The same for the one note of `expand`, which runs on the calling thread. */
-const EXPAND_MATCH_MS = 500
+/** How long the threads wait for the next search. */
+const IDLE_MS = 30_000
 
 type Emit = (message: SearchMsg) => void
 type Rank = FileGroup['rank']
@@ -134,65 +119,37 @@ export class Job {
   readonly gen: number
   readonly query: string
   readonly snapshot: VaultSnapshot
-  readonly control = new SharedArrayBuffer(controlBytes(SEARCH_THREADS))
+  readonly counts = new SharedArrayBuffer(COUNTS_BYTES)
   /** Superseded or cancelled. */
   cancelled = false
-  /** Settles when nobody waits for the results any more. */
-  readonly over: Promise<void>
   /** Why the search could not be done. */
   failure: string | undefined
-  readonly #cells = new Int32Array(this.control)
+  readonly #over = new AbortController()
   readonly #emit: Emit
-  readonly #end: () => void
   readonly #nameHits = new Set<number>()
   readonly #ranks: Rank[] = []
   #waiting: FileGroup[] = []
-  #rels: string | undefined
 
   constructor(gen: number, query: string, snapshot: VaultSnapshot, emit: Emit) {
     this.gen = gen
     this.query = query
     this.snapshot = snapshot
     this.#emit = emit
-    const { promise, resolve } = Promise.withResolvers<void>()
-    this.over = promise
-    this.#end = resolve
   }
 
-  get stopped(): boolean {
-    return this.count(STOP) !== 0
-  }
-
-  /** Every path of the snapshot, for the threads. */
-  get rels(): string {
-    return (this.#rels ??= this.snapshot.files.map((f) => f.rel).join('\0'))
-  }
-
-  count(cell: number): number {
-    return Atomics.load(this.#cells, cell)
-  }
-
-  /** For threads that cannot count for themselves any more. */
-  add(cell: number, n: number): void {
-    Atomics.add(this.#cells, cell, n)
-    if (this.count(MATCH_MS) >= MAX_MATCH_MS) this.stop()
-  }
-
-  /** The threads stop, and what they have found still counts. */
-  stop(): void {
-    Atomics.store(this.#cells, STOP, 1)
+  /** Aborts when nobody waits for the results any more. */
+  get over(): AbortSignal {
+    return this.#over.signal
   }
 
   cancel(): void {
     this.cancelled = true
-    this.stop()
-    this.#end()
+    this.#over.abort()
   }
 
   fail(reason: string): void {
     this.failure ??= reason
-    this.stop()
-    this.#end()
+    this.#over.abort()
   }
 
   sendFiles(groups: FileGroup[]): void {
@@ -222,20 +179,19 @@ export class Job {
   /** The counts are a floor when `truncated`: a note over the limit has added
    *  its lines, and is not shown. */
   sendComplete(smartCase: boolean, since: number): void {
-    const filesHit = this.count(FILES_HIT)
-    const totalMatches = this.count(MATCHES)
+    const cells = new Int32Array(this.counts)
+    const count = (cell: number): number => Atomics.load(cells, cell)
+    const filesHit = count(FILES_HIT)
+    const totalMatches = count(MATCHES)
     this.#emit({
       kind: 'complete',
       gen: this.gen,
       order: this.#ranks.sort(compareRanks).map(([, , id]) => id),
       totalMatches,
       totalFiles: Math.min(filesHit, MAX_FILES),
-      scanned: this.count(SCANNED),
-      skipped: this.count(SKIPPED),
-      truncated:
-        filesHit >= MAX_FILES ||
-        totalMatches >= MAX_TOTAL_MATCHES ||
-        this.count(MATCH_MS) >= MAX_MATCH_MS,
+      scanned: count(SCANNED),
+      skipped: count(SKIPPED),
+      truncated: filesHit >= MAX_FILES || totalMatches >= MAX_TOTAL_MATCHES,
       smartCase,
       cancelled: this.cancelled,
       elapsedMs: performance.now() - since,
@@ -247,13 +203,21 @@ export class Job {
 
 export class Search {
   readonly #threads: readonly SearchThread[]
+  /** Not one of the others, so it never waits for a search. */
+  readonly #expander: SearchThread
   readonly #live = new Set<Job>()
+  /** Aborts the expands of results that the page does not show any more. */
+  #results = new AbortController()
   #generation = 0
   #disposed = false
 
-  constructor(opts: { workerUrl?: URL } = {}) {
-    const url = opts.workerUrl ?? siblingUrl('search-worker', import.meta.url)
-    this.#threads = Array.from({ length: SEARCH_THREADS }, (_, i) => new SearchThread(url, i))
+  constructor({
+    workerUrl = siblingUrl('search-worker', import.meta.url),
+    idleMs = IDLE_MS,
+  }: { workerUrl?: URL; idleMs?: number } = {}) {
+    const newThread = (): SearchThread => new SearchThread(workerUrl, idleMs)
+    this.#threads = Array.from({ length: SEARCH_THREADS }, newThread)
+    this.#expander = newThread()
   }
 
   /** The newest number the page has given. */
@@ -264,6 +228,11 @@ export class Search {
   /** Searches that have not sent their last message. */
   get liveJobs(): number {
     return this.#live.size
+  }
+
+  /** Threads of earlier searches still wait for a dead disk. */
+  get isHeld(): boolean {
+    return [...this.#threads, this.#expander].some((thread) => thread.isHeld)
   }
 
   /** Settles before the first message: the search itself is not awaited. */
@@ -292,36 +261,29 @@ export class Search {
   /** Before the vault changes. The number is the page's, so it stays. */
   cancelAll(): void {
     for (const job of this.#live) job.cancel()
+    this.#dropResults()
   }
 
   /** The note as it is now, so a result that has changed shows its new lines. A
    *  note that is gone, or is a credentials note, has none. */
-  expand(abs: string, query: string): Snippet[] {
-    const parsed = parseQuery(query)
-    let matchers: Matchers
-    try {
-      matchers = buildMatchers(parsed)
-    } catch {
-      return []
-    }
-    const note = loadNote(abs)
-    if (typeof note === 'string') return []
-    const run = (): Snippet[] => searchNote(note, matchers, () => false)?.snippets ?? []
-    if (parsed.kind !== 'regex') return run()
-    try {
-      return runInNewContext('run()', { run }, { timeout: EXPAND_MATCH_MS }) as Snippet[]
-    } catch {
-      return []
-    }
+  async expand(abs: string, query: string): Promise<Snippet[]> {
+    if (this.#disposed) return []
+    return this.#expander.ask({ kind: 'expand', query, abs }, this.#results.signal)
   }
 
   async dispose(): Promise<void> {
     this.#disposed = true
     this.cancelAll()
-    await Promise.all(this.#threads.map((t) => t.dispose()))
+    await Promise.all([...this.#threads, this.#expander].map((t) => t.end()))
+  }
+
+  #dropResults(): void {
+    this.#results.abort()
+    this.#results = new AbortController()
   }
 
   #observe(generation: number): void {
+    if (generation !== this.#generation) this.#dropResults()
     this.#generation = generation
     for (const job of this.#live) if (job.gen !== generation) job.cancel()
   }
@@ -338,7 +300,7 @@ export class Search {
     /* First of all, because an invalid expression is a state of the whole panel:
      * nothing may come before that message, or after it. */
     try {
-      buildMatchers(parsed)
+      compileQuery(parsed)
     } catch (e) {
       return job.sendError(errorText(e))
     }
@@ -347,23 +309,27 @@ export class Search {
 
     /* Their start is hidden in the wait. */
     for (const thread of this.#threads) thread.warm()
-    await waitFor(job, CONTENT_DEBOUNCE_MS)
+    await sleep(CONTENT_DEBOUNCE_MS, undefined, { signal: job.over }).catch(() => {})
     if (job.cancelled) return job.sendComplete(smartCase, t0)
 
     const scanStart = performance.now()
     const flusher = setInterval(() => job.flush(), BATCH_FLUSH_MS)
-    await Promise.race([job.over, Promise.all(this.#threads.map((t) => t.scan(job)))])
+    await this.#scan(job)
     clearInterval(flusher)
-    job.stop()
     if (job.failure !== undefined && !job.cancelled) return job.sendError(job.failure)
     job.flush()
     job.sendComplete(smartCase, scanStart)
   }
-}
 
-async function waitFor(job: Job, ms: number): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>()
-  const timer = setTimeout(resolve, ms)
-  await Promise.race([promise, job.over])
-  clearTimeout(timer)
+  async #scan(job: Job): Promise<void> {
+    const { counts, query, snapshot } = job
+    const rels = snapshot.files.map((f) => f.rel).join('\0')
+    const request: ScanRequest = { kind: 'scan', counts, query, root: snapshot.root, rels }
+    const onHit = (hit: NoteHit): void => job.addHit(hit)
+    try {
+      await Promise.all(this.#threads.map((t) => t.ask(request, job.over, onHit)))
+    } catch (e) {
+      job.fail(errorText(e))
+    }
+  }
 }
