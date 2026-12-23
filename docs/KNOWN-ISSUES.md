@@ -1025,6 +1025,8 @@ save and a delete of one note apart. Search has threads of its own. What it cost
 - **After a flood of changes the watcher starts again.** If the vault folder itself cannot be watched
   at that moment, the bar asks for a Refresh and only that brings the watcher back;
   `VaultInfo.watching` still says `true` meanwhile.
+- **A `state.json` that is there but cannot be read** (its permissions, a disk error) is replaced at the
+  next change, and no copy is kept. One that can be read and makes no sense is kept beside the new one.
 
 ### X-22 · Search: the edges of its pattern engine 🟡
 
