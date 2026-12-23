@@ -50,6 +50,7 @@ import { history, historyKeymap, standardKeymap } from '@codemirror/commands'
 import {
   blockIndex,
   endTitleEditing,
+  frontmatterEnd,
   linkClicks,
   livePreview,
   listHangingIndent,
@@ -519,7 +520,11 @@ function onUpdate(u: ViewUpdate): void {
  */
 function syncSecretMode(): void {
   if (!view || !secretsRoot) return
-  const next = open !== null && isSecretText(view.state.doc.toString())
+  // The frontmatter alone: this runs on every keystroke in a note that has
+  // one, and the whole text can be megabytes of pasted images.
+  const doc = view.state.doc
+  const end = frontmatterEnd(doc)
+  const next = open !== null && end >= 0 && isSecretText(doc.sliceString(0, end))
   if (next === secretMode) {
     if (next) renderSecrets(secretsRoot, view)
     return
@@ -1107,6 +1112,7 @@ function buildDoc(path: string, text: string): EditorState {
   return EditorState.create({ doc: text, extensions: EXTENSIONS })
 }
 
+/** Assign `open` first: whether the pane is a secrets viewer is read from it. */
 function applyDoc(v: EditorView, path: string, next: EditorState): void {
   v.setState(next)
   syncSecretMode()
@@ -1186,9 +1192,6 @@ export async function openNote(path: string): Promise<OpenResult> {
   }
   docGen++
   applyDoc(v, path, next)
-  // `applyDoc` synced secret mode against the previous `open`; re-sync now
-  // that `open` names the new note (matters when it was null — fresh boot).
-  syncSecretMode()
   setDirty(false)
   setNoteState('live', null)
   hooks.onPathChanged?.(path)
@@ -1214,7 +1217,6 @@ export function restoreDraft(d: DraftBody): boolean {
   open = { path: d.path, baseMtimeMs: d.baseMtimeMs, flags: d.flags, bytes: utf8Len(d.text) }
   docGen++
   applyDoc(v, d.path, next)
-  syncSecretMode()
   setDirty(true)
   setNoteState(d.state, d.state === 'live' ? null : fail(
     d.state === 'conflict' ? 'conflict' : d.state === 'detached' ? 'notFound' : 'vaultLost',
