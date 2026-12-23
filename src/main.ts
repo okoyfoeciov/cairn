@@ -247,9 +247,8 @@ async function releaseVault(reason: string): Promise<void> {
   }
   // The journal has its own buffer and may refuse for its own reason, so this can
   // abort too.  It queues the position in an open book under the OUTGOING vault's
-  // key, so it runs before `flushUi` below and before the map is dropped.
+  // key, so it runs before `flushUi` below.
   await noteTab.releaseSurfaces()
-  loadBookmarks({})
   // 2. Persist state.json for the OUTGOING vault, then stop accepting patches
   //    for it — anything steps 3-5 produce belongs to a vault that is closing
   //    and would be filed under the incoming vault's key.  The tree debounces
@@ -281,6 +280,9 @@ async function releaseVault(reason: string): Promise<void> {
   // Steps 3-5 queued patches of their own (`showEmpty`'s `{ lastNote: null }`
   // above all); they belong to the closing vault, which step 2 already wrote.
   discardPendingUi()
+  // Not before the last abort above: a vault that stays open saves the whole map
+  // with its next position, and an empty one would wipe the other books'.
+  loadBookmarks({})
   vaultReleased()
   // Last: `showEmpty` above has just made it `null` once more.
   noteTab.seedLastNote(undefined)

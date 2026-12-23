@@ -1356,6 +1356,22 @@ test('releaseVault: a journal that cannot be written aborts, and the vault goes 
   }
 })
 
+test('releaseVault: text typed while state.json is written aborts, and no reading position is lost with it', async () => {
+  let dirty = false
+  const { calls, release, progress } = await bootRelease({
+    './editor:isDirty': () => dirty,
+    './state:flushUi': () => { dirty = true; return Promise.resolve() },
+  })
+  const saved = () => calls.argsOf('patchUi').filter((a) => 'bookmarks' in a[0]).at(-1)[0].bookmarks
+  progress('A.epub', { chapter: 1 })
+  await assert.rejects(release, (e) => e.kind === 'conflict')
+  assert.equal(calls.countOf('showEmpty'), 0, 'fixture: the release was not stopped')
+  // Every save sends the whole map, and the core replaces its own with it.
+  progress('C.epub', { chapter: 7 })
+  assert.deepEqual(saved(), { 'A.epub': { chapter: 1 }, 'B.epub': { chapter: 3 }, 'C.epub': { chapter: 7 } },
+    'the vault is still open, and the positions in its other books were wiped')
+})
+
 test('releaseVault: no `lastNote` is left to re-send, and the next vault sends its own, even for the same path', async () => {
   const { got, calls, apply, release } = await bootRelease({}, { preview: fakePreview(() => Promise.resolve(false)) })
   await release()
