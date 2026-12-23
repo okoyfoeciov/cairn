@@ -6,17 +6,8 @@
  * `write_note` call), §5.11 (emitGeometryReport).
  *
  * THE ONLY MODULE IN THE APP THAT TALKS TO THE SHELL.  Every other frontend
- * module imports typed wrappers from here (spec-07 §1, rule 1), and that rule
- * is why the port cost three lines: §8.1 measured the entire Tauri coupling of
- * `src/*.ts` at this file's three imports, and this is what they became.
- *
- * ============ IT IS ELECTRON'S NOW.  `@tauri-apps/api` IS GONE. ==============
- * This file WAS `electron-shell/ipc-electron.mjs`, which `build-app.mjs`
- * substituted for this module at bundle time to prove §8.1's claim without
- * touching `src/`.  The claim is proved and the Tauri shell is deleted, so the
- * substitution has nothing left to substitute: the seam is back where §1.1 puts
- * it and the redirect plugin is gone with it.
- * ============================================================================
+ * module imports typed wrappers from here (spec-07 §1, rule 1), so moving the
+ * app to another shell changes this file and no other in `src/`.
  *
  * The command table is CLOSED AT THIRTY (E112 added `read_file`).  `list_tree`, `set_expanded`,
  * `reveal`, `tree_load`, `fs_*`, `vault_*`, `tree_set_sort` and `scan_vault`
@@ -33,9 +24,8 @@
  *      structured payload cannot survive main -> renderer however it is thrown.
  *      The shell answers `{ok, value}` / `{ok, error}` and `call()` throws the
  *      error object HERE, in the page's own world, where it is a plain object
- *      with a `kind` — which is what Tauri's `invoke` rejected with and what
- *      `editor.ts:209`, `inline-edit.ts:488` and `tabstrip.ts:215` are written
- *      against.  This was inert for the whole of step 4 (CONTRACT §0.20 E29).
+ *      with a `kind` — which is what every `catch` that reads `err.kind` is
+ *      written against (CONTRACT §0.20 E29).
  *   2. `writeNote` sends BYTES, not a string.  §2.3's frame is defined over
  *      bytes, so the `TextEncoder` belongs on this side of the boundary; doing
  *      it in the main process would put a second encoder on the write path.
