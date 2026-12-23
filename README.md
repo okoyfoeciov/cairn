@@ -35,8 +35,8 @@ Verified numbers move. **Re-run rather than trusting a count quoted here.** The 
 
 ```
 npm run typecheck                           clean (the page and the core)
-npm test                                    1962 tests: 1954 pass, 0 fail, 8 skipped
-npm run test:engine                         355 tests: 348 pass, 0 fail, 7 skipped
+npm test                                    1967 tests: 1959 pass, 0 fail, 8 skipped
+npm run test:engine                         355 tests: 349 pass, 0 fail, 6 skipped
 npm run build                               BUILD-CORE result=PASS files=3, BUILD-APP result=PASS modules=51
 npm run selftest:geometry                   50 identities, 50 pass
 ./tools/run-g9-electron.sh                  137/137, ok=True, 1920x964, dpr=1.25
