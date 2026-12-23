@@ -562,7 +562,7 @@ nothing else), and **the watcher started**. `CAIRN_DIAG=1` logs the event bus in
 
 #### §0.21.1 — DELETED (a deleted app's artefacts outlive the deletion; a measurement of a stale binary is not a measurement).
 
-#### §0.21.3 — DELETED (G10's instrument — E37; G10 and `tools/g10.mjs` were removed. `tools/png.mjs` remains as a PNG reader/writer; there is no pixel-diff or capture-app tool any more, and the one capture path is the `CAIRN_CAPTURE` seam in `app-main.mjs`).
+#### §0.21.3 — DELETED (G10's instrument — E37; G10 and `tools/g10.mjs` were removed. `tools/png.mjs` remains as a PNG reader/writer; there is no pixel-diff or capture-app tool any more, and the one capture path is the `CAIRN_CAPTURE` seam in `electron-shell/harness/capture.mjs`).
 
 ### §0.22 — macOS runs, the gate window, the watcher (E39–E45)
 
