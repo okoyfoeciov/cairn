@@ -6,14 +6,12 @@
  * ONE JOB: compose `UiPatch` and debounce `save_ui_state`.  This module holds
  * no app state of its own beyond the patch that has not been written yet.
  *
- * THE FILE IS prefs.rs's, NOT THIS MODULE'S (M25).  `core/src/state.rs`
- * was REMOVED from the file table; persisted state lives in
- * `app_config_dir()/state.json` — on macOS
- * `~/Library/Application Support/com.cairn.app/state.json` — and NEVER
- * inside the vault.  spec-04 §11's `md.notes/`, `recent.json`,
- * `vaults/<hash>.json` and `dirs::config_dir()` are all STRUCK.  This module
+ * THE FILE IS core-ts/src/prefs.ts's, NOT THIS MODULE'S (M25).  Persisted state
+ * lives in `<appData>/com.cairn.app/state.json` — on macOS `<appData>` is
+ * `~/Library/Application Support` — and NEVER inside the vault.  spec-04 §11's
+ * `md.notes/`, `recent.json` and `vaults/<hash>.json` are all STRUCK.  This module
  * does not know the schema, the per-vault keying or the pruning rules; it emits
- * §1.5's `UiPatch` and Rust owns the file.
+ * §1.5's `UiPatch` and the core owns the file.
  *
  * `sidebarW` (§0.7 E9) is GLOBAL, beside `win`, not per-vault: it is a property
  * of the window the user arranged, not of the notes in it.
@@ -29,11 +27,11 @@
  * coalesces ACROSS producers — a scroll and an expansion inside the same second
  * become one `save_ui_state`, not two.
  *
- * `lastNote` HAS THREE STATES, NOT TWO, and the Rust side is
- * `Option<Option<String>>` to match: ABSENT means "this patch does not mention
- * the open note", `null` means "there is no open note now".  Collapsing them
- * loses the ability to close the last note and have that survive a restart.
- * `mergeInto` below therefore tests `'lastNote' in p`, never `p.lastNote != null`.
+ * `lastNote` HAS THREE STATES, NOT TWO, here and in the core: a path, ABSENT for
+ * "this patch does not mention the open note", and `null` for "there is no open
+ * note now".  Collapsing the last two loses the ability to close the last note
+ * and have that survive a restart.  `mergeInto` below therefore tests
+ * `'lastNote' in p`, never `p.lastNote != null`.
  */
 
 import type { UiPatch, VaultPath } from './ipc'

@@ -107,7 +107,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
   /** Raised by every surface change; an open still in flight may not apply stale. */
   let surfaceSeq = 0
   /** The last `lastNote` this page sent for the open vault; at the open it is
-   *  `info.lastNote`, which Rust has already made `open_note`.  `undefined`
+   *  `info.lastNote`, which the core has already made its open note.  `undefined`
    *  while no vault is applied. */
   let lastNoteSent: string | null | undefined
 
@@ -130,8 +130,8 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     return reader?.path() ?? preview?.path() ?? currentPath()
   }
 
-  /** Every `lastNote` goes through here, so the page knows what it last told
-   *  Rust (`save_ui_state` makes it `AppState.open_note`). */
+  /** Every `lastNote` goes through here, so the page knows what it last told the
+   *  core (`save_ui_state` makes it the core's open note). */
   function patchLastNote(path: string | null): void {
     lastNoteSent = path
     patchUi({ lastNote: path })
@@ -145,7 +145,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     patchLastNote(path)
   }
 
-  /** Commands 28 and 30 claim `AppState.open_note` when their read lands, and a
+  /** Commands 28 and 30 claim the core's open note when their read lands, and a
    *  read already sent cannot be called back.  An open the page then abandons
    *  (a newer surface won, or a later step failed) re-sends the page's own
    *  `lastNote` at once, so the note left in the editor keeps its §1.4

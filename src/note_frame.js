@@ -1,7 +1,7 @@
 /**
  * src/note_frame.js
  * Owner: 02.  Spec: CONTRACT.md §2 (the note read/write byte framing, B2) and
- * §2.2.  Its other half is core/src/note_frame.rs.
+ * §2.2.  Its other half is core-ts/src/note-frame.ts.
  *
  * THE ONLY JS COPY OF THE NOTE FRAME.  No other file — not editor.ts, not
  * ipc.ts, not a test — may restate the frame's byte offsets, in code or in
@@ -24,7 +24,7 @@
  * `new Uint8Array(buf, NOTE_HEADER, size)` is a VIEW: the decode stays
  * zero-copy, which is why the self-describing header costs nothing.
  *
- * `ignoreBOM: true` because Rust's `normalise` has already removed the file's
+ * `ignoreBOM: true` because the core's `normalise` has already removed the file's
  * BOM and recorded it in `flags`: a U+FEFF still at the start of the body is
  * content (a file that began with two), and the default decoder would drop it
  * so that the next save loses it.

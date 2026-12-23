@@ -11,11 +11,10 @@
  *
  * The command table is CLOSED AT THIRTY (E112 added `read_file`).  `list_tree`, `set_expanded`,
  * `reveal`, `tree_load`, `fs_*`, `vault_*`, `tree_set_sort` and `scan_vault`
- * DO NOT EXIST.  Adding a command touches `core/napi/src/lib.rs`
- * and `electron-shell/native.mjs` — both owner 07's — and one logic module,
- * unless it is shell-implemented like `open_external`, `copy_text`,
- * `read_text` and `copy_image`, which touch only `electron-shell/app-main.mjs`
- * and this file.
+ * DO NOT EXIST.  Adding a command touches the core (`core-ts/src/core.ts`, and
+ * `worker.ts` and `client.ts` beside it) and `electron-shell/native.mjs`, unless it
+ * is shell-implemented like `open_external`, `copy_text`, `read_text` and
+ * `copy_image`, which touch only `electron-shell/app-main.mjs` and this file.
  *
  * THREE THINGS THAT LOOK LIKE STYLE AND ARE NOT:
  *
@@ -29,10 +28,9 @@
  *   2. `writeNote` sends BYTES, not a string.  §2.3's frame is defined over
  *      bytes, so the `TextEncoder` belongs on this side of the boundary; doing
  *      it in the main process would put a second encoder on the write path.
- *   3. `baseMtimeMs === undefined` is REFUSED by the addon, and that is the
- *      structured-clone equivalent of Rust refusing a missing `x-base-mtime`
- *      header: a conflict guard that silently disables itself when a field is
- *      dropped is not a guard (§1.1, §7.2).
+ *   3. The core REFUSES a write whose `baseMtimeMs` is missing: a conflict guard
+ *      that silently disables itself when a field is dropped is not a guard
+ *      (§1.1, §7.2).  `null` is the one way to say "overwrite anyway".
  *
  * ARGUMENT NAMES ARE snake_case ON BOTH SIDES (§1.1), which is why `renameEntry`
  * sends `new_name`.  Payload FIELDS are camelCase.  The two rules do not
@@ -87,7 +85,8 @@ export type {
 
 /** What `electron-shell/preload.cjs` publishes on `window.cairn`, and the whole
  *  of the renderer's reach: a request/response `invoke` and a subscription.
- *  No `require`, no `fs`, no `ipcRenderer` (pinned by `dl_28`). */
+ *  No `require`, no `fs`, no `ipcRenderer` (core-ts/tests/dataloss.test.ts pins
+ *  that). */
 interface CairnBridge {
   invoke(command: string, args?: unknown): Promise<{ ok: boolean; value?: unknown; error?: unknown }>
   on(event: string, handler: (payload: never) => void): Unlisten
@@ -108,11 +107,11 @@ const bridge = (): CairnBridge => {
  * `undefined`, and none of them is a failure.
  *
  * Every invoke races a 30 s timeout so one hung main-process command (hung
- * disk, exhausted blocking pool) rejects instead of stalling its caller
+ * disk, busy core) rejects instead of stalling its caller
  * forever — except the commands in `NO_TIMEOUT`/`LONG_TIMEOUT`.
  *
  * `write_note` IS NOT RACED.  The timeout cannot cancel the write, which keeps
- * running in Rust; rejecting early would only release the editor's and the
+ * running in the core; rejecting early would only release the editor's and the
  * Memoir's write chains, and their next save would go out with the same base
  * mtime while the first can still land after it — older text on disk under a
  * receipt for the newer.  A hung write therefore holds its chain until the
@@ -193,7 +192,7 @@ export function openVault(path: string): Promise<VaultInfo> {
   return call<VaultInfo>('open_vault', { path })
 }
 
-/** §1.3 command 3.  A DISCRIMINATED union, never an `Option<VaultInfo>` (M65). */
+/** §1.3 command 3.  A DISCRIMINATED union, never a bare `null` (M65). */
 export function currentVault(): Promise<VaultState> {
   return call<VaultState>('current_vault')
 }
@@ -217,9 +216,9 @@ export function treeSnapshot(): Promise<ArrayBuffer> {
   return callBytes('tree_snapshot')
 }
 
-/** §1.3 command 7.  `sort` is the wire u8 0..3 (M28/M53).  Resolves to the NEW
- *  EPOCH.  One caller: `main.ts` correcting a vault whose PERSISTED mode is not
- *  0 (§0.12 E14 pinned the order to file name A-Z). */
+/** §1.3 command 7.  `sort` is 0..3 (M28/M53).  Resolves to the NEW EPOCH.  One
+ *  caller: `main.ts` correcting a vault whose PERSISTED mode is not 0 (§0.12 E14
+ *  pinned the order to file name A-Z). */
 export function setSort(sort: SortMode | number): Promise<number> {
   return call<number>('set_sort', { sort })
 }
@@ -267,12 +266,11 @@ const MAX_FILE_BYTES = 256 * 1024 * 1024
  *  note (clamped to 256 MiB; 0 is a stat-only read), with its size and mtime.
  *  Opening a file claims the open-note slot like a book.
  *
- *  The frame is built in Rust: magic u32, header length u32, size u64,
+ *  The frame is built in the core: magic u32, header length u32, size u64,
  *  mtime_ms i64, then the payload.  `bytes` is a VIEW over the transported
  *  buffer, not a copy. */
 export async function readFile(path: VaultPath, maxBytes: number): Promise<FileRead> {
-  // napi takes max_bytes as a u32 and wraps any other number (2**32+3 reads 3
-  // bytes, -1 the whole file), so the core's clamp only holds once this has run.
+  // The core takes a whole number that is not negative and refuses anything else.
   const max = maxBytes > 0 ? Math.min(MAX_FILE_BYTES, Math.floor(maxBytes)) : 0
   const buf = await callBytes('read_file', { path, max_bytes: max })
   if (buf.byteLength < FILE_FRAME_HEADER) throw new Error('read_file: the frame is shorter than its header')
@@ -327,9 +325,9 @@ export function createFolder(parent: VaultPath, name?: string): Promise<CreateRe
   return call<CreateResult>('create_folder', { parent, name: name ?? null })
 }
 
-/** §1.3 command 12.  Updates `AppState.open_note` under the write lock (M54);
- *  the caller adopts `RenameResult.path` rather than computing it (§7.3 case 4,
- *  §5.4.2).  Note the snake_case argument name (§1.1). */
+/** §1.3 command 12.  The core's open note moves along (M54); the caller adopts
+ *  `RenameResult.path` rather than computing it (§7.3 case 4, §5.4.2).  Note the
+ *  snake_case argument name (§1.1). */
 export function renameEntry(path: VaultPath, newName: string): Promise<RenameResult> {
   return call<RenameResult>('rename_entry', { path, new_name: newName })
 }
@@ -354,16 +352,15 @@ export function moveEntry(path: VaultPath, destParent: VaultPath): Promise<Renam
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /**
- * §1.3 command 14.  The subscription outlives the CALL and ends on the message,
- * which is the Tauri `Channel`'s own lifetime.
+ * §1.3 command 14.  The subscription outlives the CALL and ends on the message.
  *
- * `search::start` stores the generation, spawns the coordinator on a blocking
- * worker and RETURNS — "it never awaits the scan" — so every message arrives
- * after this promise has resolved.  `complete` and `error` are both TERMINAL
- * for their generation (§1.4), and `Complete` is sent even for a superseded one
- * (`cancelled: true`), which is what guarantees the teardown always happens.
+ * The core notes the generation, starts the search and ANSWERS — "it never awaits
+ * the scan" — so every message arrives after this promise has resolved.
+ * `complete` and `error` are both TERMINAL for their generation (§1.4), and
+ * `complete` is sent even for a superseded one (`cancelled: true`), which is what
+ * guarantees the teardown always happens.
  *
- * The generation is the FRONTEND's (X15): `search.ts` owns the counter, Rust
+ * The generation is the FRONTEND's (X15): `search.ts` owns the counter, the core
  * stores the newest value it has been given and echoes it on every message.
  */
 export function searchStart(
@@ -404,8 +401,8 @@ export function searchCancel(generation: number): Promise<void> {
  * 17-18, 20-23.  State, lifecycle, diagnostics.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/** §1.3 command 17.  `prefs.rs` ABSORBED the removed `state.rs` (M25); the file
- *  is `<appData>/com.cairn.app/state.json` and NEVER inside the vault (§7.6). */
+/** §1.3 command 17.  The file is core-ts/src/prefs.ts's (M25):
+ *  `<appData>/com.cairn.app/state.json`, NEVER inside the vault (§7.6). */
 export function saveUiState(patch: UiPatch): Promise<void> {
   return call<void>('save_ui_state', { patch })
 }
@@ -418,8 +415,8 @@ export function confirmClose(ok: boolean, reason?: string): Promise<void> {
 }
 
 /** §1.3 command 20.  "Reveal in Finder", RESTORED (X11).  Resolved through the
- *  arena exactly as `read_note` is.  MACOS ONLY: `fsops::reveal_in_os` has no
- *  Linux arm and answers a §1.5 `io` there (CONTRACT §0.20.2). */
+ *  tree exactly as `read_note` is.  MACOS ONLY: on Linux it answers a §1.5 `io`
+ *  (CONTRACT §0.20.2). */
 export function revealInOs(path: VaultPath): Promise<void> {
   return call<void>('reveal_in_os', { path })
 }
@@ -437,9 +434,9 @@ export function forgetVault(root: string): Promise<void> {
 }
 
 /** §1.3 command 22 (§0.38 E85).  Hand a url to the OS, for a link a note
- *  contains.  **SHELL-IMPLEMENTED, not Rust** — like `pick_vault` (command 1),
- *  because `shell.openExternal` is Electron's and the Rust core has no business
- *  launching a browser.
+ *  contains.  **SHELL-IMPLEMENTED** — like `pick_vault` (command 1), because
+ *  `shell.openExternal` is Electron's and the vault core has no business launching
+ *  a browser.
  *
  *  THE SCHEME ALLOWLIST IS ENFORCED IN THE MAIN PROCESS, not here.  This
  *  function is a convenience for the one caller; the renderer is not trusted to
@@ -455,8 +452,8 @@ export function openExternal(url: string): Promise<void> {
 }
 
 /** §1.3 command 23 (§0.46 E94).  Put text on the system clipboard, for the
- *  `totp` block's click-to-copy.  **SHELL-IMPLEMENTED, not Rust** — the
- *  clipboard is the window system's, not the vault's.
+ *  `totp` block's click-to-copy.  **SHELL-IMPLEMENTED** — the clipboard is the
+ *  window system's, not the vault's.
  *
  *  IT IS A COMMAND RATHER THAN `navigator.clipboard` BECAUSE THAT WAS MEASURED
  *  TO FAIL HERE.  In this shell's renderer the Async Clipboard API is
@@ -469,7 +466,7 @@ export function copyText(text: string): Promise<void> {
 }
 
 /** §1.3 command 26 (note/memoir context menu).  Read text from the system
- *  clipboard, for the Paste row.  **SHELL-IMPLEMENTED, not Rust**, like
+ *  clipboard, for the Paste row.  **SHELL-IMPLEMENTED**, like
  *  `copy_text` and for the mirror reason: the renderer is never granted the
  *  `clipboard-read` permission, so `navigator.clipboard.readText()` rejects
  *  and the Paste row could never be offered.  Non-text content reads as `''`. */
@@ -478,9 +475,9 @@ export function readText(): Promise<string> {
 }
 
 /** §1.3 command 27 (§0.54 E107).  Put an IMAGE on the system clipboard, for
- *  the note viewer's Copy image.  **SHELL-IMPLEMENTED, not Rust**,
- *  for command 23's measured reason: the renderer's async clipboard rejects in
- *  an unfocused window, and the main process's has no focus requirement.
+ *  the note viewer's Copy image.  **SHELL-IMPLEMENTED**, for command 23's
+ *  measured reason: the renderer's async clipboard rejects in an unfocused
+ *  window, and the main process's has no focus requirement.
  *  Takes a base64 PNG or JPEG data URL — what `nativeImage` decodes — so the
  *  caller redraws any other format as PNG first. */
 export function copyImage(dataUrl: string): Promise<void> {
@@ -544,7 +541,7 @@ export function emitGeometryReport(report: unknown): void {
 }
 
 /** §6.1's show path.  The page announces its first frame and the SHELL maps the
- *  window, so the renderer never needs a window API of its own (`dl_28`). */
+ *  window, so the renderer never needs a window API of its own. */
 export function emitFrontendReady(): void {
   bridge().emit('frontend-ready')
 }
