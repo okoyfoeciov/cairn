@@ -1,9 +1,12 @@
 # CD for the single 1.0.0 version, built from latest main.
 #
 # Runs on every push to main (plus manual dispatch). It builds the .deb on
-# Linux and the ad-hoc-signed .dmg on macOS (no notarization, standing ruling),
-# then (re)publishes both to the v1.0.0 tag. The repo is public, so that
-# release is public too.
+# Linux and the ad-hoc-signed .dmg on macOS (no notarization, standing ruling)
+# and, once the checks of ci.yml have passed too, (re)publishes both to the
+# v1.0.0 tag. The repo is public, so that release is public too.
+#
+# Latest push wins: a newer run cancels an older one's builds. It never cancels
+# an upload, which would leave one new file beside one old one.
 #
 # No version automation: there is exactly one version, 1.0.0, and this
 # file names it outright.
@@ -15,20 +18,21 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Latest push wins: a newer run cancels the older one's builds, and the
-# publish step uploads with --clobber, so a cancelled run can never leave
-# the release half-updated.
-concurrency:
-  group: release-1.0.0
-  cancel-in-progress: true
-
 permissions:
   contents: write
 
 jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   deb:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    concurrency:
+      group: release-deb-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 
@@ -36,12 +40,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
 
       - name: Install dependencies
         run: npm ci
@@ -61,6 +59,9 @@ jobs:
   dmg:
     runs-on: macos-15
     timeout-minutes: 45
+    concurrency:
+      group: release-dmg-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 
@@ -68,12 +69,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
 
       - name: Install dependencies
         run: npm ci
@@ -91,9 +86,14 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [deb, dmg]
+    needs: [check, deb, dmg]
+    # A manual run on another branch checks and builds, and publishes nothing.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     steps:
       # gh release create tags v1.0.0, and tagging needs the git directory.
       - uses: actions/checkout@v4
@@ -107,6 +107,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # An old run that is started again must not put its files over newer ones.
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::notice::main has moved on to $tip, so nothing was published"
+            exit 0
+          fi
           cd dist
           if ! gh release view v1.0.0 >/dev/null 2>&1; then
             gh release create v1.0.0 \

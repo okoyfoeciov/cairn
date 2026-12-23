@@ -1,16 +1,16 @@
-# Basic CI. Display-free and secret-free: typecheck, clippy, the Rust
-# suites, the frontend glob (its pretest rebuilds the frame fixtures and
-# runs the scroll-bench self-test), the geometry self-test, and both
-# builds (the "does it build" gates).
+# The checks: type checks, the tests of the core and of the page, both builds,
+# and the engine suites that need neither a window nor a display. No secrets.
 #
-# Out of scope here on purpose: the Electron launch suites and G9 (need a
+# Runs on a pull request, and as the first job of release.yml on every push to
+# main, where nothing is published before it is green.
+#
+# Out of scope here on purpose: the suites that launch Electron and G9 (need a
 # display) and the Memoir live test (needs ai-service + CAIRN_MEMOIR_LIVE=1).
 
 name: CI
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
   pull_request:
 
 concurrency:
@@ -29,14 +29,6 @@ jobs:
           node-version: 24
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
-
       - name: Install dependencies
         run: npm ci
 
@@ -46,27 +38,28 @@ jobs:
       - name: Launcher flags (ozone + virtio GPU)
         run: npm run verify:launcher
 
-      - name: Typecheck
+      - name: Typecheck (page, core)
         run: npm run typecheck
 
-      - name: Clippy (lib, napi, all-targets)
-        working-directory: core
-        run: |
-          cargo clippy --lib -- -D warnings
-          cargo clippy -p cairn-napi -- -D warnings
-          cargo clippy --all-targets -- -D warnings
-
-      - name: Rust tests
-        working-directory: core
-        run: cargo test --no-fail-fast
-
-      - name: Frontend tests
+      - name: Tests of the core and the page
         run: npm test
 
       - name: Geometry self-test
         run: npm run selftest:geometry
 
-      - name: Native addon + frontend bundle
-        run: |
-          node electron-shell/build-native.mjs
-          node electron-shell/build-app.mjs
+      - name: Vault core + frontend bundle
+        run: npm run build
+
+      # A skipped test looks like a pass: read the count in the summary.
+      - name: Engine suites without a display
+        run: >-
+          node --test
+          electron-shell/native.test.mjs
+          electron-shell/note-frame-edges.test.mjs
+          electron-shell/secret-parity.test.mjs
+          electron-shell/note-extension-case.test.mjs
+          electron-shell/close-handshake.test.mjs
+
+      # Alone, because it builds the core again while it is in use.
+      - name: Rebuilding a core that runs
+        run: node --test electron-shell/core-rebuild.test.mjs
