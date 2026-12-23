@@ -10,7 +10,7 @@ took to reach the glass. A fifth — distance per presented frame — closes the
 
 Run protocol: CONTRACT §6.5 — the median of five runs, run 1 discarded. The gate is
 §5.12.6(d): the tree virtualiser's scroll handler costs **≤ 2 ms** per event at the
-50,000-node cap. It is applied **only to Cairn's tree** (`tools/scroll-bench.mjs:1805`);
+50,000-node cap. It is applied **only to Cairn's tree** (`gated` in `tools/scroll-bench.mjs`);
 every other pane or subject prints `result=REPORT`, and the live Obsidian runs in the same
 fixture as a yardstick, never as a verdict.
 
@@ -24,17 +24,17 @@ Two anchors the contract keeps on this file: the 120 Hz Debian measurement is wh
 
 | quantity | mechanism | in `tools/scroll-bench.mjs` |
 |---|---|---|
-| presented frames | `viz`'s `Display::DrawAndSwap`, one event per frame that reached the screen; grouped by process and thread, so a second display surface is reported rather than silently merged | `presentedFrames()` `:402` |
-| dropped frames | `cc`'s `PipelineReporter`: `STATE_PRESENTED_ALL`, `STATE_DROPPED` and `STATE_NO_UPDATE_DESIRED` are counted separately, because a dropped frame and a frame nobody asked for are different things. The state is on the `b` event; the `e` event carries nothing | `pipelineStates()` `:467` |
-| the `scroll` handler | `devtools.timeline`'s `EventDispatch` filtered to `data.type == 'scroll'`; wall (`dur`) and thread-CPU (`tdur`) are reported apart, because their difference is preemption rather than the handler's own cost | `dispatchDurations()` `:482` |
-| input to glass | `cc`'s `EventLatency`, by event type, plus Chromium's own `scroll_jank_v4` / `is_janky_scrolled_frame` flag | `latencyByEvent()` `:696` |
-| the panel | `EventLatency.vsync_interval_ms` — the browser's own number, never a config file or `system_profiler` | `estimatePanel()` `:431` |
-| distance per frame | `ScrollTree::SetScrollOffset`'s `args.y` paired with the next `DrawFrame`, both in the renderer process so no cross-process delay enters the pairing | `scrollDistancePerFrame()` `:587` |
-| app-controlled frame cost | the per-frame `PipelineReporter` total minus `SubmitCompositorFrameToPresentationCompositorFrame`; a length mismatch returns `paired: false` rather than a misaligned subtraction | `beginFrameToSubmit()` `:673` |
-| the gesture driver | `Input.synthesizeScrollGesture`, dispatched by the browser process so it is a trusted input that travels the real path; it fires one event every 8.333 ms whatever the panel — see the 144 Hz section | `driveGesture()` `:1092` |
-| the plan driver | a four-phase `scrollTop` plan, one assignment per animation frame; it is not a frame-rate measurement, and it is the only phase that reaches the whole-pool repaint (`src/tree.ts:1116`) | `cairnScrollPlan()` `:308`, `drivePlan()` `:1108` |
-| the verdict | quantisation-aware: `observed + q <= budget` is provably within, `observed − q > budget` is provably over, and anything between is `INCONCLUSIVE`, because the clock cannot resolve it. FAIL needs 1% of events provably over | `verdictFor()` `:267` |
-| the self-test | 67 assertions over a synthetic trace — no app, no display, no GPU; `npm run pretest` runs it on every `npm test` | `selfTest()` `:1393`, `package.json:14` |
+| presented frames | `viz`'s `Display::DrawAndSwap`, one event per frame that reached the screen; grouped by process and thread, so a second display surface is reported rather than silently merged | `presentedFrames()` |
+| dropped frames | `cc`'s `PipelineReporter`: `STATE_PRESENTED_ALL`, `STATE_DROPPED` and `STATE_NO_UPDATE_DESIRED` are counted separately, because a dropped frame and a frame nobody asked for are different things. The state is on the `b` event; the `e` event carries nothing | `pipelineStates()` |
+| the `scroll` handler | `devtools.timeline`'s `EventDispatch` filtered to `data.type == 'scroll'`; wall (`dur`) and thread-CPU (`tdur`) are reported apart, because their difference is preemption rather than the handler's own cost | `dispatchDurations()` |
+| input to glass | `cc`'s `EventLatency`, by event type, plus Chromium's own `scroll_jank_v4` / `is_janky_scrolled_frame` flag | `latencyByEvent()` |
+| the panel | `EventLatency.vsync_interval_ms` — the browser's own number, never a config file or `system_profiler` | `estimatePanel()` |
+| distance per frame | `ScrollTree::SetScrollOffset`'s `args.y` paired with the next `DrawFrame`, both in the renderer process so no cross-process delay enters the pairing | `scrollDistancePerFrame()` |
+| app-controlled frame cost | the per-frame `PipelineReporter` total minus `SubmitCompositorFrameToPresentationCompositorFrame`; a length mismatch returns `paired: false` rather than a misaligned subtraction | `beginFrameToSubmit()` |
+| the gesture driver | `Input.synthesizeScrollGesture`, dispatched by the browser process so it is a trusted input that travels the real path; it fires one event every 8.333 ms whatever the panel — see the 144 Hz section | `driveGesture()` |
+| the plan driver | a four-phase `scrollTop` plan, one assignment per animation frame; it is not a frame-rate measurement, and it is the only phase that reaches the whole-pool repaint (`onScroll` in `src/tree.ts`) | `cairnScrollPlan()`, `drivePlan()` |
+| the verdict | quantisation-aware: `observed + q <= budget` is provably within, `observed − q > budget` is provably over, and anything between is `INCONCLUSIVE`, because the clock cannot resolve it. FAIL needs 1% of events provably over | `verdictFor()` |
+| the self-test | 67 assertions over a synthetic trace — no app, no display, no GPU; `npm run pretest` runs it on every `npm test` | `selfTest()`, and `pretest` in `package.json` |
 
 The handler span is an **upper bound**: the trace event covers the whole dispatch, including
 the dispatch machinery and any other listener on the path, and the budget is written about
@@ -53,16 +53,17 @@ the clock quantum at **0.001 ms**.
 | `gesture` — a trusted wheel, 12,000 px at 2,000 px/s | 0.256 ms | 0.609 ms | 0.665 ms |
 | `plan` — 400 `scrollTop` assignments, one per frame, reaching the whole-pool repaint | 0.175 ms | 0.591 ms | 0.841 ms |
 
-Both phases feed one verdict. The `plan` phase exists because
-`src/tree.ts:1116` repaints the entire pool in one event, and no wheel gesture reaches that
-branch at any speed.
+Both phases feed one verdict. The `plan` phase exists because after a jump `onScroll` in
+`src/tree.ts` repaints the entire pool in one event, and no wheel gesture reaches that branch at
+any speed.
 
 **Measured on Debian, 120 Hz panel at dpr 1.25**: **PASS** with every one of **1,114** events
 provably ≤ 2 ms — p99 **0.281 ms**, max 0.573 ms over both phases.
 
 The measurement needs no probe in the page: Chromium emits the handler's own span in integer
 microseconds, and `traceQuantumMs()` measures the clock quantum rather than asserting it
-(`:357`), because "the clock is fine" is exactly the assumption a harness should distrust.
+(`traceQuantumMs()`), because "the clock is fine" is exactly the assumption a harness should
+distrust.
 
 ---
 
@@ -168,9 +169,9 @@ that Cairn's tree can be fed at 144 Hz; they rank nothing between the two engine
 the engines differ and the explanation for Obsidian's 120/s result — the two engines treating
 phase-less CDP wheel events differently — is inferred, not verified.
 
-Two limits on this run, stated rather than implied. The `begin-frame → submit` pairing
-printed `paired=false` in all ten runs, so no app-controlled frame cost is available from
-this machine (`:678`). And the ~20% janky figure in every synthetic-gesture arm is the
+Two limits on this run, stated rather than implied. The `begin-frame → submit` pairing printed
+`paired=false` in all ten runs, so no app-controlled frame cost is available from this machine
+(`beginFrameToSubmit()`). And the ~20% janky figure in every synthetic-gesture arm is the
 driver's, not either app's (inferred): five inputs per six vsyncs leaves a two-vsync gap every
 fifth frame.
 
@@ -233,7 +234,7 @@ submit and scanout; it sets input-to-glass latency and not the frame rate, which
 **§5.12.6(d) does not apply to it.** That clause is the tree virtualiser's; §5.12.6's editor
 paragraph sets no millisecond budget — its obligations are the `::-webkit-scrollbar` rule and
 "treat every synchronous main-thread task as a scrolling cost". The harness reports the number
-and refuses to fail a gate nobody wrote (`:1793-1800`).
+and refuses to fail a gate nobody wrote.
 
 It cost no frames: 59.68–59.84 fps, zero dropped, zero janky, in the same runs.
 **Chromium scrolls this pane on the compositor thread**, so CM6's viewport work lands after
@@ -259,16 +260,16 @@ scores perfectly on all of them.
 Cairn's glide is even, and it is the same glide Obsidian has — both apps let Chromium's own
 compositor animate the scroll.
 
-**One step can destroy both statistics, and on a real page one did.** `ScrollTree::SetScrollOffset`
-does not name its scroll node, so every scroller in the page interleaves into one offset
-sequence. On Obsidian a single 24,000 px step — the whole gesture's travel — took the spread
-to 892% and marked 359 of 361 frames "uneven" while its p50 and p90 steps stayed identical to
-Cairn's to within a pixel. Steps beyond **20× the median and beyond 500 px** are therefore
-excluded from the glide statistics and reported as their own count (`:630`); both conditions,
-because at 5× the median an alternating 8 / 58.6 px stutter — the exact shape the metric
-exists to catch — has a median of 8 and measures as a perfectly even glide. The self-test
-drives an even glide and a stuttering one with identical cadence, and requires the second to
-be caught (`:1467-1474`).
+**One step can destroy both statistics, and on a real page one did.**
+`ScrollTree::SetScrollOffset` does not name its scroll node, so every scroller in the page
+interleaves into one offset sequence. On Obsidian a single 24,000 px step — the whole gesture's
+travel — took the spread to 892% and marked 359 of 361 frames "uneven" while its p50 and p90
+steps stayed identical to Cairn's to within a pixel. Steps beyond **20× the median and beyond
+500 px** are therefore excluded from the glide statistics and reported as their own count
+(`scrollDistancePerFrame()`); both conditions, because at 5× the median an alternating 8 / 58.6
+px stutter — the exact shape the metric exists to catch — has a median of 8 and measures as a
+perfectly even glide. The self-test drives an even glide and a stuttering one with identical
+cadence, and requires the second to be caught.
 
 **Measured on Debian, 120 Hz panel at dpr 1.25**: per-frame distance spread **15.75%**, median
 step 21.0 px; Obsidian's spread in the same gesture is **45.99%**. Most of Cairn's 15.75% is
@@ -311,26 +312,26 @@ in vblank units next to the percentiles; that is what to read.
 
 ## Validity, traps and refusals
 
-- **A locked screen invalidates every graphics number.** `screenIsLocked()` (`:891`) is
+- **A locked screen invalidates every graphics number.** `screenIsLocked()` is
   checked before anything is launched, and the run reports `SCROLL-BENCH result=NOT-TAKEN
-  reason=screen-locked` and exits 4 (`:1630-1637`). This is a validity rule and not an
+  reason=screen-locked` and exits 4. This is a validity rule and not an
   etiquette one: rAF does not fire on a locked screen and no pacing number from it means
   anything. Refusing is the correct outcome.
 - **Above 120 Hz, `fps` and `deficit` measure the harness's driver** — see the 144 Hz section
   and `KNOWN-ISSUES.md` V-6.
 - **Window bounds cannot be set over CDP.** `Browser.getWindowForTarget` is not implemented in
-  Electron (`:1126-1134`), so the harness uses whatever size the app takes — and `--geom`
+  Electron (`setWindowBounds()`), so the harness uses whatever size the app takes — and `--geom`
   sizes the **frame** outside `--pixeltest`, so the default 1920 × 964 produced a **1920 × 959
   content box** on macOS. The Debian comparison ran at 2048 × 1070 against 1920 × 964, neither
   of them set by the harness, so neither run is the gate geometry. A pacing comparison between
   windows of different sizes is reported as such.
-- **An offscreen run is not a pacing run.** The launch clears `CAIRN_HEADLESS` (`:970`); an
+- **An offscreen run is not a pacing run.** The launch clears `CAIRN_HEADLESS` (`launchCairn()`); an
   offscreen window renders through Electron's frame-subscription path at a fixed software
   cadence, and its "fps" is a property of that path. A run that presented fewer than 30
-  frames is flagged and its pacing block must not be quoted (`:1827-1829`).
+  frames is flagged and its pacing block must not be quoted.
 - **A second display surface is reported, not merged.** If another window was open, the trace
-  contains two `Display::DrawAndSwap` surfaces and the run says so (`:1218-1221`).
-- **The handler span is an upper bound, and the gate is Cairn's tree only** (`:1805`); the
+  contains two `Display::DrawAndSwap` surfaces and the run says so.
+- **The handler span is an upper bound, and the gate is Cairn's tree only**; the
   editor and Obsidian are `REPORT`.
 
 ---
@@ -338,7 +339,7 @@ in vblank units next to the percentiles; that is what to read.
 ## What is not measured
 
 - **A trackpad.** Out of scope by user ruling; `preventFling: true` is passed for that reason
-  (`:1098`).
+  (`driveGesture()`).
 - **A real mouse wheel's cadence.** The gesture is Chromium's synthetic one and runs at
   ~120 events a second whatever the panel — two per frame at 60 Hz, one at 120 Hz, fewer than
   one per frame above that.

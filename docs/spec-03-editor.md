@@ -19,7 +19,7 @@ A bare `§N` means a section of **this** document.
 Owns: `src/editor.ts`, `src/livepreview.ts`, `src/tables.ts`, `src/properties.ts`, `src/totp.ts`,
 `editor.css`'s rule bodies, the save pipeline, and the frontend test suite for all of the above.
 Does not own: the sidebar and file tree, the search UI, the vault switcher, the window chrome/tab
-strip, the frontend build, `ipc.ts`, `note_frame.js`, or anything in Rust.
+strip, the frontend build, `ipc.ts`, `note_frame.js`, or anything in the core.
 
 **The reference PNGs `1.png` and `2.png` no longer exist, and nothing here is derived from them.**
 Every surviving geometry number is CONTRACT.md's, measured in the pinned engine or read from the
@@ -147,9 +147,9 @@ Pairing follows CommonMark:
 
 ### 4.3 Line endings and the BOM
 
-**Normative: see CONTRACT.md §2.4.** Rust owns both halves of the round trip; the editor never sees a
-BOM, never sees a `\r`, and never converts anything. The only obligation on this side is to echo
-`NoteRead.flags` back verbatim in the `writeNote` call (§9.4).
+**Normative: see CONTRACT.md §2.4.** The core owns both halves of the round trip; the editor never
+sees a BOM, never sees a `\r`, and never converts anything. The only obligation on this side is to
+echo `NoteRead.flags` back verbatim in the `writeNote` call (§9.4).
 
 ---
 
@@ -330,8 +330,8 @@ for an `<input class="nc-title-edit">` of the same metrics, pre-filled with the 
   `--text-error` for 200 ms;
 * `Enter` commits via `renameEntry(activePath, name + ".md")`; `Escape` cancels; blur commits;
 * on success, take `RenameResult.path` and update `activePath`, the tab label and the title from it —
-  never from a locally computed string. Rust has already updated `AppState.open_note` under the write
-  lock, and §9.6's cursor-LRU entry is re-keyed in the same transaction;
+  never from a locally computed string. The core already watches the new path as the open note, and
+  §9.6's cursor-LRU entry is re-keyed in the same transaction;
 * on `invalidName` / `alreadyExists` **the editor stays open** with the message inline — nothing is
   silently accepted-then-rejected;
 * **while the editor is open the buffer keeps autosaving to the OLD path.** A rename never flushes
@@ -467,7 +467,7 @@ contributor will be tempted by each one.
 | Extension | Verdict | Reason |
 |---|---|---|
 | `@codemirror/autocomplete` | **Out** | There is no completion source: wikilinks render as links but are not completed, and `closeBrackets` would fight literal markdown typing (`[`, `` ` ``). |
-| `@codemirror/search` | **Out** | "Search" in the feature list is the vault-wide Rust search, not in-note find. **No in-note find exists** — a recorded functional gap. |
+| `@codemirror/search` | **Out** | `Mod-F` is Cairn's own find bar, `src/find.ts`, which the book reader shares; the package brings its own panel and keymap. |
 | `@codemirror/lint` | **Out** | Nothing to lint. |
 | `@codemirror/language` (direct import) | **Out** | It is the doorway to `HighlightStyle`, `syntaxTree` and `StreamLanguage`, all unnecessary (§2.2). |
 | `codeFolding` / `foldGutter` | **Out** | Not in the feature list; folding needs a language or a custom `foldService`, and fold state is per-document memory. |
@@ -638,9 +638,9 @@ The guarantee is structural, not defensive:
 * **A flush holds exactly two transient copies**, both nursery garbage before the next debounce
   window: `view.state.doc.toString()` (3.4 ms at 5 MB) and `new TextEncoder().encode(text)` (2.1 ms).
   Nothing else. The bytes are the top-level bridge payload (CONTRACT.md §2.3), so there is **no**
-  JSON escape, no reparse, and no Rust-side `String`.
+  JSON escape, no reparse and no text form of the note in the core.
 * **The inline title is never in the document** (§5.5), so it costs the save path nothing.
-* **CRLF and BOM restoration happen in Rust** (CONTRACT.md §2.4), so JS never allocates a converted
+* **CRLF and BOM restoration happen in the core** (CONTRACT.md §2.4), so JS never allocates a converted
   copy.
 * **Note switch uses `view.setState()`**, which drops the old `EditorState`, its rope, its history and
   its block index in one go. Exactly one `EditorView` exists for the process lifetime; CONTRACT.md
@@ -789,7 +789,6 @@ settled: it was, and §5.5 specifies the widget that renders it.)**
 
 | Gap | Why |
 |---|---|
-| No in-note find (`Mod-f`) | The vault-wide search is the search feature; in-note find is not implemented. |
 | No setext headings (`Title` / `====`) | Two-line lookahead; `---` is ambiguous with thematic breaks and list items. |
 | No indented (4-space) code blocks | Ambiguous with list continuation, which is literal text. |
 | Headings must start at column 0 | CommonMark allows 3 leading spaces; column 0 keeps the 8-char fast path a pure prefix test. |
