@@ -2,8 +2,9 @@
 #
 # Runs on every push to main (plus manual dispatch). It builds the .deb on
 # Linux and the ad-hoc-signed .dmg on macOS (no notarization, standing ruling)
-# and, once the checks of ci.yml have passed too, (re)publishes both to the
-# v1.0.0 tag. The repo is public, so that release is public too.
+# and, once the checks of ci.yml and the tests on the Mac have passed too,
+# (re)publishes both to the v1.0.0 tag. The repo is public, so that release is
+# public too.
 #
 # Latest push wins: a newer run cancels an older one's builds. It never cancels
 # an upload, which would leave one new file beside one old one.
@@ -18,14 +19,13 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Only `publish` may write: the other jobs run the install scripts of packages.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   check:
     uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
 
   deb:
     runs-on: ubuntu-latest
@@ -73,8 +73,24 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # ci.yml runs on Linux only. The core has code of its own for macOS, so a
+      # .dmg is not published before that code has passed on a Mac.
+      - name: Tests of the core, on macOS
+        run: node --test core-ts/tests/*.test.ts
+
       - name: Package the .app
         run: npm run package:mac
+
+      # A skipped test looks like a pass: read the count in the summary.
+      - name: Engine suites and the real trash, on macOS
+        run: >-
+          node --test
+          electron-shell/native.test.mjs
+          electron-shell/note-frame-edges.test.mjs
+          electron-shell/secret-parity.test.mjs
+          electron-shell/note-extension-case.test.mjs
+          electron-shell/close-handshake.test.mjs
+          electron-shell/trash-refused.test.mjs
 
       - name: Ad-hoc sign the .app and build the signed .dmg
         run: bash tools/sign-macos.sh out/darwin-arm64
@@ -89,6 +105,8 @@ jobs:
     needs: [check, deb, dmg]
     # A manual run on another branch checks and builds, and publishes nothing.
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
