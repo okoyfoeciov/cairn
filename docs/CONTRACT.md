@@ -19,15 +19,15 @@ remain: every escalation is settled in §9.**
 One row per ruling id, with the rule as it stands and where it lives. **Section numbers and ids are
 never renumbered or reused** — code cites them (ids like `E14` and section numbers like `§7.3`), so a
 superseded id points at the rule that replaced it or at its own tombstone rather than disappearing.
-Sections are numbered in the order below: §0's passes are §0.1–§0.63, then the body is §1–§10.
+Sections are numbered in the order below: §0's passes are §0.1–§0.64, then the body is §1–§10.
 
 | Id | Current rule | Where |
 |---|---|---|
 | B1 | Tree crosses the boundary once, as **TreeBlob v1** raw bytes | §3.1 |
-| B2 | The 24-byte self-describing note frame; one Rust and one JS copy | §2 |
+| B2 | The 24-byte self-describing note frame; one copy in the core and one in the page | §2 |
 | B3 | `write_note` takes typed args, not headers; `flags` carries CRLF/BOM, never `eol` | §1.3, §2.3 |
-| B4 | The grep-searcher engine ships; 4 threads per query, no persistent pool | §4.1 |
-| B5 | `Arc<VaultSnapshot>` built lazily, cached, epoch-invalidated | §4.2 |
+| B4 | The core's own line engine ships; 4 threads per query, no persistent pool | §4.1 |
+| B5 | `VaultSnapshot` built lazily, cached, epoch-invalidated | §4.2 |
 | B6 | One command table (§1.3); `VaultError` everywhere; `src/ipc.ts` is owner 02's seam | §1.1, §1.3 |
 | B7 | `panic = "unwind"`, `opt-level = "s"` | §6.2 |
 | B8 | Code block: `margin: 0`, `padding: 0 16px`, 14px/21px, `nc-cb*`; no overhang | §5.3 |
@@ -43,7 +43,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | B21 | `panic = "unwind"` | §6.2 |
 | M22 | The frontend build: esbuild, `iife`, `chrome142`, CSS inlined — `electron-shell/build-app.mjs` | §6.3 |
 | M23 | A **source** rule: no `src/` import of `@codemirror/language` / `@lezer/*` (they are in the bundle transitively) | §6.3 |
-| M24 | The core manifest and the addon manifest | §6.2 |
+| M24 | The core has no manifest of its own: it imports Node's own modules and nothing else | §6.2 |
 | M25 | One `state.json` per install, per-vault keyed | §7.6 |
 | M26 | Exact `(abs, mtime_ns, len)` echo fingerprints, never a time window | §3.5 |
 | M27 | `MAX_NOTE_BYTES = 8 MiB`, `TooLarge` | §7.3 case 15 |
@@ -59,7 +59,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | M37 | Startup: hand-rolled walk, no index phase | §7.5, §4.1 |
 | M38 | 50,000-node and 255-depth caps, signalled in the blob header | §3.3 |
 | M39 | One `nc://tree-changed { epoch }`, 150 ms debounce | §1.4, §3.5 |
-| M40 | tokio 2 workers / 6 blocking; search spawns 4 threads per query | §8.5, §4.1 |
+| M40 | One thread runs every command of the core; search has 4 threads of its own | §8.5, §4.1 |
 | M41 | The file table and the glyph-host rule ("every literal has a host") | §6.4 |
 | M42 | macOS chrome | §5.6 |
 | M43 | Every `spec-NN §X` cross-reference is void; cite this document | §10 |
@@ -67,13 +67,13 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | M45 | `write_note`'s `flags` bitfield, no `eol` | §2.3 |
 | M46 | **Removed** — the memory-lever magnitude | §8 |
 | M47 | The search engine and policy | §4.1, §4.4 |
-| M48 | `Arc<VaultSnapshot>` lazily built | §4.2 |
+| M48 | `VaultSnapshot` lazily built | §4.2 |
 | M49 | TreeBlob v1, one crossing | §3.1 |
 | M50 | `panic = "unwind"`, `opt-level = "s"` | §6.2 |
-| M51 | Rust owns normalise/denormalise, never the caller | §2.1, §2.4 |
+| M51 | The core owns normalise/denormalise, never the caller | §2.1, §2.4 |
 | M52 | `validate_name` (create/rename) and `validate_rel_for_lookup` (resolution) are different functions | §7.3 case 11 |
 | M53 | Four sort orders; no `ctime` | §1.5 |
-| M54 | `open_note` is updated on rename and cleared on delete | §7.3 cases 4–6 |
+| M54 | The core's open note is updated on rename and cleared on delete | §7.3 cases 4–6 |
 | M55 | The flush handshake | §1.6 |
 | M56 | The tab strip, owner 03 — now two fixed tabs | §7.4 |
 | M57 | `nc://vault-lost` has a handler; there is no refresh affordance | §7.3 case 8, §0.12.2 |
@@ -85,10 +85,10 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | M63 | **Not enforced** — cold start was measured on Tauri; G6 is not re-derived | §6.5 |
 | M64 | Search policy | §4.4 |
 | M65 | `current_vault()` returns a discriminated `VaultState` | §1.5, §7.5 |
-| M66 | Parent-directory `sync_all()` on Linux (step 8b) | §7.1 |
+| M66 | The parent folder is synced after the rename on Linux (step 8b) | §7.1 |
 | M67 | Temp debris is unlinked on sight when its embedded PID is dead | §7.3 case 1 |
 | M68 | Flat `0o644` for new notes; preserve the destination's mode on overwrite | §7.1 |
-| M69 | `Node.mtime` is updated on every content hit | §3.5 |
+| M69 | A node's mtime is updated on every content hit | §3.5 |
 | M70 | `view.setState()` on vault switch; exactly one `EditorView` per process | §4.3 |
 | X1 | `--row-indent` is the one name for the indent step | §5.2 |
 | X2 | **Struck by E98** — the chevron is an inline `<svg>`, not a `--chev` mask token | §0.50, §5.2 |
@@ -97,11 +97,11 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | X5 | **Moot** — the nav toolbar is gone | §0.12 E14 |
 | X6 | The sidebar scroller's gutter is 8px, reserved always | §5.2 |
 | X7 | The vault bar's geometry (R2, resolved) | §5.10 |
-| X8 | `tokio` is a direct dependency so the runtime can be tuned; `rfd` is the picker crate | §6.2 |
+| X8 | **Removed** — the runtime and picker crates; `pick_vault` is Electron's dialog in the main process | §0.20.2 |
 | X9 | The banners have an owner (01) and a geometry; the row pool is sized from live `clientHeight` | §3.3 |
 | X10 | The `--pixeltest` probe, its owner table and its exit code | §5.11 |
 | X11 | `reveal_in_os` is command 20 and is macOS-only, permanently | §1.3, §0.25 E59 |
-| X12 | The binding layer holds no logic; `parse_write_headers` has no production caller | §1.1 |
+| X12 | The binding layer (`electron-shell/native.mjs`) holds no logic | §1.1 |
 | X13 | Every wire type is camelCase, `VaultError` included | §1.1, §1.5 |
 | X14 | Files-only and blob index spaces are distinct; resolve by path | §4.2 |
 | X15 | The frontend owns the search generation | §4.3 |
@@ -121,10 +121,10 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | Z5 | The dirty-delete guard, and `settleWrites()` awaited twice | §7.3 case 3 |
 | Z6 | `layers.scrollers` counts RENDERED boxes: computed overflow **and** `getClientRects().length > 0` | §5.12.4 |
 | Z7 | The modal consumes the real token names; no aliases | §1.6.1 |
-| Z8 | The macOS trash backend is pinned to `NsFileManager` | §7.3.1 |
+| Z8 | The macOS trash goes through `NSFileManager`, never through Finder | §7.3.1 |
 | E1 | Product name Cairn; identifier `com.cairn.app`; never infer identity from a path | §9 E1 |
 | E2 | **Removed** — macOS-only for v1; lifted by E6 | §9 E2 |
-| E3 | **Removed** — the retin/WebKit single-surface lever; deleted with the engine | §9 E3 |
+| E3 | **Removed** — the WebKit single-surface lever; deleted with the engine | §9 E3 |
 | E4 | No inert decoration: four reference controls omitted | §9 E4 |
 | E4a | The `panel-left` button is omitted | §9 E4a |
 | E5 | Cairn is publicly developed; ad-hoc signing is permanent | §9 E5 |
@@ -150,17 +150,17 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | E25 | `--editor-inset-x` / `-y` are both 32px | §0.19, §5.3 |
 | E26 | The CSS gate is RETIRED | §0.19 |
 | E27 | G9 states its comparison on the device grid (`exact` / `snap` / `device-px`) | §0.19.2, §5.11 |
-| E28 | **Superseded by E35** — the core builds with zero Tauri | §6.2, §0.20 E35 |
+| E28 | **Superseded by E35** | §0.20.6 |
 | E29 | Every command result crosses as `{ok,value}` / `{ok,error}`; non-§1.5 faults throw | §0.20, §1.1 |
 | E30 | **Removed** — the K4 copy measurement | §0.20 |
 | E31 | A search subscription ends on `complete` or `error`, not at call return | §0.20, §1.3 |
 | E32 | **Removed** — G-b's closure; the handshake it proved is §1.6 | §1.6 |
 | E33 | **Removed** — step 7; single-instance and the quit paths are §1.6 | §1.6 |
 | E34 | Packaging: `tools/package-electron.mjs`, no electron-builder, refuses stale artefacts | §0.20.5 |
-| E35 | Tauri is deleted; the stack is Electron + the napi core, `src-tauri/` is `core/` | §0.20.6 |
+| E35 | Tauri is deleted; the stack is Electron and the TypeScript core in `core-ts/` | §0.20.6 |
 | E36 | **Removed** — the two defects the deletion found; the sidebar width now crosses via `additionalArguments` | §0.7 |
 | E37 | **Removed** — G10's instrument | §0.21.3 |
-| E38 | `dl_23` drives the packaged binary | §0.21 |
+| E38 | `shipped-binary.test.mjs` drives the packaged binary | §0.21 |
 | E39 | `tools/cairn.entitlements` is load-bearing; `codesign --verify` ≠ launch | §0.22.1 |
 | E40 | One display predicate (`have-display.mjs`); a SKIP is a third kind of green | §0.22.2 |
 | E41 | The gate window is 1920 × 964; `treeH` 881; `editorW` 1508; `lineW` 1432 | §0.22.3 |
@@ -227,7 +227,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | E102 | **Removed** — V-2's closure went with G10 | §0.53 |
 | E103 | Test expectations are derived from the page; line boxes move with dpr | §0.53.4 |
 | E104 | CDP emulation is not a rasterisation scale | §0.53.5 |
-| E105 | The frontend count is 509; the built-page SVG row matches per `url()` | §0.53.6 |
+| E105 | The built-page SVG row matches per `url()` | §0.53.6 |
 | E106 | Canonical roots; `forget_vault`'s silent no-op; the scroll driver above 120 Hz | §0.53.7 |
 | E107 | Copy image on a pasted image: one row, command 27, PNG/JPEG as they are, the rest redrawn | §0.54 |
 | E108 | EPUB files are first-class tree entries (OS copy or Import move) with an in-house reader, commands 28/29, and per-vault bookmarks | §0.55 |
@@ -235,7 +235,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | E110 | The band's answer fills its width; a pick on a band that holds an answer is STAGED, then placed over the whole band or in a half (comart §3h); the split lasts until the band closes or both halves have ended empty | §0.57 |
 | E111 | **Removed** — the reader's microphone | §0.58 |
 | E112 | Every regular file is a tree entry: an attachment row (stem + extension tag, its own grey ink) opens a simple preview through command 30 `read_file`; commands 8/9 refuse a non-note | §0.59 |
-| E113 | The page is served from `app://cairn` (realpath-confined to the bundle; `file:` refused); main adds CORS headers for ai-service's three page routes only; `open_vault` takes only a root the user chose; `search_expand` resolves through the arena; holds only while K6 keeps Node out of the page | §0.60 |
+| E113 | The page is served from `app://cairn` (realpath-confined to the bundle; `file:` refused); main adds CORS headers for ai-service's three page routes only; `open_vault` takes only a root the user chose; `search_expand` resolves through the scanned tree; holds only while K6 keeps Node out of the page | §0.60 |
 | E114 | The page sends only to ai-service's three routes: one filterless `onBeforeRequest` in main cancels every other request (http, https, ws, wss); the SharedWorker switch, FedCM turned off, a WebRTC UDP policy, a dead proxy and host-resolver rules close what that hook cannot see; the one exception is the pronunciation clip, which main fetches (E116); `open_external` still sends, only right after a real click or key press (E115) | §0.61 |
 | E115 | Command 22 `open_external` opens a link only while the page holds transient user activation (a real click or key press, about 5 s), read by main in its own isolated world; a refusal is `invalidPath`; main refuses Electron's `openExternal` permission; typing counts and one activation is not used up | §0.62 |
 | E116 | Main fetches the pronunciation clip: the page plays `app://cairn/mw-clip?src=<MW URL>`; main admits only Merriam-Webster's `/audio/prons/en/us/mp3/<folder>/<name>.mp3` shape and fetches it with Node's own client; the clip's file name, seen by Merriam-Webster, is the accepted leak | §0.63 |
@@ -300,15 +300,15 @@ pointer-captured and sets `--sidebar-w` as an inline style on `<html>`, so `toke
 only file that DECLARES a custom property (§5.1). Bounds are `SIDEBAR_MIN` 180 and `EDITOR_MIN` 320,
 both exported pure from `chrome.ts` and driven by tests rather than grepped for.
 
-`sidebar_w` is a GLOBAL field in `state.json` beside `win` (absent = never resized), bounded to
-`[120, 4000]` by `prefs.rs` on both apply and load — Rust rejects nonsense; the frontend enforces
-policy. It reaches the page at boot through Electron's `additionalArguments`
+`sidebar_w` is a GLOBAL field in `state.json` (absent = never resized), bounded to `[120, 4000]` by
+`core-ts/src/state-json.ts` on both apply and load — the core rejects nonsense; the frontend
+enforces policy. It reaches the page at boot through Electron's `additionalArguments`
 (`--cairn-sidebar-w=…`, read by the preload bridge), and `prefs_path` is computed above the window
 builder for it.
 
 G9 is protected by construction: the persisted width is NEVER injected under `--pixeltest` — a width
 the user dragged to yesterday must not decide whether the gate passes today. The boot path applies
-the value Rust already bounded and re-clamps on the first frame and on `resize`, without persisting
+the value the core already bounded and re-clamps on the first frame and on `resize`, without persisting
 (the window chose that width, not the user). The `sidebar.resize` gate row asserts the handle's
 right edge IS the sidebar's right edge, so a handle accidentally laid out in flow fails loudly.
 
@@ -338,8 +338,7 @@ The five-slot `<nav class="nav-toolbar">` is deleted from the markup, its rules 
 `icons.ts`. The 40px band is gone: `.tree-scroller` is content **y 40..920, height 881**. No
 capability was lost that was not rehomed or ruled away: New note had three other routes, New folder
 moved to the row menus, Refresh became the banner below, sorting is pinned, and **Collapse all is
-gone and has no replacement** — `TreeController.collapseAll()` survives in `tree.ts` with test
-coverage and NO caller.
+gone and has no replacement**.
 
 **The row menus, current state:**
 
@@ -360,7 +359,7 @@ ruling, 2026-10-23, restoring the row removed on 2026-09-14).
 
 **`Copy file content` is a Cairn user feature (2026-11-15), not an Obsidian transcription.** It
 copies the file's name, a blank line, then its body: `c.md\n\n# body\n`. The read is command 8 with
-`claimOpen: false`, so copying a row does not make it Rust's `open_note` and does not steal the
+`claimOpen: false`, so copying a row does not make it the core's open note and does not steal the
 watcher's external-change filter from the note the editor actually holds. The write tries
 `navigator.clipboard` first (no length cap) and command 23 second (the unfocused-window fallback,
 which refuses more than 4,096 characters). A folder has no body to copy, so the row is file-only by
@@ -372,9 +371,9 @@ Row glyphs are named for the string Obsidian's own `setIcon()` receives, minus `
 all stay; the menu is gone and the frontend only ever sends 0, which is file name A–Z.
 
 **The watcher-degraded banner.** A lit nav slot is replaced by a `.watch-degraded` banner with its
-own `[ Refresh ]` action. The button must stay labelled `Refresh`: both Rust hint strings end *"Use
-Refresh to pick up changes."*, and that sentence is shown in this bar's own tooltip. Banner rank is
-`gone > stale > truncated`:
+own `[ Refresh ]` action. The button must stay labelled `Refresh`: both of the core's hint strings
+end *"Use Refresh to pick up changes."*, and that sentence is shown in this bar's own tooltip.
+Banner rank is `gone > stale > truncated`:
 
 ```
 .sidebar
@@ -501,42 +500,40 @@ At an integer scale `snap` degenerates to `exact` and `device-px` is unreachable
 at dpr 1 or 2. The report carries `dpr`, `tolerance`, `integerScale` and `viaDevicePx`, so a green
 run at a fractional scale can never be quoted as a green run at 1.
 
-### §0.20 — The napi addon, and the wire's value envelope (E28–E31)
+### §0.20 — The core behind the shell, and the wire's value envelope (E28–E31)
 
-The Rust core runs behind a Node-API addon (`core/napi/src/lib.rs`); `src/ipc.ts` is the frontend's
-only IPC module. **Every §1.3 result crosses as a value envelope `{ ok, value }` / `{ ok, error }`**
-(E29); faults that are not §1.5 `VaultError`s still throw. **A search subscription ends on `complete`
-or `error`, not at call return** (E31), so a caller that starts one keeps it alive until it ends.
+The core is TypeScript (`core-ts/`), bundled by `electron-shell/build-core.mjs`, and runs on a thread
+of its own (§8.5). `electron-shell/native.mjs` maps §1.3's commands onto it; `src/ipc.ts` is the
+frontend's only IPC module. **Every §1.3 result crosses as a value envelope `{ ok, value }` /
+`{ ok, error }`** (E29); faults that are not §1.5 `VaultError`s still throw. **A search subscription
+ends on `complete` or `error`, not at call return** (E31), so a caller that starts one keeps it alive
+until it ends.
 
-#### §0.20.1 — Four mechanisms that fail silently
+#### §0.20.1 — Three mechanisms that fail silently
 
 Each cost time and none produced an error message.
 
-1. **`await app.whenReady()` at the top level of an ESM main entrypoint DEADLOCKS.** Reproduced with
-   no addon loaded, in a four-line file. `app-main.mjs` is shaped `whenReady().then(...)`.
-2. **A napi threadsafe function REFS the host event loop**, so a process that loads the addon can
-   never exit on its own. `node --test` ran every assertion, passed, and hung. `weak::<true>()`.
-3. **A bare Rust tuple through a threadsafe function arrives as ONE JavaScript array**, not two
-   arguments; only `FnArgs` spreads it.
-4. **A renderer's `performance.now()` is clamped to 100 µs** (a Spectre mitigation). Time the whole
+1. **`await app.whenReady()` at the top level of an ESM main entrypoint DEADLOCKS.** Reproduced in a
+   four-line file. `app-main.mjs` is shaped `whenReady().then(...)`.
+2. **A running worker thread keeps its process alive**, so a process that starts the core never exits
+   on its own: `node --test` runs every assertion, passes, and hangs. The core's threads and its
+   shell child are `unref`ed (`client.ts`, `search-thread.ts`, `disk-probe.ts`).
+3. **A renderer's `performance.now()` is clamped to 100 µs** (a Spectre mitigation). Time the whole
    loop and divide.
 
 #### §0.20.2 — Open items, named rather than fixed
 
 - **`pick_vault` is Electron's `dialog.showOpenDialog`, in the MAIN process, deliberately.** The
-  renderer only asks; no `dialog:*` capability is granted. The addon's `AppCtx::on_main_thread`
-  returns an ERROR rather than dropping the closure, so `app::pick_vault` cannot be wired here by
-  accident and hang — it is unreachable from the Electron shell, and its `rfd` dependency is
-  currently dead.
-- **Command 19 `debug_mem` is absent from a release addon.**
-- **The write path has no `x-` headers.** Its guarantees are carried by argument TYPES —
-  `Either<f64, Null>` refuses `undefined`, which is what a dropped field arrives as.
+  renderer only asks. The core has no picker.
+- **The write path has no `x-` headers.** Its guarantees are carried by argument CHECKS: the core's
+  thread (`worker.ts`) refuses a `baseMtimeMs` that is neither a number nor `null`, and `undefined` is
+  what a dropped field arrives as.
 - **`reveal_in_os` (command 20) is macOS-only permanently** — E59, §0.25.
 
 #### §0.20.5 — Packaging (E34)
 
 `tools/package-electron.mjs` builds the artefact with no `electron-builder` and no dependency. It
-REFUSES to build anything unless the addon and the bundle already exist and are current, and says
+REFUSES to build anything unless the core and the bundle already exist and are current, and says
 which is missing rather than packaging a stale one. The stylesheet is INLINED into the page
 (`build-app.mjs`), so a package cannot render unstyled; Electron's `default_app.asar` is removed so
 a packaging mistake cannot fall back to the welcome screen. `electron-shell/package.test.mjs` runs
@@ -547,11 +544,11 @@ about machines, and §9 E5 says the only machines are the author's. `postinst` s
 releases ship the signed `.dmg` through the 1.0.0 release; day-to-day dev still runs from
 the checkout with `npm run electron:app`.
 
-#### §0.20.6 — DELETED (Tauri was deleted — E35; the stack is Electron 39.8.3 / Chrome 142 + the napi core; `src-tauri/` is now `core/`, and `cargo tree` holds zero tauri crates).
+#### §0.20.6 — DELETED (Tauri was deleted — E35; the stack is Electron 39.8.3 / Chrome 142 and the TypeScript core in `core-ts/`).
 
 #### §0.20.6.1 — DELETED (the two defects the Tauri deletion found — E36; the persisted sidebar width now reaches the page via `additionalArguments`, §0.7, and `__PIXELTEST__` is not platform-gated).
 
-### §0.21 — `dl_23` drives the packaged binary (E38)
+### §0.21 — `shipped-binary.test.mjs` drives the packaged binary (E38)
 
 `electron-shell/shipped-binary.test.mjs` drives the PACKAGED binary — the artefact `dpkg -i`
 installs — through a real startup and asserts M67's sweep exactly: a dead-PID temp is unlinked, a
@@ -562,7 +559,7 @@ nothing else), and **the watcher started**. `CAIRN_DIAG=1` logs the event bus in
 
 #### §0.21.1 — DELETED (a deleted app's artefacts outlive the deletion; a measurement of a stale binary is not a measurement).
 
-#### §0.21.3 — DELETED (G10's instrument — E37; G10 and `tools/g10.mjs` were removed. `tools/png.mjs` remains as a PNG reader/writer; there is no pixel-diff or capture-app tool any more, and the one capture path is the `CAIRN_CAPTURE` seam in `electron-shell/harness/capture.mjs`).
+#### §0.21.3 — DELETED (G10's instrument — E37; G10 and `tools/g10.mjs` were removed. `tools/png.mjs` remains as a PNG reader/writer. `tools/pixel-gate.mjs` compares two BUILDS of Cairn, never Cairn with Obsidian; the one capture path is the `CAIRN_CAPTURE` seam in `electron-shell/harness/capture.mjs`).
 
 ### §0.22 — macOS runs, the gate window, the watcher (E39–E45)
 
@@ -575,12 +572,11 @@ swapped — so measure the scale, do not assume it.
 `allow-unsigned-executable-memory` — is **load-bearing**. An ad-hoc signature has no Team ID and
 hardened-runtime library validation reads two absent Team IDs as two different ones, so **ad-hoc and
 library validation are mutually exclusive by construction**; without the entitlement the app dies at
-image load. `tools/sign-macos.sh` signs the nested bundles NUL-safely (the depth counted in bash)
-and signs `cairn.node` explicitly — it is a Mach-O the main process `dlopen`s, and the Frameworks
-sweep cannot see it. An XML comment may not contain two consecutive hyphens; prose lives in the
-`.sh`, not the plist. **`codesign --verify --strict --deep` passes on a bundle that cannot start** —
-it answers "is this signature well formed", never "will this run" — so the last step of any signing
-change is to open the app.
+image load. `tools/sign-macos.sh` signs the nested bundles NUL-safely (the depth counted in bash).
+The core is JavaScript, so there is no library of ours to sign. An XML comment may not contain two
+consecutive hyphens; prose lives in the `.sh`, not the plist. **`codesign --verify --strict --deep`
+passes on a bundle that cannot start** — it answers "is this signature well formed", never "will
+this run" — so the last step of any signing change is to open the app.
 
 #### §0.22.2 — The display guard is one predicate (E40)
 
@@ -635,8 +631,8 @@ whole-tree rescan for every note created in the vault root.
 **Packaging ships through the 1.0.0 release** (§9 E5): day-to-day dev still runs from the
 checkout, and `electron-shell/package.test.mjs` and `shipped-binary.test.mjs` still skip on macOS
 in a checkout — their assertions are Linux-layout-specific and the macOS packaged-binary
-assertions do not exist yet — so **`dl_23` has never run on macOS** — an honest gap, not a
-passing test.
+assertions do not exist yet — so **`shipped-binary.test.mjs` has never run on macOS** — an honest
+gap, not a passing test.
 
 **Two capture rules, both bought with a wrong number:** force `--force-color-profile=srgb` on BOTH
 sides of any pixel comparison, or a colour profile invents a palette defect (Obsidian stores
@@ -733,8 +729,7 @@ Invisible at rest; visible on the heading's hover, or while collapsed. `--text-f
 glyph's centre. `setCollapse` toggles `is-collapsed` on THREE elements (container, heading, fold) and
 each drives a different rule. The property-type icons are `--icon-m`: **18px, stroke 1.75**. The
 hover rule is asserted as a declaration in `tests/frontend/properties.test.mjs`, because a
-pseudo-class needs a real pointer. `app-main.mjs` takes `CAIRN_CAPTURE_CLICK=<selector>` — one real
-`mousedown` before a capture, so an interactive state can be photographed at all.
+pseudo-class needs a real pointer.
 
 #### §0.24.5 — The inline title's spacing, and the rule that was eating transitions (E52, E53)
 
@@ -801,11 +796,11 @@ literal and makes its file a `SyntaxError` at load. The page scripts are the pro
 
 ### §0.25 — Two features ruled out, and the 120 Hz run (E59–E61)
 
-**E59 — "Reveal in Finder" is macOS-only, permanently.** `fsops::reveal_in_os` keeps its macOS
-`/usr/bin/open -R` path and answers a §1.5 `io` everywhere else; the D-Bus arm
+**E59 — "Reveal in Finder" is macOS-only, permanently.** `revealInOs` (`core-ts/src/entries.ts`)
+keeps its macOS `/usr/bin/open -R` path and answers a §1.5 `io` everywhere else; the D-Bus arm
 (`org.freedesktop.FileManager1.ShowItems` with an `xdg-open` fallback) is **cancelled, not
-deferred**. `entry-flows.ts`'s delete-failure dialog still offers `Show in Finder`, and pressing it on
-Debian produces an error toast — the user was told the behaviour and chose it.
+deferred**. `entry-flows.ts`'s delete-failure dialog still offers `Show in Finder`, and pressing it
+on Debian produces an error toast — the user was told the behaviour and chose it.
 
 **E60 — iCloud is out of scope.** §7.3 case 9's evicted-placeholder path was never measured and the
 ask is withdrawn; Dropbox and OneDrive are named for the same reason. **DATA-LOSS gap G-d is
@@ -1080,16 +1075,14 @@ wore `files` because Obsidian's registry maps `"file-explorer-glyph": "files"` �
 NAME, wrong about the PICTURE, which is two overlapping documents and reads as COPY. `files` is
 deleted.
 
-**E79 — filename search is a case-insensitive SUBSTRING match.** It was `nucleo-matcher`'s strict
-subsequence, so `test` returned `feedback_clear_site_da*t*a_fr*es*h_boo*t*` as its first hit. Fuzzy
-subsequence is Obsidian's QUICK SWITCHER; its SEARCH panel matches substrings, and Cairn has no
-quick switcher — so the matcher was there by default, never by decision. Current rules:
-`str::find` on a lowered haystack, with **ASCII-only lowercasing deliberately** —
-`to_lowercase()` can change a string's LENGTH and invalidate every span after it; the cost is that
-`STRASSE` does not match `straße`, and neither does Obsidian's search. Ranking is occurrence
-**COUNT**, then tree order, and **every occurrence is highlighted**. `nucleo-matcher` (MPL-2.0)
-leaves `Cargo.toml` with its THIRD-PARTY-NOTICES obligation, and ~50 lines of span post-processing
-with it.
+**E79 — filename search is a case-insensitive SUBSTRING match**, never a fuzzy subsequence: a
+subsequence matcher returns `feedback_clear_site_da*t*a_fr*es*h_boo*t*` as the first hit for `test`.
+Fuzzy subsequence is Obsidian's QUICK SWITCHER; its SEARCH panel matches substrings, and Cairn has no
+quick switcher. Current rules (`core-ts/src/search.ts`): a plain substring of a lowered name, with
+**ASCII-only lowercasing deliberately** — a full Unicode lowering can change a string's LENGTH and
+invalidate every span after it; the cost is that `STRASSE` does not match `straße`, and neither does
+Obsidian's search. Ranking is occurrence **COUNT**, then tree order, and **every occurrence is
+highlighted**.
 
 ### §0.34 — One row of space above the tree (E80)
 
@@ -1392,7 +1385,7 @@ behind an empty pane *with no prompt* — and the vault bar is drawn in every st
 `Open folder as vault…` wired to the same `pickAndSwitch()` (§0.27 E67). The route is singular, not
 lost. `ChromeDeps.pickVault` keeps its other caller, §7.3 case 8's `[ Switch vault… ]`.
 
-**A normal launch reopens the last vault `state.json` recorded**, through the addon's
+**A normal launch reopens the last vault `state.json` recorded**, through the core's
 `startupOpen()` — not a §1.3 command.
 
 #### §0.44.2 — The fold is Obsidian's, rebuilt on a virtualised list (E90)
@@ -1502,14 +1495,14 @@ reason in it; it does not throw, blank the block, or take the other eight accoun
 **Two things were measured before they were assumed, and both decided the architecture.**
 **`crypto.subtle` IS available** — the page's `app://cairn` origin is registered `secure`, so it is
 a secure context (`isSecureContext === true`, measured again under §0.60) and HMAC-SHA-1 returns its
-20 bytes — so there is **no hand-rolled SHA-1 and no new Rust
-dependency**. And **`navigator.clipboard.writeText` FAILS** with *"Document is not focused"* — every
-windowed run this repo takes is of an unfocused window (§0.23 E48) — and for a credential a copy
-that silently fails is the worst outcome there is: the user pastes whatever was in the clipboard
-before. **§1.3 gains command 23, `copy_text`**, shell-implemented through Electron's main-process
-`clipboard`, which has no focus requirement. **No allowlist**, unlike command 22, and the asymmetry
-is deliberate: `open_external` hands a string to `xdg-open` and can launch anything; this hands it to
-nothing. A 4,096-character cap is a sanity bound on an unbounded main-process write, marked as such.
+20 bytes — so there is **no hand-rolled SHA-1 and no new dependency**. And
+**`navigator.clipboard.writeText` FAILS** with *"Document is not focused"* — every windowed run this
+repo takes is of an unfocused window (§0.23 E48) — and for a credential a copy that silently fails
+is the worst outcome there is: the user pastes whatever was in the clipboard before. **§1.3 gains
+command 23, `copy_text`**, shell-implemented through Electron's main-process `clipboard`, which has
+no focus requirement. **No allowlist**, unlike command 22, and the asymmetry is deliberate:
+`open_external` hands a string to `xdg-open` and can launch anything; this hands it to nothing. A
+4,096-character cap is a sanity bound on an unbounded main-process write, marked as such.
 
 **The reveal is also the edit path.** The block reuses `blockIndex` (already incremental) and
 `tables.ts`'s exported `editorFocused` rather than adding a second fence scanner or a second
@@ -1740,8 +1733,8 @@ anti-aliasing on 16 pixels (KNOWN-ISSUES UI-6).
 ### §0.53 — The macOS verification pass: every failure was the harness (E101–E106)
 
 Taken on an Apple M2 at **dpr 1 and 144 Hz**. Four electron-shell suites went red on the first real
-macOS run, and **every failure was a test or harness defect, not an app regression** — `git diff --stat -- src core`
-is empty. The vocabulary this pass keeps: **MEASURED** means taken on the machine today, **READ**
+macOS run, and **every failure was a test or harness defect, not an app regression**: no app source
+changed. The vocabulary this pass keeps: **MEASURED** means taken on the machine today, **READ**
 means read from a source file, **INFERRED** says so where it stands.
 
 #### §0.53.4 — A test's expectation is derived from the page, and the line boxes move with dpr (E103)
@@ -1798,7 +1791,7 @@ the test compared `os.tmpdir()`'s `/var/folders/…` spelling with the canonical
 it passed on Debian only because `/tmp` is not a symlink. Mutation-tested five ways.
 
 **`forget_vault` with a non-canonical spelling of the OPEN vault is a silent no-op** — it returns
-`ok: true` and neither refuses nor removes (KNOWN-ISSUES X-10). Measured through the addon. **The UI
+`ok: true` and neither refuses nor removes (KNOWN-ISSUES X-10). **The UI
 cannot reach it:** the roots it passes come from `recent_vaults`, which are canonical.
 
 **Above 120 Hz, `tools/scroll-bench.mjs`'s `fps` and `deficit` measure its own synthetic driver.**
@@ -1864,19 +1857,21 @@ font-size or column-width controls, highlights/notes, fixed-layout/comic EPUB re
 EPUBs are excluded from vault-wide search; in-book search is the reader's own and has no visible
 button — the shortcut is the entry point.
 
-- **Tree.** `path::is_epub` is ASCII case-insensitive (`*.epub`, stem required), the scanner admits
-  it as a regular file, `Node.flag::BOOK` and TreeBlob `kind` bit 3 carry it. A book's blob `name`
-  is its display stem, `.epub` stripped exactly like a note's `.md`; `kind` bits 4..7 carry the
-  four letters' case so `extOf`/`pathOf` rebuild the on-disk filename. `nNotes` stays notes only.
-  §3.6's skip rules are otherwise unchanged.
+- **Tree.** `isEpub` (`core-ts/src/path.ts`) is ASCII case-insensitive (`*.epub`, stem required),
+  the scanner admits it as a regular file, and the node's kind `book` and TreeBlob `kind` bit 3
+  carry it. A book's blob `name` is its display stem, `.epub` stripped exactly like a note's `.md`;
+  `kind` bits 4..7 carry the four letters' case so `extOf`/`pathOf` rebuild the on-disk filename.
+  `nNotes` stays notes only. §3.6's skip rules are otherwise unchanged.
 - **Read.** Command 28 `read_epub` returns the file's raw bytes. It is NOT the note frame: no
   UTF-8 validation, no BOM/CRLF normalisation. The cap is **256 MiB** (`MAX_BOOK_BYTES`), and only
   a `.epub` path resolves.
 - **Import.** Command 29 `import_epub(parent)` is **shell-owned**: the MAIN process opens the
-  picker (the renderer never names a source path), then calls the addon's `importEpub`. The same
-  filesystem is one atomic `rename`; a cross-device source is copied to a dot-temp in the
-  destination folder, fsynced, renamed, and only then unlinked. The 256 MiB cap applies, the source
-  must be a regular `.epub`, and a destination name collision is uniquified.
+  picker (the renderer never names a source path), then calls the core's `importEpub`. The same
+  filesystem is one atomic `rename`. A cross-device source is copied to a dot-temp in the
+  destination folder and synced; the temp takes its name with a hard link, which never replaces a
+  file that appeared meanwhile (a disk without links claims the name first); the folder is synced,
+  and only then is the source unlinked. The 256 MiB cap applies, the source must be a regular
+  `.epub`, and a destination name collision is uniquified.
 - **Reader.** `src/epub.ts` owns the ZIP central directory (`store` + `deflate` via
   `DecompressionStream`), a lenient XML parser, and OPF/spine/EPUB3-nav/EPUB2-NCX.
   `src/reader.ts` owns the surface and `src/reader-render.ts` the allow-list renderer: scripts, styles,
@@ -2090,8 +2085,8 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   mark. When find paints or clears its marks, the book highlights are dropped (their Ranges would
   point into split text nodes) and the band stays open.
 - **Persistence.** `explain_h` is a GLOBAL `state.json` field beside `sidebar_w` (§7.6). It is
-  written when the grip is released and on each arrow key. `prefs.rs` bounds it to `[140, 4000]`: a
-  value outside the band is REFUSED, never clamped, and dropped on load. Only a changed choice is
+  written when the grip is released and on each arrow key. The core (`prefs.ts`) bounds it to
+  `[140, 4000]`: a   value outside the band is REFUSED, never clamped, and dropped on load. Only a changed choice is
   written. It reaches the page as
   `window.__CAIRN_EXPLAIN_H__` through `additionalArguments` (`--cairn-explain-h=…`), exactly like
   the sidebar width (§0.7), and never under `--pixeltest`. **`CAIRN_AI_BASE` is the test seam.** The
@@ -2163,29 +2158,29 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   lookups are `src/explain-thread.ts` (03); `src/explain-render.ts` (03, comart's renderer as DOM
   building: no HTML string, and model text only as Text nodes, §6.1); `src/bookpick.ts` (03, pure:
   the word, the sentences, the passage); `src/booktext.ts` (03, the book's text and its offsets,
-  shared with find); `src/reader-pick.ts` (03, picking and the close rules; it
-  imports the panel's types only); `src/reader.ts` (03, mounts it and orders Esc); `src/main.ts` (01, binds `mountExplain` to the base, the height
-  and `open_external`); `src/styles/explain.css` and `src/styles/fonts/Lora{,-Italic}[wght].ttf`
-  (03); `core/src/prefs.rs` (02, `explain_h`); `src/state.ts`, `src/ipc.d.ts` and `src/globals.d.ts`
-  (`explainH` and the two page globals); `electron-shell/app-main.mjs`, `preload.cjs` and
-  `build-app.mjs` (07). There is no new IPC command (the table stays at 29), no new npm dependency,
-  and no vault write (G8).
+  shared with find); `src/reader-pick.ts` (03, picking and the close rules; it imports the panel's
+  types only); `src/reader.ts` (03, mounts it and orders Esc); `src/main.ts` (01, binds
+  `mountExplain` to the base, the height and `open_external`); `src/styles/explain.css` and
+  `src/styles/fonts/Lora{,-Italic}[wght].ttf` (03); `core-ts/src/prefs.ts` (02, `explain_h`);
+  `src/state.ts`, `src/ipc.d.ts` and `src/globals.d.ts` (`explainH` and the two page globals);
+  `electron-shell/app-main.mjs`, `preload.cjs` and `build-app.mjs` (07). There is no new IPC
+  command, no new npm dependency, and no vault write (G8).
 - **Tests.** `tests/frontend/explain-render.test.mjs` (34), `explain-panel.test.mjs` (30 for E109;
   56 with §0.57 E110's, 57 with §0.63 E116's; a fake ai-service whose `fetch` returns real
-  `ReadableStream` SSE bodies),
-  `explain-css.test.mjs` (17 for E109; 23 with E110's), `explain-persist.test.mjs` (12),
-  `bookpick.test.mjs` (21), the 24 `explain: …` tests in `reader.test.mjs` (E110 adds 11 `split: …`
-  tests), and 5 `explain_h` unit tests in `prefs.rs`. Each was watched failing under mutation. The
-  renderer was also run differentially against comart's own `panel.js` in the pinned engine: 0
-  mismatches over 6,007 Markdown cases and 1,728 badge cases. That run came before the bridge was
-  tightened, which is the one deliberate difference. The real-engine suites are
-  `electron-shell/explain.test.mjs` (65 with §0.57 E110's steps, §0.55 E108's two steps, the resume and a note after a broken book, and the hover's two, the restyle count under a wheel and the cursor in the slop;
-  73 with §0.62 E115's 8-case link block: a hermetic app on a generated book, a fake ai-service through `CAIRN_AI_BASE` that
-  also stands in for Merriam-Webster through `CAIRN_MW_ORIGIN`, stub launchers on `PATH`, and CDP's
-  trusted input) and
-  `electron-shell/explain-badge.test.mjs` (21, the badge's pixels). The live leg bills one real
-  `/api/explain` and runs only with `CAIRN_EXPLAIN_LIVE=1`. §0.63 E116's "Covered by" quotes the
-  latest run.
+  `ReadableStream` SSE bodies), `explain-css.test.mjs` (17 for E109; 23 with E110's),
+  `explain-persist.test.mjs` (12), `bookpick.test.mjs` (21), the 24 `explain: …` tests in
+  `reader.test.mjs` (E110 adds 11 `split: …` tests), and the `explain_h` tests in
+  `core-ts/tests/prefs.test.ts`. Each was watched failing under mutation. The renderer was also run
+  differentially against comart's own `panel.js` in the pinned engine: 0 mismatches over 6,007
+  Markdown cases and 1,728 badge cases. That run came before the bridge was tightened, which is the
+  one deliberate difference. The real-engine suites are `electron-shell/explain.test.mjs` (65 with
+  §0.57 E110's steps, §0.55 E108's two steps, the resume and a note after a broken book, and the
+  hover's two, the restyle count under a wheel and the cursor in the slop; 73 with §0.62 E115's
+  8-case link block: a hermetic app on a generated book, a fake ai-service through `CAIRN_AI_BASE`
+  that also stands in for Merriam-Webster through `CAIRN_MW_ORIGIN`, stub launchers on `PATH`, and
+  CDP's trusted input) and `electron-shell/explain-badge.test.mjs` (21, the badge's pixels). The
+  live leg bills one real `/api/explain` and runs only with `CAIRN_EXPLAIN_LIVE=1`. §0.63 E116's
+  "Covered by" quotes the latest run.
 - **Known gaps, recorded rather than hidden** (KNOWN-ISSUES §5): the badge's pixel match is measured
   on Debian only, and macOS's fallback glyphs are unmeasured; CJK text is not segmented into words,
   and `。！？` do not end sentences; `Mr.` ends a sentence; picked words are not NFC-normalized.
@@ -2440,12 +2435,12 @@ anything past §3.3's caps. Attachments **count toward the 50,000-node cap** (ac
 none). The transport is a new command, **30 `read_file`**, by the same ruling; command 28 and the
 reader are untouched.
 
-- **Tree.** `scan.rs` admits any regular file (the symlink, non-UTF-8 and dot rules and their order
-  are unchanged). `tree.rs` classifies dir / `is_md` → note / `is_epub` → book / else attachment
-  (`flag::ATTACHMENT`, counted in `n_attachments`); `nNotes` stays notes only. The blob's `kind` is
-  **exactly `0x80`** for an attachment and its `names` entry is the FULL on-disk name (§3.2). The
-  watcher needs nothing new: an attachment's arrival, removal or change marks its folder dirty like
-  any name, while content hits — and so `nc://note-external-change` — stay `.md`-only (§1.4).
+- **Tree.** The walk (`core-ts/src/scan.ts`) admits any regular file (the symlink, non-UTF-8 and dot
+  rules are unchanged). `tree.ts` in the core classifies dir / `isMd` → note / `isEpub` → book /
+  else attachment; `nNotes` stays notes only. The blob's `kind` is **exactly `0x80`** for an
+  attachment and its `names` entry is the FULL on-disk name (§3.2). The watcher needs nothing new:
+  an attachment's arrival, removal or change repairs the tree like any name, while content hits —
+  and so `nc://note-external-change` — stay `.md`-only (§1.4).
 - **Sort is Obsidian's.** A file compares by its basename (`splitExt`'s stem: the last dot; none when
   there is no dot, or the dot is at index 0 or is the last character), a folder by its name. An exact
   tie (`photo.md` / `photo.png`) falls to the on-disk name in byte order, so the order is
@@ -2481,22 +2476,22 @@ reader are untouched.
 - **Notes stay notes.** Commands 8 (`read_note`) and 9 (`write_note`) refuse any non-`.md` path with
   `invalidPath` "not a note" — after resolve, so a missing path or a folder keeps its old error (a
   `.epub` sent to command 8 is now `invalidPath`, not `notUtf8`); command 9 refuses on both the
-  write and the create branch. The overflow backstop reloads only an open path that `is_md`.
-  `note-tab.ts`'s `openNoteAt` routes every non-`.md`, non-`.epub` path to the preview, never the
-  editor. G8 holds.
+  write and the create branch. The check after a flood of events (§3.5) announces only an open path
+  that is a note. `note-tab.ts`'s `openNoteAt` routes every non-`.md`, non-`.epub` path to the
+  preview, never the editor. G8 holds.
 - **Read.** Command 30 `read_file` (§1.3) returns a 24-byte `CRF1` frame — size, mtime and the first
-  `max_bytes` bytes — built in Rust. It resolves through the arena like command 28; a note is
+  `max_bytes` bytes — built in the core. It resolves through the tree like command 28; a note is
   `invalidPath`, a folder `notFound`, and a book is accepted (harmless). It opens with
   `O_NONBLOCK | O_NOFOLLOW` and refuses a non-regular file on the open handle (`notFound`, `ELOOP`
-  from a swapped-in symlink included), so a FIFO cannot park a worker and a final-component symlink
+  from a swapped-in symlink included), so a FIFO cannot park the core and a final-component symlink
   cannot escape. `max_bytes` is clamped to 256 MiB (`MAX_FILE_BYTES`), never an error; `0` is a
   stat. The read is bounded by the fstat size: a file that grew cannot grow the allocation, one that
   shrank yields fewer bytes. `ipc.ts` clamps `maxBytes` to an integer in [0, 256 MiB] first,
-  because napi's `u32` wraps any other number (without it, `2**32+3` would read 3 bytes). A
-  successful read claims `open_note` like a book. A read cannot be called back, so one the page
+  because the core refuses any number that is not whole and not negative. A
+  successful read claims the open note like a book. A read cannot be called back, so one the page
   abandons (a newer surface won, the whole read or the second flush failed) has claimed all the
   same: `note-tab.ts`'s `reassertOpenDocument` then re-sends the page's own `lastNote` and flushes it
-  at once, and `save_ui_state` makes that `open_note` again — for command 28 too. Not across a
+  at once, and `save_ui_state` makes that the open note again — for command 28 too. Not across a
   vault switch (the patch would be filed under the incoming vault); a read that outlives its 120 s
   IPC timeout still claims after the re-send (KNOWN-ISSUES X-16).
 - **Search and links are unchanged.** `VaultSnapshot.files` stays notes-only (§4.2), so attachments
@@ -2582,28 +2577,28 @@ reader are untouched.
 - **Scrollers** (§5.12.4): preview mode is the sidebar's + `.pv-scroller` = **2**; a PDF's
   `.pv-scroller` is `overflow: hidden` and its viewer scrolls inside its own frame, which the
   rendered-box count does not see = **1**; a hidden preview (Memoir) renders none.
-- **Tests.** Core: `app.rs` (commands 8/9 refuse an attachment, command 30 at the seam, the backstop
-  ignores an open attachment, a late claim taken back by `lastNote`), `fsops.rs` (the frame, the
-  clamp, the stat, the shrink/grow, a swapped-in symlink, the rename rule), `special_files.rs` (a
-  FIFO, socket or symlink named like an attachment is no entry; command 30 does not block on a
-  FIFO), `vault_ops.rs` (kind `0x80`, full names, the sort tie). Frontend:
+- **Tests.** Core (`core-ts/tests/`): `core.test.ts` (commands 8/9 refuse an attachment, a preview
+  becomes the open document, a flood does not announce an open picture or book, a late claim taken
+  back by the page), `read.test.ts` (the frame, the clamp, the stat, the shrink/grow, a symlink, a
+  FIFO), `entries.test.ts` (the rename rule), `scan.test.ts` (a FIFO, socket or symlink is no entry,
+  whatever its name), `tree.test.ts` (kind `0x80`, full names, the sort tie). Frontend:
   `tests/frontend/preview.test.mjs` (36), `tree.test.mjs`, `main-flows.test.mjs` (with the
   abandoned-read re-send, the file gone behind Memoir, the re-apply behind Memoir),
-  `vault-restore.test.mjs`, `chrome-ui.test.mjs`. Real engine:
-  `electron-shell/preview.test.mjs` (15: rows, ink, every kind and banner, the PDF viewer, the
-  scroller counts, Memoir, the refusals, rename, delete, "wrote nothing", restore after a relaunch)
-  and `native.test.mjs`'s command-30 case through the real `ipc.ts`.
+  `vault-restore.test.mjs`, `chrome-ui.test.mjs`. Real engine: `electron-shell/preview.test.mjs`
+  (15: rows, ink, every kind and banner, the PDF viewer, the scroller counts, Memoir, the refusals,
+  rename, delete, "wrote nothing", restore after a relaunch) and `native.test.mjs`'s command-30 case
+  through the real `ipc.ts`.
 - **Known gaps, recorded rather than hidden** (KNOWN-ISSUES X-16): an `.svg` previewed in an `<img>`
   is an isolated `SVGImage` page, the §0.50 E98 hazard class, unmeasured; HEVC has sound and no
   picture on Linux; TIFF, HEIC, JPEG XL and AVI get a banner; an open preview never reloads on an
   outside change; embeds of and links to attachments are out of scope; a vault full of attachments
   can reach the 50,000-node cap sooner; files over 256 MiB get a banner, and text shows only its
-  first 1 MiB; a text file is shown in clear; `O_NOFOLLOW` covers only the final path component,
-  for every read command (8, 14, 15, 25, 28 and 30); app shortcuts inside the PDF frame are unmeasured; a row being renamed shows
-  no tag; renaming a previewed extensionless file to `x.md`/`x.epub` leaves the preview up until
-  the row is clicked; a read that outlives its IPC timeout, or a vault switch, claims `open_note`
-  late; a failed open of another row while Memoir is up leaves the Memoir tab lit over the note
-  tab's pane (older than E112: a note or a book does the same).
+  first 1 MiB; a text file is shown in clear; `O_NOFOLLOW` covers only the final path component, for
+  every read command (8, 14, 15, 25, 28 and 30); app shortcuts inside the PDF frame are unmeasured;
+  a row being renamed shows no tag; renaming a previewed extensionless file to `x.md`/`x.epub`
+  leaves the preview up until the row is clicked; a read that outlives its IPC timeout, or a vault
+  switch, claims the open note late; a failed open of another row while Memoir is up leaves the
+  Memoir tab lit over the note tab's pane (older than E112: a note or a book does the same).
 
 ### §0.60 — The renderer reads only its bundle and the vault the user chose (E113)
 
@@ -2664,7 +2659,7 @@ non-note under it, and the opened root became the next startup vault and a recen
   - **The rule.** The shell's `open_vault` wrapper admits a path only if it is the exact string
     (no normalisation, no filesystem call) of:
     - a `pick_vault` result from this process, registered before the page sees it;
-    - a `recent_vaults` root, asked of the addon at the moment of the check;
+    - a `recent_vaults` root, asked of the core at the moment of the check;
     - a root opened in this process (every `nc://vault-opened`: startup, `CAIRN_VAULT` or an
       earlier open; it stays openable after `forget_vault`, which §7.3 case 8's Re-open needs);
     - `CAIRN_VAULT`.
@@ -2672,17 +2667,17 @@ non-note under it, and the opened root became the next startup vault and a recen
     A variant spelling of a chosen root (a trailing `/`, a `..`, another case) is refused, which
     fails closed; every legitimate caller sends back the string it was given.
   - **A refusal** is `invalidPath` ("Cairn only opens a folder you chose in the folder picker or the
-    vault list."). It is raised before the probe injection and before the addon is called, so
+    vault list."). It is raised before the probe injection and before the core is called, so
     nothing is cancelled, stopped or written: a refused path never reaches `state.json`. The first
     refusal in a process logs one line.
-  - **Ungated by design:** Rust's `open_vault_blocking`, the startup reopen, `CAIRN_VAULT` and the
-    addon-direct suites.
+  - **Ungated by design:** the core's own `openVault`, the startup reopen, `CAIRN_VAULT` and the
+    suites that drive the core directly.
   - **Why the shell:** the gate lives in the shell because only the main process knows what the user
     picked, and the binding layer holds no logic.
-- **Command 15 resolves through the arena.** `search_expand` used to join `rel` onto the root and
+- **Command 15 resolves through the scanned tree.** `search_expand` used to join `rel` onto the root and
   follow symlinks. It now resolves like command 8 and opens like command 30: one
   `O_NONBLOCK | O_NOFOLLOW` handle, a regular file on that handle, the secrets check on that handle.
-  A path that is not in the arena, or a note swapped for a symlink or a FIFO after the walk, expands
+  A path that is not in the tree, or a note swapped for a symlink or a FIFO after the walk, expands
   to `[]`; a folder (`Folder.md/` included) is `invalidPath`.
 - **It holds only while the window keeps `sandbox:true`, `contextIsolation:true` and
   `nodeIntegration:false`.** Those are K6's still-undecided product ruling (KNOWN-ISSUES X-12). A
@@ -2719,15 +2714,15 @@ non-note under it, and the opened root became the next startup vault and a recen
   `cairn` prints none (measured).
 - **Covered by** `electron-shell/confinement.test.mjs` (24 cases; 40 with §0.61 E114's six and
   launch 5's ten for §0.62 E115 and §0.63 E116; all 40 in the dev shell and against the packaged
-  binary with `CAIRN_CONFINE_BIN`; C12c, Memoir's fixed `127.0.0.1:8770` origin, binds that
-  port itself and never sends to an 8770 it did not bind: while ai-service holds it, C12c re-runs
-  alone in a private network namespace on Linux, whose loopback is its own, and skips elsewhere),
-  `tests/frontend/confine.test.mjs` (the rules under plain node, `aiOrigins`, `createPickVault`
-  and `createOpenVault`, the gate's `CAIRN_VAULT` and recents wiring, the window's
-  `webPreferences`), the core's `app::tests::search_expand_reads_only_what_the_arena_holds` and
-  `special_files.rs`'s `search_expand_does_not_block_on_a_note_replaced_by_a_fifo`, and
-  `electron-shell/explain.test.mjs` (ai-service through the hook, against a fake that sends no CORS
-  and answers OPTIONS 404).
+  binary with `CAIRN_CONFINE_BIN`; C12c, Memoir's fixed `127.0.0.1:8770` origin, binds that port
+  itself and never sends to an 8770 it did not bind: while ai-service holds it, C12c re-runs alone
+  in a private network namespace on Linux, whose loopback is its own, and skips elsewhere),
+  `tests/frontend/confine.test.mjs` (the rules under plain node, `aiOrigins`, `createPickVault` and
+  `createOpenVault`, the gate's `CAIRN_VAULT` and recents wiring, the window's `webPreferences`),
+  the core's "a result is only read when the tree holds it, and never through a link"
+  (`core.test.ts`) and "a FIFO in the place of an entry blocks no command"
+  (`vault-commands.test.ts`), and `electron-shell/explain.test.mjs` (ai-service through the hook,
+  against a fake that sends no CORS and answers OPTIONS 404).
 
 ### §0.61 — The page sends only to ai-service's three routes (E114)
 
@@ -3280,33 +3275,31 @@ typed since a conflict, a detach or a lost vault, because autosave is stopped in
 ### 1.1 Conventions (normative)
 
 - **Wire casing rule (X13), one rule, no exceptions: every struct or enum that crosses the boundary
-  — command results, event payloads, search messages and `VaultError` — is camelCase**, carried by
-  `#[serde(rename_all = "camelCase")]` (and `rename_all_fields = "camelCase"` on the error enum).
-  Command *arguments* stay snake_case, which is what the `#[napi]` bindings and `src/ipc.ts` pass.
-  `state.json` (§7.6) is **not** a wire type and keeps the schema printed there.
+  — command results, event payloads, search messages and `VaultError` — is camelCase**. Command
+  *arguments* are what `src/ipc.ts` passes to `native.mjs`: snake_case, but for `write_note`'s
+  `baseMtimeMs`. `state.json` (§7.6) is **not** a wire type and keeps the schema printed there.
 - **Every command result crosses as a value envelope: `{ ok: true, value }` or
   `{ ok: false, error }`** (E29). A §1.5 `VaultError` is the `error`; anything else — a wrong
-  argument type, a missing binding — THROWS, so a programming error can never be mistaken for a
-  §1.5 condition. The binding prefixes the serialised error with `cairn.VaultError:` and the shell
+  argument type, an unknown command — THROWS, so a programming error can never be mistaken for a
+  §1.5 condition. The core prefixes the serialised error with `cairn.VaultError:` and `native.mjs`
   splits on it.
 - All paths in and out are **vault-relative, `/`-separated, no leading slash, `.md` retained for
   notes, `.epub` retained for books, an attachment's full on-disk name (§0.59 E112), `""` for the
-  vault root**. Not `NodeId`, ever.
-- Timestamps crossing the boundary are `i64` **milliseconds** since the Unix epoch.
-- Every command returns `Result<T, VaultError>` (§1.5). No command returns `String` as its error.
+  vault root**. Never a node number.
+- Timestamps crossing the boundary are whole **milliseconds** since the Unix epoch.
+- Every command answers its value or a `VaultError` (§1.5). No command answers a string as its error.
 - **`src/ipc.ts` is the only frontend module that talks to the core.** Owner: 02. The core is
-  `core/`, behind a Node-API addon; `core/napi/src/lib.rs` is the binding layer and it **holds no
-  logic** — every `#[napi]` body is an argument conversion and one call into `app.rs`. It declares
-  no wire type either: the bytes come from `tree.rs`, `note_frame.rs` and `fsops.rs` (a book's
-  bytes, command 30's frame), and the JSON is `serde_json` over the very structs X13 annotates.
+  `core-ts/`, on its own thread behind `core-ts/src/client.ts`; `electron-shell/native.mjs` is the
+  binding layer and it **holds no logic** — every entry is an argument conversion and one call.
+  `core-ts/src/worker.ts` checks every argument that comes from the page. The bytes come from the
+  core's `tree.ts`, `note-frame.ts` and `read.ts` (a book's bytes, command 30's frame).
 - **Raw bytes cross as a `Uint8Array` / `ArrayBuffer`** (note content, `TreeBlob`, a book, command
   30's frame), never as a JSON
   number array — the frontend's `decodeNote` refuses one rather than accepting it (a transport that
   degrades to JSON is the 4×-slower editor §2.2 guards against).
-- `core/src/note_frame.rs`'s `parse_write_headers` survives with **no production caller**. The write
-  path takes typed arguments (`baseMtimeMs: number | null`, `create: boolean`) and its guarantees
-  are carried by the TYPES: `Either<f64, Null>` refuses `undefined`, which is what a dropped field
-  arrives as.
+- The write path takes typed arguments (`baseMtimeMs: number | null`, `create: boolean`), and
+  `worker.ts` refuses a `baseMtimeMs` that is `undefined`, which is what a dropped field arrives as:
+  a conflict check that turns itself off when a number gets lost is no check.
 
 ### 1.2 Transport rules
 
@@ -3324,15 +3317,14 @@ bus; it uses the per-call subscription `searchStart` registers and tears down it
 
 ### 1.3 The command table
 
-**THE TABLE IS CLOSED AT THIRTY.** Ten commands were added after the original twenty —
-**21 `forget_vault`** (§0.30 E70), **22 `open_external`** (§0.38 E85, shell-implemented),
-**23 `copy_text`** (§0.46 E94, shell-implemented), **24 `move_entry`** (drag-to-move),
-**25 `secret_notes`** (secret files, user ruling), **26 `read_text`**
-(note/memoir context menu, shell-implemented), **27 `copy_image`** (§0.54 E107,
-shell-implemented), **28 `read_epub`** (§0.55 E108, addon), **29 `import_epub`** (§0.55 E108,
-shell-implemented) and **30 `read_file`** (§0.59 E112, addon).
-Every *"§1.3 stays closed at twenty"* and *"the table stays at 29"* in this document is a dated
-record of a ruling that added none.
+**THE TABLE IS CLOSED AT THIRTY.** Ten commands were added after the original twenty — **21
+`forget_vault`** (§0.30 E70), **22 `open_external`** (§0.38 E85, shell-implemented), **23
+`copy_text`** (§0.46 E94, shell-implemented), **24 `move_entry`** (drag-to-move), **25
+`secret_notes`** (secret files, user ruling), **26 `read_text`** (note/memoir context menu,
+shell-implemented), **27 `copy_image`** (§0.54 E107, shell-implemented), **28 `read_epub`** (§0.55
+E108, core), **29 `import_epub`** (§0.55 E108, shell-implemented) and **30 `read_file`** (§0.59
+E112, core). Every *"§1.3 stays closed at twenty"* and *"the table stays at 29"* in this document is
+a dated record of a ruling that added none.
 
 | # | Command | TypeScript signature | Transport |
 |---|---|---|---|
@@ -3350,11 +3342,11 @@ record of a ruling that added none.
 | 12 | `rename_entry` | `renameEntry(path: VaultPath, newName: string): Promise<RenameResult>` | JSON |
 | 13 | `delete_entry` | `deleteEntry(path: VaultPath, permanent: boolean): Promise<DeleteResult>` | JSON |
 | 14 | `search_start` | `searchStart(query: string, generation: number, onMsg: (m: SearchMsg) => void): Promise<void>` | JSON + subscription |
-| 15 | `search_expand` | `searchExpand(query: string, rel: VaultPath): Promise<Snippet[]>` | JSON; resolves through the arena, so a path outside it expands to `[]` (§0.60 E113) |
+| 15 | `search_expand` | `searchExpand(query: string, rel: VaultPath): Promise<Snippet[]>` | JSON; resolves through the scanned tree, so a path outside it expands to `[]` (§0.60 E113) |
 | 16 | `search_cancel` | `searchCancel(generation: number): Promise<void>` | JSON |
 | 17 | `save_ui_state` | `saveUiState(patch: UiPatch): Promise<void>` | JSON |
 | 18 | `confirm_close` | `confirmClose(ok: boolean, reason?: string): Promise<void>` | JSON |
-| 19 | `debug_mem` | `debugMem(): Promise<{ arenaBytes: number; nodes: number }>` | JSON, **absent from a release addon** |
+| 19 | **Removed** — `debug_mem`; the number stays taken | — | — |
 | 20 | `reveal_in_os` | `revealInOs(path: VaultPath): Promise<void>` | JSON, **macOS-only permanently** (E59; §1.5 `io` elsewhere) |
 | 21 | `forget_vault` | `forgetVault(root: string): Promise<void>` | JSON; `invalidPath` for the open vault (§0.30 E70) |
 | 22 | `open_external` | `openExternal(url: string): Promise<void>` | **shell** (`shell.openExternal`), allowlist in the MAIN process (§0.38 E85); then only while the page holds a real click's or key press's activation, else `invalidPath` (§0.62 E115) |
@@ -3364,7 +3356,7 @@ record of a ruling that added none.
 | 26 | `read_text` | `readText(): Promise<string>` | **shell** (main-process `clipboard`); the note/memoir context menu's Paste probe — the renderer is never granted `clipboard-read`, so `navigator.clipboard.readText()` rejects there |
 | 27 | `copy_image` | `copyImage(dataUrl: string): Promise<void>` | **shell** (main-process `clipboard.writeImage`); a base64 PNG or JPEG data URL, refused when it does not decode or is over 256 MiB (§0.54 E107) |
 | 28 | `read_epub` | `readEpub(path: VaultPath): Promise<ArrayBuffer>` | **raw out**; an EPUB's bytes, no frame; 256 MiB cap, `.epub` paths only (§0.55 E108) |
-| 29 | `import_epub` | `importEpub(parent: VaultPath): Promise<CreateResult \| null>` | **shell** (main-process file picker, then the addon's `importEpub`); MOVES the chosen EPUB into `parent`, `null` on cancel (§0.55 E108) |
+| 29 | `import_epub` | `importEpub(parent: VaultPath): Promise<CreateResult \| null>` | **shell** (main-process file picker, then the core's `importEpub`); MOVES the chosen EPUB into `parent`, `null` on cancel (§0.55 E108) |
 | 30 | `read_file` | `readFile(path: VaultPath, maxBytes: number): Promise<FileRead>` | **raw out**; the `CRF1` frame of any file that is not a note: magic u32, header length u32 (24), size u64, mtime_ms i64, then the first `max_bytes` bytes, clamped to 256 MiB (`0` is a stat); a note is `invalidPath`, a folder `notFound` (§0.59 E112) |
 
 **There are no others.** `list_tree`, `set_expanded`, `reveal`, `tree_load`, `fs_create_note`,
@@ -3383,15 +3375,15 @@ Anything else — an array such as `['open_external']`, which a plain property l
 key, or a prototype name — throws `unknown command`. The handler passes the IPC event to the command as a
 second argument; only command 22 reads it.
 
-**Command 20 is the restored "Reveal in Finder" affordance (X11).** It resolves the path through
-the arena exactly as `read_note` does (so §7.3 case 13's traversal guarantee is unchanged) and
+**Command 20 is the restored "Reveal in Finder" affordance (X11).** It resolves the path through the
+scanned tree exactly as `read_note` does (so §7.3 case 13's traversal guarantee is unchanged) and
 spawns `/usr/bin/open -R`; a non-existent path is `notFound` before anything is spawned. Its only
-caller is **§7.3 case 3's delete-failure dialog** — `entry-flows.ts`'s `[ Show in Finder ]` — which is the
-one moment the affordance is worth having.
+caller is **§7.3 case 3's delete-failure dialog** — `entry-flows.ts`'s `[ Show in Finder ]` — which
+is the one moment the affordance is worth having.
 
 **Command 24 is Obsidian's file-explorer drop, transcribed** (user feature): a drop
 moves via rename with `getAvailablePath` uniquification, so it never refuses on collision and the
-returned `path` is the FINAL one (`Foo 1.md`), adopted and never recomputed. The backend enforces
+returned `path` is the FINAL one (`Foo 1.md`), adopted and never recomputed. The core enforces
 containment (a folder into itself or a descendant is `invalidPath`) and the already-there no-op.
 
 **Command 25 lists a vault's secret-note paths** — files carrying `cairn-type: secrets` (user
@@ -3406,19 +3398,20 @@ like any other file.
 **Command 30 reads the head, or the whole, of an attachment** for the preview (§0.59 E112). It is
 not the note frame and validates nothing; it opens with `O_NONBLOCK | O_NOFOLLOW` and refuses a
 non-regular file on the open handle. Commands 8, 14 (its workers), 15, 25 (its head read) and 28
-open a walked entry the same way, through `fsops::open_regular`: an entry swapped for a symlink or
-a FIFO after the walk is `notFound` for 8, 28 and 30, a skipped file for 14, `[]` for 15 and no
-secret mark for 25. `ipc.ts` clamps `maxBytes` to an integer in [0, 256 MiB]
-before the call, because napi's `u32` wraps any other number, and gives it command 28's 120 s
-timeout rather than the 30 s default. A successful read claims `AppState.open_note`; an open the
-page abandons re-sends its `lastNote` to take the claim back (§0.59 E112, `reassertOpenDocument`).
+open a walked entry the same way, through `openRegular` (`core-ts/src/read.ts`): an entry swapped
+for a symlink or a FIFO after the walk is `notFound` for 8, 28 and 30, a skipped file for 14, `[]`
+for 15 and no secret mark for 25. `ipc.ts` clamps `maxBytes` to an integer in [0, 256 MiB] before
+the call, because the core refuses any other number, and gives it command 28's 120 s timeout rather
+than the 30 s default. A successful read claims the core's open note; an open the page abandons
+re-sends its `lastNote` to take the claim back (§0.59 E112, `reassertOpenDocument`).
 
 Mutating commands (10–13, 24, 29) return `{ path, epoch }`-shaped results and **never** a blob; the
 frontend follows with `tree_snapshot()`, which keeps every binary payload on one code path.
 
 ### 1.4 The event table
 
-One namespace: **`nc://`**. `vault://`, `note://` and `tree:` are STRUCK everywhere.
+One namespace: **`nc://`**. `vault://`, `note://` and `tree:` are STRUCK everywhere. The core's open
+note, below, is the one path it keeps for the page: the note, book or attachment the note tab shows.
 
 | Event | Payload | When | Consumer |
 |---|---|---|---|
@@ -3426,7 +3419,7 @@ One namespace: **`nc://`**. `vault://`, `note://` and `tree:` are STRUCK everywh
 | `nc://tree-changed` | `{ epoch: number }` | one per watcher flush, ≥150 ms apart, ≤750 ms of accumulation | tree, search |
 | `nc://vault-lost` | `{ path: string }` | the vault root was deleted, renamed or unmounted | chrome — §7.3 case 8 |
 | `nc://watch-degraded` | `{ reason: "watch-limit" \| "watch-error", hint: string }` | at most once per vault | chrome — draws the `.watch-degraded` banner (§0.12 E14) |
-| `nc://note-external-change` | `{ path, mtimeMs, size }` | only for `AppState.open_note`, and only when it is a note: content hits are `.md`-only and the overflow backstop checks `is_md`, so an open book or attachment never gets one (§0.59 E112) | editor |
+| `nc://note-external-change` | `{ path, mtimeMs, size }` | only for the open note, and only when it is a note: content hits are `.md`-only and so is the check after a flood, so an open book or attachment never gets one (§0.59 E112) | editor |
 | `nc://flush-and-close` | `{ deadlineMs: 2000 }` | a close/quit was intercepted; the frontend must flush | editor |
 | `nc://flush-for-reload` | `{}` | **dev shell only:** a rebuilt bundle was detected; flush before the window reloads | editor / memoir / state |
 | `reload-ready` | `{ ok: boolean, detail?: string }` | the page's answer to `nc://flush-for-reload` | `electron-shell/app-main.mjs` |
@@ -3435,18 +3428,18 @@ One namespace: **`nc://`**. `vault://`, `note://` and `tree:` are STRUCK everywh
 | `geometry-report` | the probe result object | `--pixeltest` only | `electron-shell/harness/pixeltest.mjs` — §5.11 |
 
 `nc://tree-changed` carries **the epoch and nothing else**. `dirs` and `total` are STRUCK: the
-frontend rebuilds wholesale, so a changed-directory list has no consumer. `epoch` is a `u64`
-monotonic counter serialised as a JS number (it cannot reach 2^53) and is the **same counter** as
+frontend rebuilds wholesale, so a changed-directory list has no consumer. `epoch` is a
+monotonic whole number (it cannot reach 2^53) and is the **same counter** as
 the blob header's `epoch` and every mutating command's returned `epoch`. There is exactly one such
 counter in the process.
 
-**`geometry-report` is deliberately outside the `nc://` namespace.** `nc://` is the app's own bus,
-emitted by the core and consumed by a frontend owner; this one runs the other way, emitted by the
-frontend and consumed by the shell under a harness only, and it is not a command.
+**`geometry-report`, `reload-ready` and `draft` are deliberately outside the `nc://` namespace.**
+`nc://` is the bus from the core and the shell to the page; these three go the other way, from the
+page to the shell, and none is a command. `geometry-report` exists under a harness only.
 
 Search never uses the global event bus; it uses the per-call subscription (§1.3 command 14).
 
-### 1.5 Shared types — `src/ipc.d.ts` (normative, owner 02, must match Rust exactly)
+### 1.5 Shared types — `src/ipc.d.ts` (normative, owner 02, must match the core exactly)
 
 ```ts
 /** Vault-relative, '/'-separated, no leading slash. "" is the vault root. Notes keep ".md". */
@@ -3456,8 +3449,8 @@ export type VaultPath = string;
     file name A-Z in the UI (§0.12 E14) and the frontend only ever sends 0. */
 export const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc = 3 }
 
-/* CASING: every type in this file is camelCase on the wire (§1.1). The Rust mirrors all carry
-   #[serde(rename_all = "camelCase")]. There is no snake_case field anywhere below. */
+/* CASING: every type in this file is camelCase on the wire (§1.1). There is no snake_case field
+   anywhere below. */
 
 export interface VaultInfo {
   root: string;              // absolute, for the vault-switcher button. ALSO the state.json key (§7.6)
@@ -3468,14 +3461,14 @@ export interface VaultInfo {
   epoch: number;             // matches the blob header
   lastNote: VaultPath | null;
   /** §7.6, Z2. The persisted expansion set for THIS vault, folders only, already truncated to
-   *  2000 and already sanitised by Rust. `[]` when nothing was persisted.
+   *  2000 and already sanitised by the core. `[]` when nothing was persisted.
    *  THIS IS THE READ PATH for what `UiPatch.expanded` writes. */
   expanded: VaultPath[];
   /** §7.6, Z2. The persisted sidebar scroll offset for THIS vault. Finite and >= 0;
    *  `0` when nothing was persisted. THE READ PATH for what `UiPatch.scrollTop` writes. */
   scrollTop: number;
   /** §0.55 E108. Per-book reading positions, keyed by the vault-relative `.epub` path.
-   *  Already sanitised by Rust. THE READ PATH for what `UiPatch.bookmarks` writes. */
+   *  Already sanitised by the core. THE READ PATH for what `UiPatch.bookmarks` writes. */
   bookmarks: Record<VaultPath, EpubBookmark>;
   watching: boolean;         // false => the watcher-degraded banner is drawn (§0.12 E14)
   truncated: boolean;        // the 50,000-node cap was hit (nodes only; depth is banner-only, §3.3)
@@ -3511,16 +3504,16 @@ export interface EpubBookmark {
 
 export interface UiPatch {
   win?: { w: number; h: number; x: number; y: number; max: boolean };
-  /** §0.7 E9. The sidebar width in px, GLOBAL like `win` and not per-vault. Written on release
-   *  of the resize drag. Rust clamps it on read, so a hand-edited state.json cannot ship a 0px
-   *  or a 90,000px sidebar. */
+  /** §0.7 E9. The sidebar width in px, GLOBAL and not per-vault. Written on release of the
+   *  resize drag. The core refuses a value outside [120, 4000] and drops one on load, so a
+   *  hand-edited state.json cannot ship a 0px or a 90,000px sidebar. */
   sidebarW?: number;
   /** §0.56 E109. The reader's explanation band height in px, GLOBAL like `sidebarW`. Written on
-   *  release of the band's grip and on each arrow-key step. Rust refuses a value outside
+   *  release of the band's grip and on each arrow-key step. The core refuses a value outside
    *  [140, 4000] and drops one on load. */
   explainH?: number;
   /** The note tab's document: a note, a book or an attachment (§0.59 E112). A present `null`
-   *  CLEARS it; an absent field leaves it (Rust reads it with a `present` deserializer). */
+   *  CLEARS it; an absent field leaves it. */
   lastNote?: VaultPath | null;
   sort?: SortMode;
   expanded?: VaultPath[];    // folders only; capped at 2000, see §7.6
@@ -3575,14 +3568,18 @@ export type VaultError =
   | { kind: 'invalidPath';      path: string; reason: string }
   | { kind: 'conflict';         path: string; diskMtimeMs: number }
   | { kind: 'trashUnavailable'; path: string; message: string }
+  /** A delete that ended halfway: a full copy is in the Trash, and the original is still in the
+   *  vault, a folder perhaps only in part. `message` says why. */
+  | { kind: 'originalLeft';     path: string; message: string }
   | { kind: 'io';               path: string; code: number; message: string }
   | { kind: 'cancelled' };
 ```
 
-Rust mirror: `#[derive(serde::Serialize)] #[serde(tag = "kind", rename_all = "camelCase",
-rename_all_fields = "camelCase")] pub enum VaultError` in **`core/src/error.rs`** — the second
-attribute is what makes `disk_mtime_ms` arrive as `diskMtimeMs`. `std::io::Error` is never returned
-raw. **The frontend switches on `kind` and MUST NOT parse `message`**, which is OS-localised.
+The core's half is `VaultErrorWire` in **`core-ts/src/error.ts`**. A file-system error is never
+returned raw: ENOENT is `notFound`, EEXIST is `alreadyExists`, and anything else is `io` with its
+errno in `code`. **The frontend switches on `kind` and MUST NOT parse `message`**, which is
+OS-localised. The core never raises `noVault` or `cancelled` (with no vault open a command that needs
+one is `notFound`), and it ignores `UiPatch.win`, which nothing sends.
 
 `SearchHit` and `SearchEvent` are STRUCK.
 
@@ -3590,7 +3587,7 @@ raw. **The frontend switches on `kind` and MUST NOT parse `message`**, which is 
 
 ```
 user hits ⌘Q / clicks the ✕
-  ├ shell  win.on('close') and app.quit() both reach core's begin_close; the close is prevented
+  ├ shell  win.on('close') and app.quit() both reach the core's beginClose; the close is prevented
   ├ core   arm a 2000 ms watchdog, send nc://flush-and-close { deadlineMs: 2000 }
   ├ JS     cancel both autosave timers; await flushNow("close")
   │          ├ resolved -> confirm_close(true)
@@ -3615,10 +3612,10 @@ first, `state.json` second.**
 **The measured facts behind that drawing** (E32, E33), all of them exercised by
 `electron-shell/close-handshake.test.mjs` in three separate child processes: a rejecting flush is
 run PAST the deadline (2,400 ms) and **nothing quits**; the deadline is a real TIMER (2,001 ms
-measured, not just the compiled constant); `state.json` is written by `flush_now`, not by the
-1,000 ms debounce; answering **disarms** the watchdog; and `close_ok` **latches**, so the ✕ after a
-confirmed quit goes straight through instead of re-arming. A separate process per scenario is
-load-bearing: `close_ok` is a process-wide latch with no reset.
+measured, not just the constant); `state.json` is written by the flush on the way out, not by the
+1,000 ms debounce; answering **disarms** the watchdog; and a confirmed quit **latches**, so the ✕
+after it goes straight through instead of re-arming. A separate process per scenario is
+load-bearing: the latch is process-wide, with no reset.
 
 `close` is always `win.close()`, NEVER `win.destroy()` — `destroy()` would skip the handshake, and
 the source-level assertion that no `destroy()` path exists stays as the cheap half of the test.
@@ -3637,7 +3634,7 @@ function.
 **`src/modal.ts` is THE ONLY MODAL IN THE APP**, and that is a file-ownership rule rather than a
 style opinion: `main.ts`'s table line is *"entry: boot sequence, wires modules, owns nothing else"*,
 so the primitive lives here and *a second implementation cannot appear without appearing in
-somebody's diff as a new file.* It has exactly **five call sites**, all of them standing between a
+somebody's diff as a new file.* It has **seven call sites**, nearly all of them standing between a
 user and something destructive:
 
 | Caller | The question |
@@ -3647,6 +3644,8 @@ user and something destructive:
 | §7.3 case 5/6 | the delete confirm, transcribed from Obsidian (Delete file) |
 | §7.3 case 3/5/6 | the delete-failure report (Could not delete…) |
 | secrets | the secret entry's delete confirm (Delete secret) |
+| §0.55 E108 | `EPUB import failed`, with one OK button |
+| §0.64 E117 | unsaved text that could not be put back after a crash (Copy the text / Discard it) |
 
 ```ts
 // src/modal.ts — owner 01.
@@ -3659,7 +3658,7 @@ export interface ModalButton {
 
 export interface ModalSpec {
   title: string
-  details: string[]          // one or more paragraphs
+  detail: string | string[]  // one paragraph, or several
   warnings?: string[]        // amber rows
   buttons: ModalButton[]     // rendered left to right, 2 or 3
   defaultId: string          // MUST match one button's id; focused on open; what Escape picks
@@ -3719,31 +3718,23 @@ identical to a bare header at every payload size.
 
 **These are the only two places this layout exists.**
 
-```rust
-// core/src/note_frame.rs  — THE ONLY PLACE THIS LAYOUT EXISTS IN RUST
-pub const NOTE_MAGIC:   u32   = 0x4E4F_5445;   // "NOTE"
-pub const NOTE_VERSION: u32   = 1;
-pub const NOTE_HEADER:  usize = 24;
-pub const FLAG_CRLF: u32 = 1 << 0;
-pub const FLAG_BOM:  u32 = 1 << 1;
+```ts
+// core-ts/src/note-frame.ts  — THE ONLY PLACE THIS LAYOUT EXISTS IN THE CORE
+export const NOTE_MAGIC = 0x4e4f_5445 // "NOTE"
+export const NOTE_VERSION = 1
+export const NOTE_HEADER = 24
+export const FLAG_CRLF = 1
+export const FLAG_BOM = 2
 
-pub fn encode_note(mtime_ms: i64, flags: u32, content: &[u8]) -> Vec<u8> { /* §2.1, in order */ }
+export function encodeNote(mtimeMs: number, flags: number, content: Uint8Array): Uint8Array // §2.1, in order
 
-/// Inverse of the read normalisation. Applied by RUST, never by the caller (M51).
-pub fn denormalise(text: &[u8], flags: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len() + text.len() / 32 + 3);
-    if flags & FLAG_BOM != 0 { out.extend_from_slice(&[0xEF, 0xBB, 0xBF]); }
-    if flags & FLAG_CRLF != 0 {
-        for &b in text { if b == b'\n' { out.push(b'\r'); } out.push(b); }
-    } else {
-        out.extend_from_slice(text);
-    }
-    out
-}
+/** Inverse of the read normalisation. Applied by the CORE, never by the page (M51): the BOM goes
+ *  back when FLAG_BOM is set, and every LF becomes CRLF when FLAG_CRLF is. */
+export function denormalise(text: Uint8Array, flags: number): Uint8Array
 ```
 
 ```js
-// src/note_frame.js  — THE ONLY PLACE THIS LAYOUT EXISTS IN JS
+// src/note_frame.js  — THE ONLY PLACE THIS LAYOUT EXISTS IN THE PAGE
 export const NOTE_MAGIC = 0x4E4F5445, NOTE_VERSION = 1, NOTE_HEADER = 24;
 export const FLAG_CRLF = 1, FLAG_BOM = 2;
 
@@ -3805,16 +3796,16 @@ byte-exact only because `flags` carries one.
 > not type. **A file that mixes bare `\n` with `\r\n` is the one exception, is unified on CRLF by
 > the first save, and is specified in §2.4.1.**
 
-Rust owns both halves. `read_note` strips the BOM and rewrites `\r\n` → `\n`, recording both in
+The core owns both halves. `read_note` strips the BOM and rewrites `\r\n` → `\n`, recording both in
 `flags`; `write_note` calls `denormalise(text, flags)` before the atomic write. The frontend never
 touches EOLs and never sees a BOM.
 
 Verified end to end across seven cases — LF, CRLF, BOM+LF, BOM+CRLF, BOM+CRLF+CJK+emoji, 200 KiB
 CJK, 1 MiB ASCII — all **byte-exact**, with no BOM and no CR leaking into the editor text, and
-re-verified since across nine uniform cases by `dl_13` (adding BOM-only, empty,
-no-trailing-newline, lone-CR and multi-byte UTF-8).
+re-verified since with BOM-only, empty, no-trailing-newline, lone-CR and multi-byte UTF-8 files
+("reading and saving with no edit is byte-identical" in `core-ts/tests/dataloss.test.ts`).
 
-**Tests that prove it** (all mandatory, `core/tests/vault_ops.rs` + the JS suite):
+**Tests that prove it** (all mandatory, `core-ts/tests/` + `tests/frontend/`):
 
 | # | Test | Assertion |
 |---|---|---|
@@ -3828,7 +3819,7 @@ no-trailing-newline, lone-CR and multi-byte UTF-8).
 
 #### 2.4.1 Mixed line endings — unify on CRLF (Z3)
 
-**Measured** (`dl_14`), and this is the whole defect:
+**Measured**, and this is the whole defect:
 
 ```
 on disk   b"crlf\r\nbare\nboth\r\n\nend"          19 bytes
@@ -3853,7 +3844,8 @@ happens to a file the user has already edited — the difference between "the ap
 vault" and "my editor normalised the file I was editing". This is a limitation, recorded as one,
 and `README.md` states it in one line; `write_note` emits no warning and shows no bar.
 
-**Test (mandatory), T2.7:** `dl_14` — the exact byte strings above; a second round trip is
+**Test (mandatory), T2.7:** "mixed line endings are unified on CRLF by the first save, and stay
+so" (`dataloss.test.ts`) — the exact byte strings above; a second round trip is
 byte-identical; **no `\r` present on disk is ever absent afterwards**; and a note that is opened but
 never edited is **not written at all**.
 
@@ -3902,7 +3894,7 @@ off        size        field
 `total = 36 + 14N + M`. Measured: **191,975 B** at N=5,620, M=113,259.
 
 `names` holds **display** names: a note's trailing `.md` and a book's trailing `.epub` are
-stripped by Rust; a folder's and an attachment's names are untouched. The real filename is
+stripped by the core; a folder's and an attachment's names are untouched. The real filename is
 `display` plus the extension in its on-disk case for notes and books, and `display` for folders and
 attachments. A note's case is `kind` bits 1..2; a book's is bits 4..7, one bit per letter of `.epub`
 (`E/P/U/B`).
@@ -3926,11 +3918,12 @@ The frontend adopts the blob with typed-array **views** — no copy, no parse, n
 | nodes | **50,000** | header `flags` bit 0 | the walk stops descending; the UI shows one line above the tree: `This vault is very large; only the first 50,000 items are shown.` |
 | depth | **255** | header `flags` bit 1 | the subtree is not descended into; the UI shows `Some folders are nested too deeply to display.` |
 
-Both caps live in `scan.rs`. Every node counts toward the 50,000 — folders, notes, books and
-attachments alike (§0.59 E112, accepted) — so a vault with many attachments reaches the cap sooner,
-and what the walk would have reached after the cut, notes included, is not shown. Depth truncation
-gets its own bit; overloading `nc://watch-degraded` for it is STRUCK. Both bits are surfaced on `VaultInfo` as `truncated` and `truncatedDepth` (§1.5)
-so the banner's owner can read them without parsing the blob.
+Both caps live in `core-ts/src/scan.ts`. Every node counts toward the 50,000 — folders, notes, books
+and attachments alike (§0.59 E112, accepted) — so a vault with many attachments reaches the cap
+sooner, and what the walk would have reached after the cut, notes included, is not shown. Depth
+truncation gets its own bit; overloading `nc://watch-degraded` for it is STRUCK. Both bits are
+surfaced on `VaultInfo` as `truncated` and `truncatedDepth` (§1.5) so the banner's owner can read
+them without parsing the blob.
 
 **The banners have an owner and a geometry (X9).** Owner **01**, in `src/chrome.ts` / `chrome.css`,
 as SIBLINGS of the live scroller inside the sidebar — never inside it, so they do not scroll away
@@ -3961,10 +3954,10 @@ and do not enter the tree's coordinate system.
 ### 3.4 Where expansion state lives
 
 **Expansion is frontend-owned: a `Set<string>` of vault-relative folder paths, persisted per vault
-in `state.json` (§7.6).** Rust carries no expansion; `set_expanded` and `reveal` do not exist.
+in `state.json` (§7.6).** The core carries no expansion; `set_expanded` and `reveal` do not exist.
 
 The key is the **vault-relative path**, which is stable across rescans, restarts, a `git checkout`
-and NodeId recycling. A folder **created** externally has never been expanded by the user, so
+and a node's changing index. A folder **created** externally has never been expanded by the user, so
 opening it collapsed is correct; a folder **deleted and recreated** externally restores the user's
 expansion because the path survived even though the node did not. Dead entries are **not pruned on
 every refresh** — only after a successful full scan at `open_vault` / `rescan_all`, where any entry
@@ -3995,8 +3988,9 @@ delta application against a virtualised list is where tree bugs live.
 touched-paths set" is STRUCK: 500 ms is simultaneously too long (it swallows a genuine external
 edit made in that window) and too short (a busy machine delivers later).
 
-```rust
-pub struct SelfWrite { pub abs: PathBuf, pub mtime_ns: u128, pub len: u64, pub deadline: Instant }
+```ts
+// core-ts/src/self-writes.ts
+interface SelfWrite { abs: string; left: { mtimeNs: bigint; size: bigint } | undefined; deadline: number }
 ```
 
 Recorded from **post-operation** metadata, capped at 8 entries, matched exactly on
@@ -4006,16 +4000,16 @@ is **never** the reason an event is dropped. Per-operation rules, all normative:
 | Operation | Fingerprint(s) recorded |
 |---|---|
 | `write_note` | `(abs, post_mtime_ns, post_len)` |
-| `create_note` / `create_folder` | `(abs, post_mtime_ns, post_len)`; a folder's `len` is whatever `metadata` reports |
-| `delete_entry` | `(abs, 0, 0)`; matches only when the path no longer exists |
-| `rename_entry` | **two** entries — `(old_abs, 0, 0)` with the delete rule, **and** `(new_abs, post_mtime_ns, post_len)` |
+| `create_note` / `create_folder` | `(abs, post_mtime_ns, post_len)`; a folder's `len` is whatever `lstat` reports |
+| `delete_entry` | `(abs, gone)`; matches only when the path no longer exists |
+| `rename_entry` | **two** entries — `(old_abs, gone)` with the delete rule, **and** `(new_abs, post_mtime_ns, post_len)` |
 | `move_entry` | the same two-entry rule as `rename_entry` (a cross-directory rename) |
 
 The watcher's unit of repair is a **directory**, never a file: rename events are the least reliable
 part of every notification API, and re-reading the containing directory is ~30 µs and correct for
 every event kind including ones nobody has seen.
 
-**`Node.mtime` is updated on every content hit, unconditionally** (M69). Updating it only when the
+**A node's mtime is updated on every content hit, unconditionally** (M69). Updating it only when the
 sort is time-based is STRUCK: the stat is already being done for the fingerprint check, so it is
 free, and without it switching to "Modified (new to old)" after a day of external editing orders the
 tree by walk-time mtimes.
@@ -4041,15 +4035,14 @@ search remains markdown-only. Every node counts toward §3.3's 50,000-node cap.
 
 ## 4. The search engine (B4, B20, B5, M47, M48)
 
-### 4.1 Ruling: the grep-searcher engine ships
+### 4.1 Ruling: the engine is the core's own
 
-**spec-02 §8 is STRUCK in its entirety** — the brute-force `memchr` scanner, its batches and its
-`SearchHit` / `SearchEvent` types. Why: spec-02's engine cannot express multi-token AND, cannot do
-smart case, and is **case-sensitive for all non-ASCII**, which for a notes app used in any
-non-English language is a product defect, not a limitation. The chosen engine is measured at 45–65
-ms warm over the same class of fixture. The measured fact that decides it: **the entire Rust side of
-a 5,000-note vault is 0.5% of the app**, so the engine should be chosen on capability, not on crate
-count.
+The engine reads the notes line by line and matches with its own regular expressions
+(`core-ts/src/regex*.ts`), whose time grows with the text and never with what a pattern could try.
+JavaScript's own engine backtracks, so one pattern could stop a search for ever. The syntax and the
+smart case are ripgrep's. It must express multi-word AND, smart case, and **case-insensitivity for
+non-ASCII letters**: for a notes app used in any non-English language, the lack of the last is a
+product defect, not a limitation. What it costs is §6.5's G4.
 
 Two amendments, both normative:
 
@@ -4060,66 +4053,51 @@ Two amendments, both normative:
 2. **`REGEX_DFA_SIZE_LIMIT` is 1 MiB** (not 4 MiB): at 4 MiB × 4 workers the lazy-DFA cache alone
    would be a 16 MB worst case. `REGEX_SIZE_LIMIT` stays 1 MiB.
 
-Dependencies: `grep-searcher`, `grep-regex`, `grep-matcher` and their transitives (`bstr`,
-`regex-automata`, `regex-syntax`, `aho-corasick`, `encoding_rs`, `encoding_rs_io`, `memmap2`, `log`,
-`unicode-segmentation`). `MmapChoice::never()` is set on every `Searcher`. **`nucleo-matcher` is
-NOT among them** — §0.33 E79 removed it when filename search became a substring match, and with it
-`THIRD-PARTY-NOTICES.md`'s MPL-2.0 obligation for it.
+The engine has no dependency. Its tables of Unicode properties come from the JavaScript engine
+itself, so the Unicode version is V8's.
 
 **Content search skips secret notes' bytes**: a `cairn-type: secrets` file is listed by name but its
 content is not scanned.
 
-### 4.2 The vault-path seam — `Arc<VaultSnapshot>`, lazily built (B5, M48)
+### 4.2 The vault-path seam — `VaultSnapshot`, lazily built (B5, M48)
 
-Neither extreme is right: republishing the snapshot on **every** mutation pays 440 KB and a full
-rebuild on a 150 ms watcher debounce for a feature that may never be used in a session, and having
-**no** paths ever forces search to reconstruct 5,000 paths inside the read lock on every query.
+Neither extreme is right: rebuilding the snapshot on **every** mutation pays for every path in the
+vault on a 150 ms watcher debounce, for a feature that may never be used in a session, and having
+**no** paths ever forces search to reconstruct 5,000 of them on every query.
 
-**Ruling: publish an `Arc<VaultSnapshot>` that is built lazily on first request, cached, and
-invalidated by the generation counter.**
+**Ruling: publish a `VaultSnapshot` that is built lazily on first request, cached, and
+invalidated by the epoch.**
 
-```rust
-// tree.rs — the seam. Owner: 02.
-pub struct VaultSnapshot {
-    pub root: PathBuf,        // absolute, no trailing separator
-    /// Every .md in the vault, in the SAME preorder DFS traversal the blob is emitted from, with
-    /// directories OMITTED. This is a FILES-ONLY index space and it is NOT the blob's node index
-    /// space: the blob contains directories, this does not, so index i here and node i there are
-    /// different objects. Nothing may convert between them by arithmetic. (X14)
-    pub files: Vec<NoteEntry>,
-    pub epoch: u64,           // the generation this snapshot was built from
+```ts
+// core-ts/src/tree.ts — the seam. Owner: 02. `Vault.snapshot()` (vault.ts) builds and keeps it.
+export interface VaultSnapshot {
+  root: string        // absolute, no trailing separator
+  /** Every .md in the vault, in the SAME preorder DFS traversal the blob is emitted from, with
+   *  directories OMITTED. This is a FILES-ONLY index space and it is NOT the blob's node index
+   *  space: the blob contains directories, this does not, so index i here and node i there are
+   *  different objects. Nothing may convert between them by arithmetic. (X14) */
+  files: NoteEntry[]
+  epoch: number       // the epoch this snapshot was built from
 }
 
-pub struct NoteEntry {
-    pub rel: Box<str>,        // vault-relative, '/'-separated, always ends ".md"
-    pub name_start: u32,      // byte offset of the basename inside `rel`
-    pub name_len: u32,        // byte length of the basename WITHOUT ".md"
-    pub size: u32,
-    pub mtime_ms: i64,
-}
-
-pub struct Vault {
-    tree: RwLock<VaultTree>,
-    /// Interior mutability on purpose: `snapshot()` is a READ operation and must not need the
-    /// write lock. Holds (epoch_it_was_built_from, the published Arc).
-    snap_cache: Mutex<Option<(u64, Arc<VaultSnapshot>)>>,
+export interface NoteEntry {
+  rel: string         // vault-relative, '/'-separated, always ends ".md" in some case
+  mtimeMs: number
 }
 ```
 
-**Lifetime rule, normative:** the returned `Arc` is IMMUTABLE; a mutation does NOT rebuild it and
-does NOT invalidate it eagerly — it only bumps `epoch`; the next call whose `epoch` differs
-REPLACES the cache entry, and the old `Arc` stays alive exactly as long as its last holder, so an
-in-flight search's paths can never dangle. Cost when cold: one pass over the arena, ~0.8 ms for
-5,000 notes and ~440 KB resident. Cost at rest if search was never used: ZERO. Dropped with the
-`Vault` on switch, before `malloc_trim`.
+**Lifetime rule, normative:** a snapshot is IMMUTABLE; a mutation does NOT rebuild it and does NOT
+invalidate it eagerly — it only bumps `epoch`; the next call whose `epoch` differs makes a new one,
+and the old one stays as it was for the search that holds it, so an in-flight search's paths can
+never change under it. Cost at rest if search was never used: ZERO. Dropped with the vault on switch.
 
 Consequences, all normative:
 
 - **`files` holds notes only.** Books (§0.55 E108) and attachments (§0.59 E112) are tree nodes but
-  are skipped by name (`is_md`, the same rule as command 8), so neither filename nor content
+  are skipped by name (`isMd`, the same rule as command 8), so neither filename nor content
   search ever sees one.
 - "Paths are reconstructed, never stored" **stands at rest** and for every non-search code path.
-- **A search job pins the `Arc` it started with for its whole life.** Files deleted mid-scan surface
+- **A search job keeps the snapshot it started with for its whole life.** Files deleted mid-scan surface
   as `skipped += 1`, never as an error; files created mid-scan appear on the next search.
 - **`FileGroup.id` is an index into `files`** — a files-only space, meaningless outside the snapshot
   it came from (§1.5). The frontend uses it as a DOM key and for `search_expand`'s bookkeeping only;
@@ -4158,18 +4136,18 @@ drop(old);                                   // watcher dropped -> thread joined
 
 **The search generation has exactly one writer (X15).** Normative:
 
-- **The frontend owns the number.** `generation` is a frontend-side monotonic `u64` starting at 1
+- **The frontend owns the number.** `generation` is a frontend-side counter starting at 1
   **per process**, incremented on every `search_start`, never reused, and passed back verbatim to
   `search_cancel`. The core never invents, bumps or reorders it; it stores the newest value it has
   been given and echoes it on every `SearchMsg`.
 - The frontend **discards any `SearchMsg` whose `gen` is not the generation of its current query.**
   This is the only staleness test that exists.
 - **A vault switch does not touch the counter.** It cancels every in-flight search through
-  `search_cancel_all()` — generation-independent, so it cannot collide with a number the frontend
+  `cancelAll()` — generation-independent, so it cannot collide with a number the frontend
   is about to issue. A cancelled job's last message is `{kind:'complete', cancelled:true}` on its
   own generation, which the frontend drops on the rule above.
-- A Rust-owned `AppState.search_generation` counter is STRUCK; the field is the last-seen-generation
-  record described here.
+- A counter owned by the core is STRUCK; the core's field is the last-seen-generation record
+  described here.
 
 Dropping a `Vault` joins the watcher thread, and the watcher thread takes the vault write lock, so
 "`*guard = None;` … never build-then-swap" is STRUCK and is a **deadlock**: take the `Vault` out
@@ -4187,35 +4165,37 @@ first, release the guard, then drop it.
 
 **Batching:** flush every **16 ms**, ≤8 groups or ≤6,000 serialised bytes per message, whichever
 comes first, snippets truncated to 2. With `MAX_FILES = 200` the whole result set costs ~25
-messages. `Complete` carries `order: Vec<u32>` and the frontend applies it with **one** DOM
+messages. `complete` carries `order`, a list of group ids, and the frontend applies it with **one** DOM
 reorder — do not build an insertion-sorted live list.
 
 ### 4.5 Search constants (normative)
 
-Every constant below matches `core/src/search.rs` exactly.
+The core's constants are in `search.ts`, `search-job.ts`, `search-file.ts` and `query.ts`
+(`core-ts/src/`); `search.test.ts` compares them with this list. The two `RERUN_` ones are the
+page's (`src/search.ts`). There is no constant for the filenames' 0 ms: nothing waits.
 
-```rust
-const SEARCH_THREADS: usize         = 4;        // spawned per query, no pool
-const MAX_TOKENS: usize             = 8;
-const MAX_FILES: usize              = 200;
-const MAX_TOTAL_MATCHES: usize      = 1_000;
-const MAX_SNIPPETS_PER_FILE: usize  = 8;
-const MAX_SNIPPETS_IPC: usize       = 2;
-const MAX_RANGES_PER_LINE: usize    = 8;
-const SNIPPET_WINDOW_CHARS: usize   = 260;
-const CHUNK: usize                  = 32;
-const HEAP_LIMIT_BYTES: usize       = 1 << 16;  // 64 KiB line buffer per Searcher
-const REGEX_SIZE_LIMIT: usize       = 1 << 20;
-const REGEX_DFA_SIZE_LIMIT: usize   = 1 << 20;
-const BATCH_FLUSH_MS: u64           = 16;
-const BATCH_MAX_GROUPS: usize       = 8;
-const BATCH_MAX_BYTES: usize        = 6_000;
-const MIN_CONTENT_QUERY_CHARS: usize= 2;
-const FILENAME_DEBOUNCE_MS: u64     = 0;
-const CONTENT_DEBOUNCE_MS: u64      = 90;
-const MAX_SCAN_BYTES: u64           = 8 * 1024 * 1024;  // == MAX_NOTE_BYTES; larger => name-only
-const RERUN_QUIET_MS: u64           = 400;      // after watcher quiet, silently re-run
-const RERUN_MIN_INTERVAL_MS: u64    = 2_000;
+```ts
+SEARCH_THREADS          = 4        // spawned per query, no pool
+MAX_TOKENS              = 8
+MAX_FILES               = 200
+MAX_TOTAL_MATCHES       = 1000
+MAX_FILENAME_HITS       = 20
+MAX_SNIPPETS_PER_FILE   = 8
+MAX_SNIPPETS_IPC        = 2
+MAX_RANGES_PER_LINE     = 8
+SNIPPET_WINDOW_CHARS    = 260
+CHUNK                   = 32
+MAX_LINE_BYTES          = 1 << 16  // a note with a line this long is skipped
+REGEX_SIZE_LIMIT        = 1 << 20
+REGEX_DFA_SIZE_LIMIT    = 1 << 20
+BATCH_FLUSH_MS          = 16
+BATCH_MAX_GROUPS        = 8
+BATCH_MAX_BYTES         = 6000
+MIN_CONTENT_QUERY_CHARS = 2
+CONTENT_DEBOUNCE_MS     = 90
+MAX_SCAN_BYTES          = 8 * 1024 * 1024  // == MAX_NOTE_BYTES; larger => name-only
+RERUN_QUIET_MS          = 400      // after watcher quiet, silently re-run
+RERUN_MIN_INTERVAL_MS   = 2000
 ```
 
 The search panel **replaces** the file tree in the sidebar; the two do not stack. **`Mod-Shift-F`
@@ -4559,23 +4539,20 @@ construct there, so the delimiters are not thematic breaks and the body is not t
 
 ### 5.6 macOS chrome (B10, M42)
 
-The window is built **`frame: false` + `titleBarStyle: 'hidden'` +
-`trafficLightPosition: { x: 19, y: 12 }`** — the values read out of Obsidian's own `main.js`
-(§0.17 E21, `electron-shell/app-main.mjs`). **`--macos-tl-inset: 88px`** on macOS reserves the
-traffic-light strip; it is **8px on Linux** (§0.5 E7), where the cluster is Cairn's own. Only in
-FULLSCREEN do the traffic lights leave the strip, which renders a 74px hole at its left; fullscreen
-is not in the feature list, but ⌃⌘F and the green button still reach it — accepted, §9 E4. The tao-fitted
-`20 / 17.5` and the `decorations` / `hiddenTitle` Tauri-era requirements do not apply to this
-shell.
+The window is built **`frame: false` + `titleBarStyle: 'hidden'` + `trafficLightPosition: { x: 19,
+y: 12 }`** — the values read out of Obsidian's own `main.js` (§0.17 E21,
+`electron-shell/app-main.mjs`). **`--macos-tl-inset: 88px`** on macOS reserves the traffic-light
+strip; it is **8px on Linux** (§0.5 E7), where the cluster is Cairn's own. Only in FULLSCREEN do the
+traffic lights leave the strip, which renders a 74px hole at its left; fullscreen is not in the
+feature list, but ⌃⌘F and the green button still reach it — accepted, §9 E4.
 
 ### 5.7 The drag region
 
 `.titlebar` carries **`-webkit-app-region: drag`**, and every interactive descendant takes
 **`no-drag`**, in `electron-shell/app-chrome.css`. That is Electron's own mechanism: the OS
-hit-tests the region itself, so unlike the attribute it replaced it does not depend on which element the
-pointer happens to hit. **`no-drag` must cover the tab, the window controls and every button**, or a
-click that should reach the app starts a window drag instead. The `data-tauri-drag-region`
-attributes still present in `src/index.html` are inert metadata and carry no behaviour.
+hit-tests the region itself, so it does not depend on which element the pointer happens to hit.
+**`no-drag` must cover the tab, the window controls and every button**, or a click that should reach
+the app starts a window drag instead.
 
 ### §5.8 — DELETED (Tauri/tao/GTK Linux chrome design notes; the live rule is the 39px strip and its right-flush control cluster — §0.5 E7, §9 E7).
 
@@ -4592,8 +4569,7 @@ window. Ground `--bg-secondary` (Oceanic `#252f3a`); the rule is `--bg-modifier-
 The 16px chevron box sits at content x **16..32** (8px bar padding + 8px switcher padding), and the
 label box's left is **40** (8 + 8 + 16 + 8, Obsidian's `--size-4-2` gap). **The measured ink band's
 vertical position is NOT asserted**: no model derives its centre, and it is dropped from the gate
-rather than encoded as a number nobody can derive. R1 (the code box's right inset) and R3
-(WebKitGTK's thumb behaviour) are deleted with the engines and derivations they were about.
+rather than encoded as a number nobody can derive.
 
 ### 5.11 The verification harness — `tools/verify-geometry.js`
 
@@ -4613,7 +4589,7 @@ stripping comments. A check records which of three rules admitted it: **`exact`*
 `dpr`, `tolerance`, `integerScale` and `viaDevicePx`, so a green run at a fractional scale can never
 be quoted as a green run at 1.
 
-**How a run is launched on this shell.** `./tools/run-g9-electron.sh` builds the addon and the
+**How a run is launched on this shell.** `./tools/run-g9-electron.sh` builds the core and the
 bundle and starts the shell with `CAIRN_PIXELTEST=1`; the shell seeds a hermetic temp `userData` and
 a fixture vault, forces the window to **1920 × 964** (the gate size, not the app's default — §5.5),
 does NOT maximize it, runs the probe in gate mode and prints the report as one JSON line, exiting 0
@@ -4663,9 +4639,8 @@ because comparing it to a constant would only compare Cairn to Cairn (§0.37 E84
   neither set, and a report from one is never quoted as a verdict — `gate` in the report is what
   keeps that distinction alive. A malformed value is IGNORED, not defaulted — silently substituting
   a geometry is how a measurement ends up describing a window nobody opened.
-- **The capture seams** are `CAIRN_CAPTURE`, `CAIRN_CAPTURE_DPR`, `CAIRN_CAPTURE_EVAL` and
-  `CAIRN_CAPTURE_CLICK` (one real `mousedown` before a capture, so an interactive state can be
-  photographed at all).
+- **The capture seams** are `CAIRN_CAPTURE` (the picture's path), `CAIRN_CAPTURE_DPR`,
+  `CAIRN_CAPTURE_EVAL` and `CAIRN_CAPTURE_SETTLE` (how long to wait before the picture, in ms).
 - **Window etiquette is void.** Launching a window is allowed; the only validity rule left is that a
   LOCKED SCREEN invalidates graphics and memory numbers: **refuse the run, do not disable the
   check.**
@@ -4789,10 +4764,9 @@ reaches the DOM as markup.** That is the app's one historical sink, the rule tha
 and the whole of what §6.1 still rules.
 
 **The Electron shell ships NO Content-Security-Policy at all** — there is no CSP meta tag and no
-session header in `src/` or `electron-shell/`. The Tauri CSP string and its
-`dangerousDisableAssetCspModification` workaround are deleted with that engine, and gate G-CSP has
-no subject on this shell. **Whether Electron should get a CSP is an open question for the
-user/security team, not something to invent here.**
+session header in `src/` or `electron-shell/`, and gate G-CSP has no subject on this shell.
+**Whether Electron should get a CSP is an open question for the user/security team, not something to
+invent here.**
 
 **This shell does confine what the page can READ, and that is not a CSP.** The page is served from
 `app://cairn` and `file:` is refused (§0.60 E113). That is an origin and a protocol handler, not a
@@ -4807,30 +4781,14 @@ the dev binary logs Electron's "Insecure Content-Security-Policy" warning once p
 
 ### 6.2 `Cargo.toml` and `[profile.release]`
 
-Two manifests, one workspace: **`core/Cargo.toml`** (the core) and **`core/napi/Cargo.toml`** (the
-addon), with `default-members = ["."]` so a bare `cargo test` in `core/` is the core's own suite.
-The core's `crate-type` is **`rlib` only** — Tauri's `staticlib`/`cdylib` mobile targets are gone —
-and the addon owns the `cdylib`.
+**The core has no manifest and no dependency of its own.** `core-ts/src/` imports Node's own modules
+and nothing else (the wire types come from `src/ipc.d.ts`, types only). `core-ts/tsconfig.json` is
+its type check: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, and
+`erasableSyntaxOnly`, so node runs the sources and the tests as they stand, with no build.
 
-**`core/Cargo.toml`:** `tokio` (**direct**, X8: the runtime is
-`new_multi_thread().worker_threads(2).max_blocking_threads(6)`, and the blocking count is
-load-bearing — the search coordinator holds one slot for a whole search; a transitive dependency
-cannot be configured), `serde` + `serde_json`, `notify` (`macos_fsevent`), `trash` (default features
-KEPT: `chrono` writes `.trashinfo`'s `DeletionDate`, without which Linux file managers cannot
-restore), `rfd` (`xdg-portal` — **unreachable from the Electron shell**, where `pick_vault` is
-Electron's own dialog, so it is currently dead), `percent-encoding` (the `x-path` decoding that no
-longer exists — likely dead), `libc` (unconditional; `malloc_trim` is cfg'd at the call site),
-`memchr`, `grep-searcher` / `grep-regex` / `grep-matcher`. **No `tauri`, no `objc2*`, no
-`webkit_flags.rs`** (deleted with the engine), **no `nucleo-matcher`** (§0.33 E79).
-
-**`core/napi/Cargo.toml`:** `cairn` with `default-features = false` (so `cargo tree -p cairn-napi`
-contains no `tauri` at any depth), `napi = { version = "3", features = ["napi9", "serde-json",
-"async"] }`, `napi-derive = 3`, `serde` / `serde_json`, `tokio`; build-dependency `napi-build = 2`.
-**`napi9` rather than `napi10`**: Electron 39 reports Node-API 10 and node 24 reports 10, so 9 is a
-strict subset both satisfy. The crate declares **no wire type** — every shape is
-`serde_json::to_value` over the structs §1.1's casing rule annotates, so a second schema cannot
-drift — and `async` is what turns an `async fn` into a JS Promise, with `module_init` handing napi
-THIS crate's runtime so there is exactly one in the process.
+**`electron-shell/build-core.mjs`** bundles it with esbuild into `electron-shell/core/` (git-ignored):
+`client.mjs` for the main process, `worker.mjs` for the core's thread and `search-worker.mjs` for a
+search thread — one file per thread, because each thread starts from its own file.
 
 `[profile.release]`: `opt-level = "s"` (decided by G4, the search budget, not by memory; `memchr` is
 pinned at 3), `lto = "fat"`, `codegen-units = 1`, **`panic = "unwind"` (NOT `abort`)**, `strip =
@@ -4924,9 +4882,12 @@ src/styles/explain.css   03  the explanation band, its two halves and comart's f
 src/styles/preview.css   03  the preview's one scroller, its PDF frame and banner (E112)
 src/styles/fonts/*.ttf   03  Lora, regular and italic, Cyreal's unchanged files — the only font files shipped (E109)
 src/styles/*             05  search.css; the rest are 01/03/04 by module
-core/src/*               02  fsops, tree, scan, watcher, search, prefs, note_frame, error, app
-core/napi/src/lib.rs     07  the binding layer — no logic, no wire types (§6.2)
-core/tests/*             02  vault_ops, dataloss, path_safety, search_int, frame_fixtures, …
+core-ts/src/client.ts    02  the core's half in the main process: the calls, the close handshake, dead disks (§8.5)
+core-ts/src/worker.ts    02  the core's thread: checks every argument, runs one command at a time
+core-ts/src/core.ts      02  the commands; owns the open vault, the watcher, the open note and the epoch
+core-ts/src/note-frame.ts 02 §2's frame and the CRLF/BOM round trip — THE ONLY COPY IN THE CORE
+core-ts/src/*            02  the rest of the core; docs/spec-02-backend.md says what each file does
+core-ts/tests/*          02  the core's tests, run by node with no build
 electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112)
 electron-shell/harness/*.mjs   07  the test probes, loaded only when a CAIRN_* harness variable asks; index.mjs is the table
 electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; the loopback rule and the ai-service origins; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
@@ -4935,25 +4896,33 @@ electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text, the cra
 electron-shell/menu.mjs       07  the application menu as data, for both systems (no reload roles); no electron import
 electron-shell/window-args.mjs 07  the window's size and the values main hands the preload; no electron import
 electron-shell/preload.cjs    07  the page bridge
-electron-shell/native.mjs     07  the addon loader and the value envelope
+electron-shell/native.mjs     07  the binding layer: the core loader, the command map, the value envelope — no logic
 electron-shell/shell-files.mjs 07  the one list of shell files the package ships
 electron-shell/build-app.mjs  07  the frontend build (§6.3)
-electron-shell/build-native.mjs 07  core/cairn.node, release by default
+electron-shell/build-core.mjs 07  bundles core-ts/ into electron-shell/core/ (§6.2)
 electron-shell/app-chrome.css 07  the drag region (§5.7)
 electron-shell/run-probe.mjs  07  one launch of the app for a suite that reads a probe
 electron-shell/cdp-drive.mjs  07  one launch for a suite that drives the page over DevTools
+electron-shell/have-display.mjs 07 the display predicate (§0.22.2)
+electron-shell/replace-file.mjs 07 publishes a built file by rename, never in place
 electron-shell/*.test.mjs     07  the real-engine suites; `ls electron-shell/*.test.mjs` is the
                                   list, so this table cannot fall behind it
 tools/verify-geometry.js      01  the G9 probe (§5.11)
+tools/run-g9-electron.sh      01  one G9 run (§5.11)
+tools/pixel-gate.mjs          06  two builds of Cairn, the same screens, zero different pixels
+tools/png.mjs                 06  a PNG reader and writer for the suites that look at a picture
+tools/gen-vault.sh            06  the fixture vaults: G3's 5,000 notes, G4's 10 MB
 tools/scroll-bench.mjs        06  the scroll bench (§5.12.6(d))
 tools/package-electron.mjs    07  the .deb / macOS package, no electron-builder
 tools/sign-macos.sh           07  the four-step ad-hoc signing order
+tools/cairn.entitlements      07  what lets the signed app launch at all (§0.22.1)
+tools/verify-electron-pin.mjs 07  gate G-PIN (§6.5)
+tools/verify-launcher.mjs     07  the flags of the packaged launcher
 tools/obsidian-live.mjs       06  the live-Obsidian instrument (§0.41)
 THIRD-PARTY-NOTICES.md        07  dependency notices
 ```
 
-`tools/measure-memory.sh`, `tools/gen-vault.sh` and their harnesses belong to the retired memory
-position and are not current tools. `path.rs` performs **no Unicode normalisation** — recorded as a
+The core performs **no Unicode normalisation** of a path (`core-ts/src/path.ts`) — recorded as a
 limitation, not an oversight.
 
 **Signing (NORMATIVE, and the permanent answer).** `codesign -s -` is the FINAL signature, not a
@@ -4969,30 +4938,27 @@ Gatekeeper dialog; `spctl`'s `rejected` verdict is expected forever. **The build
 reproducible** — the ad-hoc designated requirement is a bare `cdhash` — so every rebuild is a new
 code identity and **TCC Files-and-Folders grants are re-prompted after every rebuild**: a permanent,
 accepted property of the app, not a defect awaiting a certificate. **Packaging ships through the
-1.0.0 release** (`.github/workflows/release.yml`, manual dispatch from latest main);
+1.0.0 release** (`.github/workflows/release.yml`, on every push to `main`, §9 E5);
 day-to-day dev still runs from the checkout with `npm run electron:app`.
 
 ### 6.5 Acceptance gates (consolidated)
 
 **Every gate is the median of 5 runs with run 1 discarded**, at a 20 s footprint settle where memory
-is involved. The noise floors that set the margins: `phys_footprint` **±1.5 MB** (a real 0.44 MB
-arena showed up as a **−0.26 MB** process delta) and wall-clock timings **up to ±17% run to run**.
+is involved. Wall-clock timings move **up to ±17% run to run**.
 
 | # | Gate | Threshold |
 |---|---|---|
 | G1 | `size_of::<Node>() == 24` | compile-time assert |
 | G2 | Arena, 5,000-note fixture | ≤ 768 KiB (**measured 448 KiB**) |
-| G3 | Cold walk of the fixture | ≤ 50 ms (**measured 40 ms**) |
-| G4 | Full-text scan, 4 threads, 10 MB corpus | ≤ 65 ms (**median measured 48.9 ms**); the gate corpus is the 10 MB one, the 25 MB one is informational |
+| G3 | Cold walk of the fixture | ≤ 50 ms (**measured 20 ms**, node and Electron's node; `core-ts/tests/scan.test.ts`) |
+| G4 | Full-text scan, 4 threads, 10 MB corpus | ≤ 65 ms (**slowest query measured: 26 ms in node, 34 ms in Electron's node**); the gate corpus is the 10 MB one, the 25 MB one is informational. `core-ts/tests/search.test.ts`, only when `CAIRN_VAULT_10MB` names a vault made by `tools/gen-vault.sh` |
 | G7 | No `unwrap` / `expect` / `indexing_slicing` in the six modules named in §6.2 | 0 |
-| G8 | The vault holds only what the user put there: a whole session — create, write, rename, delete, a `state.json` flush, an external edit under a live watcher — leaves exactly the user's notes and folders; command 9 writes notes only; the preview writes nothing | 0 stray files and 0 temps, `state.json` outside the vault (§7.3 case 1; `dl_21`, `vault_ops.rs` `g8_a_whole_session_leaves_only_the_users_notes`); command 9 refuses a non-note on both branches (`app.rs` `read_note_and_write_note_refuse_an_attachment`, `native.test.mjs` command 30); the preview writes nothing (`electron-shell/preview.test.mjs` "the preview wrote nothing into the vault") |
+| G8 | The vault holds only what the user put there: a whole session — create, write, rename, delete, a `state.json` flush, an external edit under a live watcher — leaves exactly the user's notes and folders; command 9 writes notes only; the preview writes nothing | 0 stray files and 0 temps, `state.json` outside the vault (§7.3 case 1; `dataloss.test.ts` "a whole session leaves exactly the user's notes"); command 9 refuses a non-note on both branches (`core.test.ts` "a file that is no note is neither read nor written as one", `native.test.mjs` command 30); the preview writes nothing (`electron-shell/preview.test.mjs` "the preview wrote nothing into the vault") |
 | G9 | `./tools/run-g9-electron.sh` → `report.ok` | **0 failures, 0 skips**, both folded into `ok` (§5.11); evaluated only on a plain `--pixeltest` run at 1920 × 964, and quote it with its dpr |
 | G-RT | The §2.4 round-trip invariant, all 7 cases | byte-identical |
+| G-PIN | `npm run verify:electron-pin`: the declared version, the lockfile's, its hash and the installed binary | `electron` 39.8.3 with `Chrome/142.0.7444.265`, Obsidian's own build |
 
-**`cargo clippy --all-targets -- -D warnings` is clean.** It carried two rustc-1.95 lints until
-2026-09-23 (an `int_plus_one` in `core/tests/frame_fixtures.rs` and an orphaned doc comment in
-`core/src/prefs.rs`); both are fixed and all three invocations (`--lib`, `-p cairn-napi`,
-`--all-targets`) are quoted green.
+**`cargo clippy --all-targets -- -D warnings` is clean.**
 
 **Deleted gates, listed once so the numbers are not reassembled:** G5a / G5a′ / G5b / G5c / G5d /
 G5e (the memory position and the WebKit compositing census — G5a retired by user ruling, the rest
@@ -5018,7 +4984,7 @@ tooling. **G9 is not macOS-only any more**: it runs on Debian and on macOS.
    1  conflict check: if baseMtimeMs is present and disk mtime != it -> Conflict{diskMtimeMs}
    1b if create == false and the destination does not exist         -> NotFound       [B17]
    1c if create == true  and the destination DOES exist             -> AlreadyExists  [X16]
-   2  denormalise(text, flags) in RUST                                              [M51]
+   2  denormalise(text, flags) in the CORE                                          [M51]
    3  tmp = dir/".<name>.tmp-<pid>-<counter>"      (leading '.', same directory)
       — the ONE temp-name helper; every temp file in the app comes from it, §7.3 cases 1 and 10
    4  OpenOptions: write, create_new, mode 0o600
@@ -5031,11 +4997,10 @@ tooling. **G9 is not macOS-only any more**: it runs on Debian and on macOS.
    10 record the SelfWrite fingerprint BEFORE returning                              [§3.5]
    11 on any error after step 4: let _ = fs::remove_file(&tmp)
    ```
-   `baseMtimeMs` is `number | null` on the wire and the guarantees are carried by the argument
-   TYPES, not by headers: `Either<f64, Null>` refuses `undefined`, which is what a dropped field
-   arrives as. Rust exposes no umask getter and `libc::umask` is destructive, so step 7 uses a flat
-   `0o644` — what most editors do. Step 8b closes M66: without it the `sync_data` in step 6 is half
-   a durability guarantee, because on ext4 the rename is durable only when the journal commits.
+   `baseMtimeMs` is `number | null` on the wire, and the core's thread refuses `undefined`, which is
+   what a dropped field arrives as. Step 7 uses a flat `0o644` for a new note — what most editors
+   do. Step 8b closes M66: without it the flush in step 6 is half a durability guarantee, because on
+   ext4 the rename is durable only when the journal commits.
 3. **Nothing is ever silently overwritten and nothing is ever silently discarded.** Every path below
    resolves to one of: write, refuse-and-tell, or prompt. There is no fourth outcome.
 
@@ -5049,24 +5014,23 @@ idle-triggered, 5 s under sustained typing.** There is deliberately no journal o
 A crash of the page alone loses far less: the main process holds the unsaved text in memory and the
 reloaded page puts it back (§0.64 E117).
 
-On `VaultError::Conflict` the buffer stays dirty, **autosave stops for that note**, and a
+On a `conflict` the buffer stays dirty, **autosave stops for that note**, and a
 non-blocking bar offers *Keep mine* (re-write with `baseMtimeMs: null`) or *Reload from disk*.
 
 ### 7.3 The enumerated paths
 
 Each row states the **invariant** and the **test that proves it**. Every test listed is mandatory.
 
-**1 — Killed mid-save.**
-*Invariant:* the note on disk is always either the complete old content or the complete new content,
-never truncated, never torn, never a temp file left behind. *Mechanism:* temp + `sync_data` + rename
-in the same directory, so the rename is atomic with respect to readers **and** to power loss.
-*Test:* write in a loop while `SIGKILL`ing the process; after each kill assert the file hashes to
-either the old or the new content, and that the next vault open leaves **zero** `.tmp-` files.
-*Temp sweep, amended (M67):* the sweep unlinks a candidate on sight when the PID embedded in its
-name is not a live process (`kill(pid, 0)` → `ESRCH`); the one-hour mtime rule applies only to temps
-whose PID **is** live (another instance may be mid-write). The hour-only rule is STRUCK, because
-crash debris created minutes before the next launch survived it — and in a synced vault it would
-already have been replicated to every other device.
+**1 — Killed mid-save.** *Invariant:* the note on disk is always either the complete old content or
+the complete new content, never truncated, never torn, never a temp file left behind. *Mechanism:*
+temp + `fdatasync` + rename in the same directory, so the rename is atomic with respect to readers
+**and** to power loss. *Test:* write in a loop while `SIGKILL`ing the process; after each kill
+assert the file hashes to either the old or the new content, and that the next vault open leaves
+**zero** `.tmp-` files. *Temp sweep, amended (M67):* the sweep unlinks a candidate on sight when the
+PID embedded in its name is not a live process (`kill(pid, 0)` → `ESRCH`); the one-hour mtime rule
+applies only to temps whose PID **is** live (another instance may be mid-write). The hour-only rule
+is STRUCK, because crash debris created minutes before the next launch survived it — and in a synced
+vault it would already have been replicated to every other device.
 
 **2 — Quit / window close with a dirty buffer.**
 *Invariant:* no quit discards unsaved text without either writing it or telling the user exactly what
@@ -5087,19 +5051,18 @@ test builds, ⌘Q, assert the app exits at ~2 s and logs the discard.
               (Cancel is the default and is focused)
 3  if "Save and delete": await flushNow(); on reject, ABORT the delete and show the error
 4  clear dirty; clear the frontend's activePath
-5  invoke delete_entry(path)      -> the core clears AppState.open_note under the write lock (M54)
+5  invoke delete_entry(path)      -> the core clears its open note in the same command (M54)
 6  view.setState(EditorState.create({ doc: '', extensions }))   -> the pane is EMPTY
 ```
 Step 1 before step 5 is what makes the race unwinnable; `create: false` (§7.1 rule 1) is what makes
 it unwinnable even if step 1 were skipped. The editor closes to an empty state — a `(deleted)` tab
 marker is STRUCK, because two divergent copies of a note the user believes deleted is the worst
-outcome in this document.
-*Test:* type into `Misc.md`, delete it, wait 6 s (past both timers); assert the file does **not**
-reappear, assert the user was prompted before the buffer was dropped, assert the Trash holds the
-pre-edit copy and nothing holds a post-edit copy. The last clause is not reachable from a test and
-that is a measured fact: a fixture note's trash destination *is* the user's own Trash. What is
-asserted instead is which bytes are in the file at the instant `delete_entry` is called, on all
-three branches (`dl_25`), and that a **refused** trash leaves the note in the vault (`dl_27`).
+outcome in this document. *Test:* type into `Misc.md`, delete it, wait 6 s (past both timers);
+assert the file does **not** reappear, assert the user was prompted before the buffer was dropped,
+assert the Trash holds the pre-edit copy and nothing holds a post-edit copy. On Linux the core's
+tests give it a Trash of its own (`XDG_DATA_HOME` in the temp folder) and read what is in it, on all
+three branches ("what goes to the trash is what the button said"). A **refused** trash leaves the
+note in the vault ("a refused trash keeps the note, and an accepted one holds it").
 
 **Two normative additions the original spec did not name** (Z5), both in `editor.ts`'s
 `guardDeleteOfOpenNote()`: a **resolved flush is not proof of a write** (the write path resolves
@@ -5114,40 +5077,35 @@ a labelling imprecision that errs toward keeping the user's text. Owners: the mo
 (`src/modal.ts`); steps 1–4 are **03** (`src/editor.ts`, one exported async function); steps 5–6 are
 **01** (`src/entry-flows.ts`'s `deleteFlow()`, which performs no delete on `'abort'`).
 
-**4 — The open note is renamed (in-app).**
-*Invariant:* external-change detection keeps working, and the editor's `baseMtimeMs` stays valid.
-*Mechanism:* `rename_entry` updates `AppState.open_note` under the write lock when the renamed node
-**is, or is an ancestor of,** the open note (M54); the frontend updates its `activePath` and the tab
-label from `RenameResult.path`. Without it, `open_note` points at a path that no longer exists,
-`nc://note-external-change` never fires again, and the editor shows stale text forever.
-*Test:* rename the open note, edit the file from a shell, assert **exactly one**
-`nc://note-external-change`.
+**4 — The open note is renamed (in-app).** *Invariant:* external-change detection keeps working, and
+the editor's `baseMtimeMs` stays valid. *Mechanism:* `rename_entry` updates the core's open note in
+the same command when the renamed node **is, or is an ancestor of,** the open note (M54); the
+frontend updates its `activePath` and the tab label from `RenameResult.path`. Without it, the open
+note is a path that no longer exists, `nc://note-external-change` never fires again, and the editor
+shows stale text forever. *Test:* rename the open note, edit the file from a shell, assert **exactly
+one** `nc://note-external-change`.
 
-**5 — The open note is renamed or moved externally.**
-*Invariant:* the buffer is never written to a path the user did not mean. *Mechanism:* the watcher
-rescans the directory and emits `nc://tree-changed`; the frontend's `activePath` no longer resolves.
-The editor **stops autosave**, marks the buffer read-only, and shows the bar
-`This note was renamed or removed outside the app. [ Save as… ] [ Discard ]`. It does **not**
-silently follow the rename — rename pairing is unreliable and following a mis-paired rename writes
-the buffer into the wrong file.
-*Save as…, specified (X16):* this button **is** the app's Save-As and the only producer of
-`create: true`. It opens the same inline name editor as a rename, defaulted to the note's old
-basename, rooted at the old parent folder. On commit it calls
-`writeNote(newPath, text, flags, baseMtimeMs: null, create: true)`; an existing destination comes
-back `alreadyExists` and the editor stays open. On success the frontend adopts `newPath` as
-`activePath`, updates the tab label and the inline title, clears the bar, and resumes autosave
-against the new path with the receipt's `mtimeMs` as the new base. `[ Discard ]` drops the buffer to
-the empty state and writes nothing, ever.
-*Test:* `mv Misc.md Other.md` from a shell with a dirty buffer; assert no write to either path and
-that the bar appears. Then `Save as…` into a fresh name and assert exactly one write, with
-`create: true`, to that name; repeat into an existing name and assert `alreadyExists` and **zero**
-writes.
+**5 — The open note is renamed or moved externally.** *Invariant:* the buffer is never written to a
+path the user did not mean. *Mechanism:* the watcher reads the tree again and emits
+`nc://tree-changed`; the frontend's `activePath` no longer resolves. The editor **stops autosave**,
+marks the buffer read-only, and shows the bar `This note was renamed or removed outside the app. [
+Save as… ] [ Discard ]`. It does **not** silently follow the rename — rename pairing is unreliable
+and following a mis-paired rename writes the buffer into the wrong file. *Save as…, specified
+(X16):* this button **is** the app's Save-As and the only producer of `create: true`. It opens the
+same inline name editor as a rename, defaulted to the note's old basename, rooted at the old parent
+folder. On commit it calls `writeNote(newPath, text, flags, baseMtimeMs: null, create: true)`; an
+existing destination comes back `alreadyExists` and the editor stays open. On success the frontend
+adopts `newPath` as `activePath`, updates the tab label and the inline title, clears the bar, and
+resumes autosave against the new path with the receipt's `mtimeMs` as the new base. `[ Discard ]`
+drops the buffer to the empty state and writes nothing, ever. *Test:* `mv Misc.md Other.md` from a
+shell with a dirty buffer; assert no write to either path and that the bar appears. Then `Save as…`
+into a fresh name and assert exactly one write, with `create: true`, to that name; repeat into an
+existing name and assert `alreadyExists` and **zero** writes.
 
-**6 — A folder is deleted while a note inside it is open.**
-*Invariant:* identical to case 5 — the containing folder's disappearance is a coarser version of the
-note disappearing. `delete_entry` on a folder clears `AppState.open_note` if the open note is a
-descendant. *Test:* open `A/B/n.md`, delete `A` in-app with a dirty buffer; assert the prompt from
-case 3 fires and nothing under `A` is recreated.
+**6 — A folder is deleted while a note inside it is open.** *Invariant:* identical to case 5 — the
+containing folder's disappearance is a coarser version of the note disappearing. `delete_entry` on a
+folder clears the core's open note if that note is a descendant. *Test:* open `A/B/n.md`, delete `A`
+in-app with a dirty buffer; assert the prompt from case 3 fires and nothing under `A` is recreated.
 
 **7 — Concurrent edit from another application.**
 *Invariant:* an edit made elsewhere is never silently clobbered. *Mechanism:* the `baseMtimeMs`
@@ -5181,19 +5139,19 @@ RE-OPEN: switch to another vault and back, or restart.
 *Test:* run the write-loop from case 1 inside a directory that a second process is concurrently
 `rsync`ing; assert no `.tmp-` file survives and no note is truncated.
 
-**10 — Case-insensitive APFS vs case-sensitive Linux.**
-*Invariant:* a case-only rename never destroys the file, and a name that collides only by case is
-refused rather than silently merged. *Mechanism:* on rename, if the destination exists **and**
-`same_file(src, dst)` (compare `dev`+`ino`), it is a case-only rename: perform it as
-`old → dir/".<name>.tmp-<pid>-<counter>" → new` in the same directory, restoring `old` if the second
-step fails. **The intermediate name comes from the same temp-name helper as §7.1 rule 2 step 3** so
-it is invisible to the scanner (§3.6 skips dotfiles), swept by the PID-aware crash sweep, and legal
-for G8. Otherwise `AlreadyExists`. Collision detection is **case-insensitive on macOS, byte-exact on
-Linux**, matching the filesystem the write will actually hit. **The frontend never auto-renames a
-user-typed name** — silently turning `Ideas` into `Ideas 1` is how people lose track of notes;
-auto-numbering happens only for the system-generated `Untitled`. *Test:* on APFS, `notes.md` →
-`Notes.md` succeeds and the file still exists with its content intact; a second file `NOTES.md`
-created from a shell then renamed to `Notes.md` is refused.
+**10 — Case-insensitive APFS vs case-sensitive Linux.** *Invariant:* a case-only rename never
+destroys the file, and a name that collides only by case is refused rather than silently merged.
+*Mechanism:* on rename, if the destination exists **and** they are the same file (compare
+`dev`+`ino`), it is a case-only rename: perform it as `old → dir/".<name>.tmp-<pid>-<counter>" →
+new` in the same directory, restoring `old` if the second step fails. **The intermediate name comes
+from the same temp-name helper as §7.1 rule 2 step 3** so it is invisible to the scanner (§3.6 skips
+dotfiles), swept by the PID-aware crash sweep, and legal for G8. Otherwise `AlreadyExists`.
+Collision detection is **case-insensitive on macOS, byte-exact on Linux**, matching the filesystem
+the write will actually hit. **The frontend never auto-renames a user-typed name** — silently
+turning `Ideas` into `Ideas 1` is how people lose track of notes; auto-numbering happens only for
+the system-generated `Untitled`. *Test:* on APFS, `notes.md` → `Notes.md` succeeds and the file
+still exists with its content intact; a second file `NOTES.md` created from a shell then renamed to
+`Notes.md` is refused.
 
 **11 — Filename characters legal on one OS and not the other.**
 *Invariant:* this app never creates a file that another machine holding the same vault cannot check
@@ -5201,31 +5159,30 @@ out. *Mechanism (M52) — two different functions, because they answer two diffe
 
 | Function | Applied to | Rule |
 |---|---|---|
-| `validate_name` | **creation and rename targets only** | rejects `\ / : * ? " < > \|` and U+0000–U+001F; empty or whitespace-only; `.` or `..`; leading/trailing space; trailing `.`; the Windows device names `CON PRN AUX NUL COM1..9 LPT1..9` with or without an extension; longer than 255 UTF-8 bytes. Deliberately stricter than either OS's minimum, because vaults get synced onto Windows. |
-| `validate_rel_for_lookup` | **every path arriving over IPC for resolution** | rejects **only**: NUL, a leading or trailing `/`, any empty component, any `.` or `..` component, more than 255 components. |
+| `validateName` | **creation and rename targets only** | rejects `\ / : * ? " < > \|` and U+0000–U+001F; empty or whitespace-only; `.` or `..`; leading/trailing space; trailing `.`; the Windows device names `CON PRN AUX NUL COM1..9 LPT1..9` with or without an extension; longer than 255 UTF-8 bytes. Deliberately stricter than either OS's minimum, because vaults get synced onto Windows. |
+| `validateRelForLookup` | **every path arriving over IPC for resolution** | rejects **only**: NUL, a leading or trailing `/`, any empty component, any `.` or `..` component, more than 255 components. |
 
-A single `validate_rel` requiring every component of a *lookup* path to pass `validate_name` is
+A single function requiring every component of a *lookup* path to pass `validateName` is
 STRUCK: it made legitimate notes **visible but permanently unopenable** — a directory named
 `Archive ` or `v1.` is legal on ext4 and reachable through a sync client, and every
 `read_note`/`rename_entry`/`delete_entry` through it would be rejected before resolution ran. The
-traversal guarantee comes from `resolve()` walking the arena, not from character rules.
+traversal guarantee comes from `resolve()` walking the scanned tree, not from character rules.
 Live enforcement in the rename/create editor is a `beforeinput` handler that drops rejected
 characters before they land, flashing `.bad` for 200 ms; the name-level rules run at commit and the
 editor **stays open** on failure. Nothing is silently accepted-then-rejected.
 *Test:* create `Archive ` and `v1.` from a shell inside the vault, then open, rename and delete a
 note inside each through the app; all three succeed.
 
-**12 — Symlink loops.**
-*Invariant:* the walk terminates, and no path in the arena escapes the vault root. *Mechanism:*
-`DirEntry::file_type()` on Unix reads `d_type` and does **not** follow, so a symlinked directory
-reports `is_symlink() == true` and `is_dir() == false` and is skipped at walk time. Loops are
-structurally impossible, and every absolute path the process touches is `root_path` plus a chain of
-names read from `read_dir` inside the vault, none of which is `..` and none of which is a symlink.
-`fs::canonicalize` is deliberately **not** used as a check — it is a syscall per validation and a
-TOCTOU race; the arena is the check and it does not race because it is under a lock.
-*Accepted limitation:* symlinks are skipped **entirely**, so a vault that stitches in an external
-folder shows it as absent with no error.
-*Test:* `ln -s .. loop` inside the vault; assert the walk completes, the tree has no `loop` row, and
+**12 — Symlink loops.** *Invariant:* the walk terminates, and no path in the tree escapes the vault
+root. *Mechanism:* the walk looks at each entry with `lstat`, which does **not** follow, so a
+symlinked directory is a symlink and no folder, and is skipped at walk time. Loops are structurally
+impossible, and every absolute path the core touches is the root plus a chain of names read from
+folders inside the vault, none of which is `..` and none of which is a symlink. `realpath` is
+deliberately **not** used as a check — it is a system call per validation and a race between the
+check and the use; the tree is the check. (A name that is swapped for a link after the walk is
+KNOWN-ISSUES X-16.) *Accepted limitation:* symlinks are skipped **entirely**, so a vault that
+stitches in an external folder shows it as absent with no error. *Test:* `ln -s .. loop` inside the
+vault; assert the walk completes, the tree has no `loop` row, and
 `read_note("loop/../../etc/passwd")` returns `invalidPath` with nothing outside the root opened
 (verified at the syscall level).
 
@@ -5234,49 +5191,44 @@ folder shows it as absent with no error.
 `read_note("/etc/passwd")`, `rename_entry("a.md", "../b.md")`, `create_note("", "../x")` → all
 `invalidPath` / `invalidName`, verified at the syscall level.
 
-**14 — A note that is not valid UTF-8.**
-*Invariant:* the file's bytes are never destroyed by a lossy round trip. *Mechanism:* `read_note`
-validates with `std::str::from_utf8` and returns `NotUtf8` — **never** `from_utf8_lossy`, because a
-lossy decode followed by an autosave permanently rewrites the file. A read-only lossy-preview
-fallback is STRUCK: it is one bug away from exactly that outcome, and the banner it proposes
-protects nothing that refusing does not. *Test:* T2.6.
+**14 — A note that is not valid UTF-8.** *Invariant:* the file's bytes are never destroyed by a
+lossy round trip. *Mechanism:* `read_note` validates the bytes (`isUtf8`) and returns `notUtf8` —
+**never** a lossy decode, because a lossy decode followed by an autosave permanently rewrites the
+file. A read-only lossy-preview fallback is STRUCK: it is one bug away from exactly that outcome,
+and the banner it proposes protects nothing that refusing does not. *Test:* T2.6.
 
-**15 — A note larger than the cap (M27).**
-*Invariant:* the memory position is not blown by one pathological file. **`MAX_NOTE_BYTES = 8 MiB`**,
-and `read_note` returns `TooLarge { path, bytes, limit }`. A 32 MB guard is STRUCK — with the
-measured headroom of the day, a 32 MB rope plus a height map is exactly where the position dies, and
-a 32 MB note is ~35 MB of JS heap. The UI copy:
+**15 — A note larger than the cap (M27).** *Invariant:* the memory position is not blown by one
+pathological file. **`MAX_NOTE_BYTES = 8 MiB`**, and `read_note` returns `tooLarge { path, bytes,
+limit }`. A 32 MB guard is STRUCK — with the measured headroom of the day, a 32 MB rope plus a
+height map is exactly where the position dies, and a 32 MB note is ~35 MB of JS heap. The UI copy:
 `This note is 47 MB — too large to open (the limit is 8 MB).` There is no truncated preview and no
 read-only fallback — a truncated view the user might edit is a data-loss path, not a feature.
 
-**16 — Watcher exhaustion / degradation.**
-*Invariant:* the user is never left believing the tree is live when it is not. *Mechanism (§0.12
-E14):* `notify::ErrorKind::MaxFilesWatch` → `nc://watch-degraded { reason: "watch-limit" }`, which
-draws the **`.watch-degraded` banner** — a 48px two-line bar in the §3.3 slot, `role="alert"`,
-ranked below `.vault-lost` and above `.cap-banner`, carrying one `.chrome-btn` labelled **`Refresh`**
-bound to `rescan_all()`. It is cleared from `applyVaultInfo` when `VaultInfo.watching` comes back
-true; a rescan that failed to restart the watcher leaves the bar up. There is no `PollWatcher`
-fallback — polling 5,000 files every 30 s is exactly the background cost this product exists to
-avoid.
-**The button's LABEL is normative, not cosmetic.** Both Rust hint strings — `watcher.rs`'s
-`degrade_hint` and `app.rs`'s `emit_degraded` — end *"Use Refresh to pick up changes."*, and that
-sentence is shown in this bar's own tooltip. Rename the button and the copy becomes a lie.
-*Test (via injection on both platforms):* a `#[cfg(test)]`-only injection point makes `Watcher::new`
-return `ErrorKind::MaxFilesWatch`; open the fixture vault and assert exactly one
-`nc://watch-degraded`, a `.watch-degraded` bar whose line names the reason, whose tooltip carries
-Rust's hint and whose only `.chrome-btn` reads `Refresh`, a tree that still paints, and that
-`rescan_all()` from **that button** still refreshes it.
+**16 — Watcher exhaustion / degradation.** *Invariant:* the user is never left believing the tree is
+live when it is not. *Mechanism (§0.12 E14):* `ENOSPC` or `EMFILE` from a watch →
+`nc://watch-degraded { reason: "watch-limit" }`, any other error → `"watch-error"`, which draws the
+**`.watch-degraded` banner** — a 48px two-line bar in the §3.3 slot, `role="alert"`, ranked below
+`.vault-lost` and above `.cap-banner`, carrying one `.chrome-btn` labelled **`Refresh`** bound to
+`rescan_all()`. It is cleared from `applyVaultInfo` when `VaultInfo.watching` comes back true; a
+rescan that failed to restart the watcher leaves the bar up. There is no polling fallback — polling
+5,000 files every 30 s is exactly the background cost this product exists to avoid. **The button's
+LABEL is normative, not cosmetic.** Both hint strings of the core (`degradeHint` in
+`core-ts/src/watcher.ts`) end *"Use Refresh to pick up changes."*, and that sentence is shown in
+this bar's own tooltip. Rename the button and the copy becomes a lie. *Test (via injection on both
+platforms):* a test seam in `watcher.ts` makes a watch fail with `ENOSPC`; open the fixture vault
+and assert exactly one `nc://watch-degraded`, a `.watch-degraded` bar whose line names the reason,
+whose tooltip carries the core's hint and whose only `.chrome-btn` reads `Refresh`, a tree that
+still paints, and that `rescan_all()` from **that button** still refreshes it.
 
-**17 — Drag-to-move (command 24, user feature).**
-*Invariant:* a drop moves the entry and never refuses on collision, and it cannot move a folder into
-itself. *Mechanism:* Obsidian's file-explorer drop, transcribed — a move is a rename with
-`getAvailablePath` uniquification, so the returned path is the FINAL one (`Foo 1.md`), adopted never
-recomputed, exactly like `rename_entry`'s. The backend refuses a folder into itself or a descendant
-with `invalidPath`, and a move onto the existing parent is a no-op. Moving the **open note**, or an
-ancestor of it, updates `AppState.open_note` and the frontend's `activePath` exactly as case 4 does.
-*Test:* drop a note onto a folder with a name collision; assert one write, the final uniquified path,
-and that the original is gone. Drop a folder onto its own child; assert `invalidPath` and nothing
-moved.
+**17 — Drag-to-move (command 24, user feature).** *Invariant:* a drop moves the entry and never
+refuses on collision, and it cannot move a folder into itself. *Mechanism:* Obsidian's file-explorer
+drop, transcribed — a move is a rename with `getAvailablePath` uniquification, so the returned path
+is the FINAL one (`Foo 1.md`), adopted never recomputed, exactly like `rename_entry`'s. The core
+refuses a folder into itself or a descendant with `invalidPath`, and a move onto the existing parent
+is a no-op. Moving the **open note**, or an ancestor of it, updates the core's open note and the
+frontend's `activePath` exactly as case 4 does. *Test:* drop a note onto a folder with a name
+collision; assert one write, the final uniquified path, and that the original is gone. Drop a folder
+onto its own child; assert `invalidPath` and nothing moved.
 
 **18 — Secret notes and secret-entry deletion (user feature).**
 *Invariant:* a secret file's bytes never surface as content search hits, and a secret entry's delete
@@ -5328,9 +5280,11 @@ from it: the app is no longer an Apple-Event sender, so the key it lacked is a k
 **Regression guard, normative:** `dl_27` MUST keep asserting that `permanent: false` spawns **no**
 subprocess and that a refused trash leaves the note in the vault, byte-unchanged (`NSCocoaErrorDomain`
 513 via a `0555` parent). A silent fallback to `DeleteMethod::Finder` reintroduces all four
-consequences above and is invisible in every other test. **The Freedesktop case on Linux has no
-test** — the backend there is the crate default, which is not `NsFileManager` — and that gap is
-recorded rather than papered over.
+consequences above and is invisible in every other test. On Linux the core has a
+trash of its own (`core-ts/src/trash.ts`, the freedesktop Trash specification 1.0): the home trash, or
+`.Trash/<uid>` or `.Trash-<uid>` at the top of the disk the note is on, with the record written first.
+It starts no program. Its refusals are tested ("a refused trash leaves nothing in the trash either",
+`dataloss.test.ts`; `trash.test.ts`).
 
 ### 7.4 The tab strip (M56)
 
@@ -5355,7 +5309,7 @@ is the difference between "no vault configured" and "a walk is in flight". **`{s
 the shell and nothing else** — §0.44 E89 deleted the first-run `Open folder as vault…` panel, and
 the route to open one is the vault bar's own switcher, which is drawn in every state.
 
-**A normal launch reopens the last vault `state.json` recorded**, through the addon's
+**A normal launch reopens the last vault `state.json` recorded**, through the core's
 `startupOpen()` — not a §1.3 command. A hermetic run with a fresh state directory has no `last_note`
 or `vault`, so nothing is open at boot and the shell renders.
 
@@ -5369,8 +5323,7 @@ block on the vault walk.
 
 Location: `<appData>/com.cairn.app/state.json` — `~/Library/Application Support/com.cairn.app/` on
 macOS, `~/.config/com.cairn.app/` on Linux. Never inside the vault, and nothing in the code
-hardcodes either path (the shell resolves it from the identifier, §9 E1). There is no SHA-256, no
-second file and no `dirs` crate.
+hardcodes either path (the shell resolves it from the identifier, §9 E1). There is no second file.
 
 The schema is **per-vault keyed**, because a flat one holds exactly one vault's
 `expanded`/`last_note` and switching A→B→A would lose A's expansion:
@@ -5380,8 +5333,7 @@ The schema is **per-vault keyed**, because a flat one holds exactly one vault's
   "v": 1,
   "vault": "/Users/me/Notes",                    // the last-open vault, or absent
   "recents": ["/Users/me/Notes", "/Users/me/Work"],   // max 8, MRU, deduplicated by canonical path
-  "win": { "w": 1000, "h": 700, "x": 0, "y": 0, "max": false },   // global, not per-vault
-  "sidebar_w": 412,                              // GLOBAL, beside `win`; absent = never resized
+  "sidebar_w": 412,                              // GLOBAL, not per-vault; absent = never resized
   "explain_h": 320,                              // §0.56 E109; GLOBAL; absent = never resized; 140..4000
   "vaults": {
     "/Users/me/Notes": {
@@ -5399,26 +5351,26 @@ The schema is **per-vault keyed**, because a flat one holds exactly one vault's
 
 `expanded` is capped at **2,000** — 500 is too small for a real vault (it silently loses expansion a
 heavy user notices) and 4,096 is a 250 KB prefs file; 2,000 paths is ~60 KB. **Missing vaults are
-pruned on launch** (`prune_missing_vaults`): a recents entry whose folder is gone does not survive
-the next start, so the popover's `(missing)` row only ever describes a deletion that happened while
-the app was running.
+pruned on launch** (`pruneMissingVaults` in `core.ts`): a recents entry whose folder is certainly
+gone does not survive the next start (one on a disk that does not answer is kept), so the popover's
+`(missing)` row only ever describes a deletion that happened while the app was running.
 
-`sidebar_w` is **GLOBAL, beside `win`, not per-vault** — it is a property of the window the user
+`sidebar_w` is **GLOBAL, not per-vault** — it is a property of the window the user
 arranged, not of the notes in it, which is also why it is applied ABOVE the per-vault early return:
-a resize with no vault open still persists. It is an `Option`, and absence means **"never resized"**,
+a resize with no vault open still persists. It is optional, and absence means **"never resized"**,
 so a fresh install serialises no width and the page keeps the 412 default. The core bounds a stored
 value to `[120, 4000]` on both apply and load — a hand-edited file cannot ship a 0px sidebar — and
 deliberately does **not** clamp against the window, which only the page knows the width of.
 
 `explain_h` (§0.56 E109, the reader's explanation band height) follows `sidebar_w` in every
-respect: GLOBAL, applied above the per-vault early return, an `Option` whose absence means "never
+respect: GLOBAL, applied above the per-vault early return, optional, and its absence means "never
 resized" (the band opens at 320), and never clamped against the window. Its band is `[140, 4000]`:
 a value outside it is refused on apply, so the stored height stays, and dropped on load.
 `window-args.mjs` repeats that band when it reads the raw file for `additionalArguments`, and a test
 pins the two copies together.
 
 `bookmarks` is keyed by the vault-relative `.epub` path (§0.55 E108), capped at **500**, and
-omitted when empty so a fresh file keeps its old bytes. Rust clamps `offset`/`progress` to `0..1`,
+omitted when empty so a fresh file keeps its old bytes. The core clamps `offset`/`progress` to `0..1`,
 drops a malformed entry alone, and never lets a hand-edited file carry a path or href past its
 sanity bound. An in-app rename/move re-keys the frontend's map in the same transaction.
 
@@ -5438,25 +5390,24 @@ the next launch.
 was fully wired while `VaultInfo` carried neither field, so `main.ts`'s `applyVault()` reset both on
 every vault open.
 
-**Ruling: `VaultInfo` carries them. There is no command 21.** Every consumer of this data already
-awaits a `VaultInfo` (from `open_vault`, `current_vault`, `rescan_all`, and again off
+**Ruling: `VaultInfo` carries them. There is no separate command for it.** Every consumer of this
+data already awaits a `VaultInfo` (from `open_vault`, `current_vault`, `rescan_all`, and again off
 `nc://vault-opened`), so a separate `get_ui_state` call would be one more round trip, one more await
 on the boot path, and a second chance for the two answers to disagree.
 
-- `core/src/vault.rs`: `VaultInfo` gains `expanded: Vec<String>` (folders only, already truncated to
-  2,000) and `scroll_top: f64` (finite, ≥ 0), and `vault::info(…)` takes both as parameters — they
-  come from `prefs.rs`, not the arena, exactly as `last_note` already does.
-- `core/src/prefs.rs`: one reader, so the three call sites do not re-derive it —
-  `PrefsStore::view_state(root) -> (Vec<String>, f64)`, returning `(vec![], 0.0)` for an unknown
-  vault, already sanitised.
+- `core-ts/src/vault.ts`: `vaultInfo(…)` takes `expanded` (folders only, already truncated to 2,000)
+  and `scrollTop` (finite, ≥ 0) as parameters — they come from `prefs.ts`, not the tree, exactly as
+  `lastNote` does.
+- `core-ts/src/prefs.ts`: one reader, `PrefsStore.viewState(root)`, which gives an empty list and 0 for
+  an unknown vault, already sanitised.
 - `src/ipc.d.ts` and `src/main.ts`: the fields, and `applyVault()` passes them to
   `setExpanded` / `setScrollTop` instead of the empty defaults.
 
-**The key must be one spelling.** `view_state`'s `root` is the same string as `VaultInfo.root` and
+**The key must be one spelling.** `viewState`'s `root` is the same string as `VaultInfo.root` and
 the same string `save_ui_state` writes under; a key differing by one character makes the whole read
-path silently inert. **Tests (mandatory):** Rust — `view_state` returns the defaults for an unknown
+path silently inert. **Tests (mandatory):** core — `viewState` returns the defaults for an unknown
 vault, exactly what `save_ui_state` wrote for a known one, `expanded` truncated at 2,000 and
-`scroll_top` `0.0` for a persisted `NaN`/negative; frontend — both are applied **only when
+`scroll_top` 0 for a persisted `NaN`/negative; frontend — both are applied **only when
 `switched` is true** (never on a rescan of the vault already applied, which would stomp every folder
 the user has expanded since), in the order `setExpanded` → `await refreshTree()` → `setScrollTop`,
 because `setScrollTop` clamps to live content.
@@ -5466,8 +5417,8 @@ because `setScrollTop` clamps to live content.
 **THE MEMORY POSITION IS NOT GATED.** G5a and the whole memory thesis were retired by user ruling
 (*"Fuck memory efficiency. We'll optimize later."*), and §8.1–§8.4's numbers were five-process
 Tauri/WKWebView measurements of a stack that no longer exists. **The measurements are not
-withdrawn** — the measured **~15 B of `phys_footprint` per byte of minified JS** and the arena's
-**448 KiB** stand as measurements — but nothing enforces them. **Optimisation is deferred, not abandoned:
+withdrawn** — the measured **~15 B of `phys_footprint` per byte of minified JS** stands as a
+measurement — but nothing enforces them. **Optimisation is deferred, not abandoned:
 re-measure on Electron before designing around any number that stood here.** The section numbers
 below are kept as tombstones because code cites them.
 
@@ -5506,9 +5457,8 @@ standing user constraint; E6 and E7 are user decisions about Debian.
 
 ### E1 — Product name and bundle identifier
 
-**`productName: "Cairn"`, `identifier: "com.cairn.app"`, crate `cairn` / `cairn_lib`.** The bundle
-identifier decides the config directory (§7.6) and the ad-hoc signature's `Identifier`. Every earlier
-placeholder is dead.
+**`productName: "Cairn"`, `identifier: "com.cairn.app"`.** The bundle identifier decides the config
+directory (§7.6) and the ad-hoc signature's `Identifier`. Every earlier placeholder is dead.
 
 **The identifier that stood here before named the user's EMPLOYER** — inferred by an agent from a
 home-directory account name and frozen into a reverse-DNS name as though it were the vendor. Nobody
@@ -5576,9 +5526,8 @@ Cairn is developed and used on a Debian 13 (trixie) box (GNOME on Wayland). A lo
 installed on the user's own machine is E5's *"installs it on devices they own"* verbatim, not
 distribution: `npm run package:deb` builds it with no electron-builder. **There is no Linux memory,
 graphics or geometry number anywhere in this document, and none may be quoted until one is
-measured — but G9 DOES run on Debian and its verdict is taken there.** One gap is recorded rather
-than hidden: **the Freedesktop trash-refusal case has no test** — the trash backend on Linux is the
-crate default, not `NsFileManager`, and `dl_27` is macOS-only.
+measured — but G9 DOES run on Debian and its verdict is taken there.** The Linux trash and its
+refusals are tested (§7.3.1).
 
 ### E7 — The Linux title bar — **SETTLED, and it is measured**
 
@@ -5602,7 +5551,7 @@ TOTP row** — there is no `Copy` button (§0.46.6).
 
 ## 10. What an implementation agent does with this document
 
-1. **Read §1 and §2 before writing any IPC code.** `core/src/note_frame.rs` and `src/note_frame.js`
+1. **Read §1 and §2 before writing any IPC code.** `core-ts/src/note-frame.ts` and `src/note_frame.js`
    are the only two copies of the byte layout, and nothing else may restate it.
 2. **Treat any `spec-NN §X` cross-reference as void.** Every spec's cross-references were written
    against a different numbering and point at the wrong documents. Cite this contract.
