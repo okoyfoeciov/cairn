@@ -3,29 +3,15 @@
  * Owner: 01.  Spec: spec-01 §8 (path data, markup convention), CONTRACT.md
  * §5.1 X2, §6.4 and §0.12 E14.
  *
- * TWENTY-ONE inline SVG glyph literals.  It was ELEVEN until §0.6 E8 deleted the two
- * title-bar buttons, which made `search` and `folder-open` dead literals; it is
- * three now because §0.12 E14 deleted the whole five-slot nav toolbar at the
- * user's request, which killed `square-pen`, `folder-plus`,
- * `arrow-up-narrow-wide`, `refresh-cw` and `chevrons-down-up` in one stroke.
- * `panel-left` went with them: M41 / §5.1 X2 / Y6 have required its deletion
- * since errata 2 and the code had never caught up.  M41's "10 literals" is
- * therefore superseded by E14, not violated — the count it named was a count of
- * a toolbar that no longer exists.
- *
- * Three survived E14 — the tab close ✕, the tab strip's `+` and the vault bar's
- * chevron — AND THE `+`'s BUTTON IS GONE (§0.30 E71, a user decision: Cairn is a
- * single-tab viewer and it was a New note control wearing a new-TAB glyph).  The
- * GLYPH stays: `properties.ts` draws `+ Add property` with it.  §0.14 E16 adds
- * FIVE MORE for the row menus, which Obsidian draws
- * with an icon on every row and Cairn did not.  §0.15 E17 then replaced four of
- * those five: E16 picked them off a screenshot and Obsidian's own call sites say
- * otherwise.  One of the corrected five, `edit`, is character-for-character the
- * `square-pen` E14 deleted — a glyph comes back the moment it has a host, which
- * is the only thing "no inert decoration" ever required.  Every one is Lucide
- * (the set Obsidian itself uses),
+ * THE INLINE SVG GLYPH LITERALS.  Those in `G` are Lucide (the set Obsidian
+ * itself uses) or, where a comment says so, Obsidian's own, and all share
  * `viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"
  * stroke-linejoin="round"`.
+ *
+ * A glyph is here only while something draws it (§9 E4).  For a control Obsidian
+ * has too, WHICH glyph is read from Obsidian's own `setIcon()` call site, never
+ * picked off a screenshot: by eye, four of the five row-menu glyphs were wrong
+ * (§0.15 E17).
  *
  * THE TREE CHEVRON IS HERE TOO, since §0.50 E98, as `chevron()` — a real
  * `<svg>` element built with createElementNS, never a string.  It used to be
@@ -45,11 +31,10 @@
  * repaint of the path geometry.
  *
  * These are the ONLY strings in the app that may be assigned to innerHTML
- * (CONTRACT §6.1) — a COUNT is not written here any more, deliberately: it was
- * "eight" through three passes that changed it (§5.4.5's nine property glyphs,
- * §0.27 E67's two, §0.33 E78's swap) and a number nothing checks is a number
- * that rots.  `chrome-ui.test.mjs` asserts the LIST both ways instead: every
- * glyph has a host, and every host has a glyph.  Note content NEVER reaches the DOM as markup.
+ * (CONTRACT §6.1).  No COUNT is written here, because nothing would check it;
+ * `chrome-ui.test.mjs` asserts the LIST both ways instead: every glyph has a
+ * host, and every host has a glyph.  Note content NEVER reaches the DOM as
+ * markup.
  *
  * PLUS FOUR THAT ARE NOT LUCIDE AND NOT 24-UNIT — the Linux window controls
  * (§0.5 E7, spike N §3.3).  They live in `W` below rather than in `G` because
@@ -87,7 +72,7 @@ export type IconName =
      stroke 2 (Obsidian's `--icon-s` / `--icon-s-stroke-width`).  EACH NAME IS
      OBSIDIAN'S OWN `setIcon()` STRING minus its `lucide-` prefix, so the
      mapping can be audited against `app.js` by grepping for it. */
-   | 'edit' | 'folder-open' | 'edit-3' | 'clipboard' | 'trash-2'
+  | 'edit' | 'folder-open' | 'edit-3' | 'clipboard' | 'trash-2'
   /* The secret file's row-menu glyph (user feature, 2026-09-16).  Cairn-only —
      Obsidian has no `New secret file` row, so E17's grep-audit does not apply —
      and therefore transcribed rather than recalled, from the same canonical
@@ -102,13 +87,9 @@ export type IconName =
      Lucide source Obsidian's own icon table is built from), `file.svg` and
      `files.svg` — `dragFolder` reuses `folder-open`, so only two are new. */
   | 'file' | 'files'
-  /* §0.33 E78 — the search panel's way back to the file tree.  It was `files`
-     (Obsidian's own file-explorer glyph) on the reasoning that the button means
-     "show me the files"; the user read it as a COPY icon, which is what two
-     overlapping documents look like, and asked for a back arrow.  It is
-     Obsidian's `arrow-left` now — the glyph its own `app:go-back` command
-     carries — and `files` is deleted, because that reasoning was the only thing
-     holding it up. */
+  /* §0.33 E78 — the search panel's way back to the file tree: the glyph
+     Obsidian's own `app:go-back` command carries.  Not `files`, whose two
+     overlapping papers read as Copy. */
   | 'arrow-left'
   /* §5.4.5 — the PROPERTY TYPE icons, and the Properties heading's triangle.
      Every one of these is Obsidian's own `registeredTypeWidgets` icon string
@@ -142,16 +123,12 @@ interface Glyph { size: number; stroke: number; body: string }
 /* size/stroke are spec-01 §8.1's, and each is derived: for a Lucide 24-unit
  * viewBox, ink width = (content_width + stroke) / 24 x size. */
 const G: Record<IconName, Glyph> = {
-  /* §0.9 — 16, NOT 14.  Obsidian's tab close measures 9.6 CSS px of ink and
-     Cairn's measured 8.0.  The model that fixes both ends: a Lucide glyph's ink
-     is `(span + stroke) / 24 * size`, and it was VALIDATED by the `plus` that
-     used to sit in the same strip — span 14, stroke 1.75, size 18 gives 11.81
-     and BOTH apps measured 12.0.  That BUTTON is deleted (§0.30 E71); the glyph
-     is not, and the validation stands as the record of how this 16 was derived.
-     For `x` (span 12) that model gives 8.17 at size 14 and 9.33
-     at size 16; the reference reads 9.6, with a measurement granularity of
-     0.8px.  14 cannot produce it and 16 can.  (tokens.css's `--icon-xs: 14px`
-     documented the old value and has no consumer; it is corrected there too.) */
+  /* §0.9 — 16, NOT 14.  Obsidian's tab close measures 9.6 CSS px of ink, with a
+     measurement granularity of 0.8px.  A Lucide glyph's ink is
+     `(span + stroke) / 24 * size`, so `x` (span 12) gives 8.17 at size 14 and
+     9.33 at size 16: 14 cannot produce the reference and 16 can.  The formula was
+     checked on `plus` (span 14, stroke 1.75, size 18): 11.81 predicted, 12.0
+     measured in BOTH apps.  Drawn by the recents menu's Close button. */
   'x': { size: 16, stroke: 2, body:
     '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>' },
   /* §0.30 E71 DELETED ITS FIRST HOST AND NOT THE GLYPH.  This was the tab
@@ -258,8 +235,8 @@ const G: Record<IconName, Glyph> = {
   'edit-3': { size: 16, stroke: 2, body:
     '<path d="M13 21h8"/>' +
     '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>' },
-  /* The ONE `<rect>` in this file.  `fill` is inherited from `icon()`'s root
-     `fill="none"`, so it draws as an outline, which is what Lucide intends. */
+  /* The `<rect>` inherits `fill="none"` from `icon()`'s root, so it draws as an
+     outline, which is what Lucide intends. */
   'clipboard': { size: 16, stroke: 2, body:
     '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/>' +
     '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>' },
