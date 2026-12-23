@@ -41,7 +41,7 @@ import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { launch } from './cdp-drive.mjs'
+import { launch, sleep } from './cdp-drive.mjs'
 import { NO_DISPLAY } from './have-display.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -588,6 +588,28 @@ test('§0.30 E73: every heading carries Obsidian\'s 16px of space above it', { s
   // 10/9/8/7/6/6 px of its own there; the user saw it as the space between
   // `Memory Index` and the list under it.
   for (const h of hs) assert.equal(h.padBottom, '0px', 'a heading grew space below it again')
+})
+
+test('§5.4.2: the title opens on every click, and what is typed goes into it', { skip: SKIP, timeout: 60_000 }, async () => {
+  const app = await launch({ files: { 'note.md': 'the text of the note\n' }, note: 'note.md' })
+  try {
+    const at = await app.evaluate(`(() => { const b = document.querySelector('.nc-title').getBoundingClientRect(); return { x: b.left + 20, y: b.top + b.height / 2 } })()`)
+    for (let i = 1; i <= 4; i++) {
+      await app.click(at.x, at.y)
+      await app.frames()
+      await app.send('Input.insertText', { text: 'typed' })
+      const got = await app.evaluate(`({ field: document.activeElement.className, value: document.activeElement.value ?? null, note: V().state.doc.toString() })`)
+      assert.equal(got.note, 'the text of the note\n', `opening ${i}: the title's text went into the note`)
+      assert.equal(got.field, 'nc-title-edit', `click ${i} opened no field`)
+      assert.match(got.value, /typed/)
+      await app.key('Escape', 27)
+      // The second click of a pair is a double-click, which the title ignores.
+      await sleep(600)
+      assert.equal(await app.evaluate(`document.querySelector('.nc-title').textContent`), 'note')
+    }
+  } finally {
+    await app.close()
+  }
 })
 
 test('§5.4.2: CM6\'s height map agrees with the engine\'s own hit test at every y', { skip: SKIP }, async () => {

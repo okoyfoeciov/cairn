@@ -139,6 +139,22 @@ test('an unchanged name closes the field, also when the name itself would be ref
   assert.deepEqual(ipc.log, [])
 })
 
+/* CodeMirror keeps the title's DOM while the name is the same, so every click of
+ * the user lands on the element the first widget drew.  `clickTitle` draws a new
+ * one each time and cannot show this. */
+test('the title opens on every click, however often it was closed with its name unchanged', async () => {
+  await open(makeIpc({ 'a.md': 'x' }), 'a.md')
+  const el = titleWidget().toDOM().children[0]
+  for (let i = 1; i <= 4; i++) {
+    el.dispatch('click', { detail: 1, clientX: 0, clientY: 0 })
+    assert.equal(isOpen(el), true, `click ${i} opened no field`)
+    assert.equal(titleWidget().ignoreEvent(), true, `opening ${i}: CodeMirror would take the clicks meant for the field`)
+    el.querySelector('.nc-title-edit').dispatch('keydown', { key: 'Escape', preventDefault() {} })
+    assert.equal(isOpen(el), false)
+    assert.equal(titleWidget().ignoreEvent(), false)
+  }
+})
+
 /* A write that is already running renames its temp file over the OLD path, so a
  * rename beside it leaves the note in two places. */
 test('Enter and then a click away send ONE rename, after the write in flight', async (t) => {

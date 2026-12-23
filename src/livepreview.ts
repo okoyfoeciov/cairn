@@ -2531,12 +2531,13 @@ class TitleWidget extends WidgetType {
  * widget goes back to letting CM6 see events (see `ignoreEvent` above).
  */
 export function endTitleEditing(view: EditorView): void {
-  const set = view.state.field(titleField, false)
-  if (!set) return
-  set.between(0, 0, (_f, _t, value) => {
-    const w: unknown = value.spec.widget
-    if (w instanceof TitleWidget) w.editing = false
-  })
+  const widget = titleWidget(view.state.field(titleField, false) ?? Decoration.none)
+  if (widget !== null) widget.editing = false
+}
+
+function titleWidget(set: DecorationSet): TitleWidget | null {
+  const w: unknown = set.iter().value?.spec.widget
+  return w instanceof TitleWidget ? w : null
 }
 
 /** `null` clears the title (no note open, §7.4's empty state). */
@@ -2566,7 +2567,12 @@ export const titleField = StateField.define<DecorationSet>({
   create: () => titleDeco(initialTitle),
   update(deco, tr) {
     let next = deco.map(tr.changes)
-    for (const e of tr.effects) if (e.is(setTitle)) next = titleDeco(e.value)
+    for (const e of tr.effects) {
+      // The same name keeps its widget.  CodeMirror would keep the DOM anyway, and
+      // the click handler in it reads `editing` from the widget that drew it, while
+      // `endTitleEditing` clears it on the one in the state: they must be one.
+      if (e.is(setTitle) && e.value !== (titleWidget(next)?.base ?? null)) next = titleDeco(e.value)
+    }
     return next
   },
   provide: (f) => EditorView.decorations.from(f),
