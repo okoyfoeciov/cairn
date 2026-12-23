@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { SHELL_FILES } from '../../electron-shell/shell-files.mjs'
 import { loadHarness, PROBES } from '../../electron-shell/harness/index.mjs'
 import { menuTemplate } from '../../electron-shell/menu.mjs'
-import { braceBlock, declLine } from './_source.mjs'
+import { braceBlock, declLine, functionSource } from './_source.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const SHELL = join(ROOT, 'electron-shell')
@@ -196,6 +196,14 @@ test('F31: a crashed renderer reloads instead of sitting blank', () => {
 test('F59: a CAIRN_VAULT launch is hermetic, a plain launch is untouched', () => {
   assert.match(APP_MAIN, /process\.env\.CAIRN_VAULT/, 'CAIRN_VAULT no longer implies a temp state dir')
   assert.match(APP_MAIN, /cairn-dev-/, 'the dev temp prefix is gone')
+})
+
+test('the installed app and a checkout keep state.json in the same folder', () => {
+  // The packaged package.json has no `identifier`, so there the written name counts.
+  const { identifier } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+  assert.ok(identifier, 'package.json has no identifier')
+  assert.ok(functionSource(APP_MAIN, 'prefsPath', 'app-main.mjs').includes(`let identifier = '${identifier}'\n`),
+    `prefsPath() does not fall back to ${identifier}`)
 })
 
 test('F60: the totp/secrets probes give the clipboard back', () => {

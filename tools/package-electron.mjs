@@ -46,10 +46,11 @@ const OUT = join(ROOT, 'out')
 
 const DEB = process.argv.includes('--deb')
 
-/* §9 E1's identity, from `package.json` -- its last home. It lived in
-   `tauri.conf.json` until step 10 deleted that file, and there is exactly one
-   copy of it: `app-main.mjs` reads the same field for `state.json`'s directory,
-   so the bundle and the state file cannot drift apart. */
+/* §9 E1's identity, from `package.json`.  A checkout reads the same field for
+   `state.json`'s folder.  The packaged app does not: the package.json staged
+   below has no `identifier`, so there the name written in app-main.mjs's
+   prefsPath() counts.  Change both together (shell-syntax.test.mjs compares
+   them), or the installed app keeps its old folder. */
 const conf = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const NAME = conf.productName ?? 'Cairn'
 const ID = conf.identifier ?? 'com.cairn.app'
