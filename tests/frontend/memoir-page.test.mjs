@@ -219,6 +219,28 @@ test('F50: flush() does not resolve while the write is still running', async () 
   assert.equal(t.disk.text, 'journal start\nslow\n')
 })
 
+/* `flushSave` clears the dirty flag before it writes.  A caller that empties the
+ * page must still see the text, or a refused write takes it along. */
+test('a save that is still running is unsaved text, whatever its end', async () => {
+  const t = makeTransport()
+  const write = t.writeNote.bind(t)
+  const { v, editor } = await shown(t)
+  assert.equal(v.unsaved(), false)
+  for (const refused of [true, false]) {
+    let land
+    t.writeNote = (...a) => new Promise((res, rej) => { land = () => (refused ? rej({ kind: 'io' }) : res(write(...a))) })
+    type(editor, 'x')
+    assert.equal(v.unsaved(), true)
+    const f = v.flush().catch(() => {})
+    await settle()
+    assert.deepEqual([v.isDirty(), v.unsaved()], [false, true], 'while the write runs')
+    land()
+    await f
+    assert.equal(v.unsaved(), refused)
+  }
+  v.reset()
+})
+
 /* F50: a load or write retired by reset() cannot touch the new session when
  * it lands — neither dirtying a clean buffer nor rebasing it. */
 test('F50: a write that fails after reset() leaves the new session clean', async () => {

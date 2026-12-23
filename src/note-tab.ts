@@ -534,7 +534,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
    */
   function dropSurfaces(): void {
     if (memoir !== null) {
-      if (memoir.isDirty()) {
+      if (memoir.unsaved()) {
         throw { kind: 'conflict', message: 'the journal was not saved' }
       }
       // Its session belongs to the outgoing vault and must not survive into the

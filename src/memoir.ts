@@ -96,6 +96,9 @@ export interface MemoirView {
    *  error is reported — resolution is not proof of a write. */
   flush(): Promise<void>
   isDirty(): boolean
+  /** Is there text here that is not on disk?  Also while a save runs: that one is
+   *  no longer dirty, and it can still be refused. */
+  unsaved(): boolean
   /**
    * F47: `nc://note-external-change` for the journal path. A clean page
    * re-reads (even hidden, so the base is current on return); a dirty page
@@ -768,6 +771,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       if (dirty) throw { kind: 'conflict', message: 'the journal was not saved' }
     },
     isDirty: () => dirty,
+    unsaved: () => dirty || inFlight,
     restoreDraft: (d) => {
       if (dirty || inFlight || d.path !== deps.path || d.baseMtimeMs === null) return false
       // A load still running would land over the restored text.

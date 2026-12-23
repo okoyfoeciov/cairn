@@ -1691,7 +1691,7 @@ test('a quit and a reload save the position in the open book with the state they
 test('releaseVault: a journal that cannot be written aborts, and the vault goes on working', async () => {
   for (const [label, memoir] of [
     ['refused', { flush: () => Promise.reject({ kind: 'conflict' }) }],
-    ['resolved but still dirty', { isDirty: () => true }],
+    ['resolved but still dirty', { unsaved: () => true }],
   ]) {
     const { got, calls, release, tabs, preview } = await bootRelease({}, { memoir })
     await quietly(() => assert.rejects(release, (e) => e.kind === 'conflict', label))
@@ -1707,6 +1707,43 @@ test('releaseVault: a journal that cannot be written aborts, and the vault goes 
     assert.equal(tabs.st.path, 'b.md', label)
     assert.deepEqual(reasserted(calls).lastNote, 'b.md', label)
   }
+})
+
+test('releaseVault: a journal entry that is still being saved after the wait for state.json is not emptied away', async () => {
+  const { mountMemoir } = await importBundle(`export { mountMemoir } from './src/memoir.ts'`)
+  const doc = new ADocument()
+  doc.addEventListener = () => {}
+  AElement.prototype.appendChild ??= function (n) { this.append(n); return n }
+  const saved = { document: globalThis.document, window: globalThis.window }
+  Object.assign(globalThis, { document: doc, window: { setTimeout, clearTimeout } })
+  try {
+    let refuse
+    const pane = doc.createElement('div')
+    const page = mountMemoir(pane, {
+      path: 'Memoir.md',
+      transport: {
+        readNote: () => Promise.resolve({ text: 'today', mtimeMs: 1, flags: 0 }),
+        writeNote: () => new Promise((_, rej) => { refuse = () => rej({ kind: 'conflict' }) }),
+      },
+      onDirtyChanged() {}, onFirstCreate() {}, onError() {},
+    })
+    const text = pane.descendants().find((e) => e.tagName === 'TEXTAREA')
+    // The user opens the journal and types during the wait, and the autosave starts.
+    const writeIn = async () => {
+      page.show()
+      await drain()
+      text.value += ' I wrote'
+      text.dispatch('input', {})
+      page.flush().catch(() => {})
+    }
+    const { calls, release } = await bootRelease({ './state:flushUi': writeIn }, { memoir: page })
+    await assert.rejects(release, (e) => e.kind === 'conflict')
+    assert.equal(calls.countOf('showEmpty'), 0, 'the vault was closed all the same')
+    refuse()
+    await drain()
+    assert.deepEqual([text.value, page.isDirty()], ['today I wrote', true], 'the entry is on no disk and on no page')
+    page.reset()
+  } finally { Object.assign(globalThis, saved) }
 })
 
 test('releaseVault: text typed while state.json is written aborts, and no reading position is lost with it', async () => {
