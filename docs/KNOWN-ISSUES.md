@@ -805,9 +805,8 @@ recorded so nobody mistakes them for regressions:
   is not visible while renaming; Obsidian keeps its tag. The rename still keeps the extension.
 - **Renaming a previewed extensionless file to `x.md` or `x.epub` leaves the preview up** until the
   row is clicked: re-opening from inside the rename's write chain would deadlock.
-- **A deleted open BOOK keeps its name on the tab.** The preview clears the tab and `lastNote` when
-  its file is deleted; the reader's delete path never did. Older than E112, recorded here because
-  the preview made the difference visible.
+- **Deleting a book whose error page is up leaves the page and the tab name.** A book that failed to
+  open shows its error page without holding a path, so the delete does not know it is the one shown.
 - **Not measured: shortcuts while focus is inside the PDF frame.** App shortcuts are probably
   unavailable there, and Ctrl+P may open a print dialog. Ctrl+S is measured and does nothing: the
   viewer's key handler takes no `s`, and with focus in the frame or in the page no `will-download`

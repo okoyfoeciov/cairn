@@ -997,15 +997,12 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
   // The new vault may have a file of the same name; nothing of it is forgotten.
   if (!sameVault()) return 'cancelled'
   forgetCursor(path)
-  const holdsDeleted = (view: { path(): string | null } | null): boolean => {
-    const held = view?.path() ?? null
-    return held !== null && isUnderPath(held, path)
-  }
-  if (holdsDeleted(reader)) reader?.close()
-  if (holdsDeleted(preview)) {
+  for (const view of [reader, preview]) {
+    const shown = view?.path() ?? null
+    if (!view || shown === null || !isUnderPath(shown, path)) continue
+    view.close()
     // The note tab's document is gone: what `showEmpty`'s `onEmpty` does for
     // a note, so the tab does not go on naming a deleted file.
-    preview?.close()
     tabs.setNote(null)
     tree.setActivePath(null)
     patchLastNote(null)

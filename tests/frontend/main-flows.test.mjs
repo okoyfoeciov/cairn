@@ -654,6 +654,38 @@ test('E112 — deleting the previewed file, or its folder, closes the preview an
   assert.equal(preview.has('close'), false, 'a sibling\'s delete closed the preview')
 })
 
+test('E108 — deleting the open book, or its folder, closes the reader, empties the tab and leaves no bookmark', async () => {
+  for (const [target, isDir] of [['books/B.epub', false], ['books', true]]) {
+    // `close()` saves the position, as the real reader's does.
+    const st = { path: null, visible: false }
+    let saved
+    const r = fakeReader(st, (p) => { st.path = p; st.visible = true; return Promise.resolve(true) })
+    const reader = new Proxy(r.reader, {
+      get: (t, p) => (p === 'close' ? () => { if (st.path) saved(st.path, { chapter: 3 }); t.close() } : t[p]),
+    })
+    const { got, tabs, calls, apply } = await bootPreview({
+      './reader:mountReader': (a) => { saved = a[1].onProgress; return reader },
+      './modal:openModal': () => Promise.resolve('delete'),
+      './ipc:deleteEntry': () => Promise.resolve({ epoch: 2 }),
+    })
+    await apply(vaultInfo({ bookmarks: { 'books/B.epub': { chapter: 1 }, 'other.epub': { chapter: 2 } } }))
+    got.treeHost.openNote('books/B.epub')
+    await drain()
+    assert.equal(tabs.st.path, 'books/B.epub', 'fixture: the book did not take the tab')
+    calls.clear()
+    got.treeHost.onDeleteRequest(target, isDir)
+    await drain()
+    assert.equal(r.closes(), 1, `deleting ${target} left the book up`)
+    assert.equal(tabs.st.path, null, `deleting ${target} left its name on the tab`)
+    assert.deepEqual(calls.argsOf('setActivePath').at(-1), [null])
+    const patches = calls.argsOf('patchUi').map((a) => a[0])
+    assert.deepEqual(patches.filter((x) => 'lastNote' in x).at(-1), { lastNote: null },
+      'the next launch would open the deleted book')
+    assert.deepEqual(patches.filter((x) => 'bookmarks' in x).at(-1), { bookmarks: { 'other.epub': { chapter: 2 } } },
+      'the position saved on the way out outlived the book')
+  }
+})
+
 test('E112 — the previewed file vanishing from the tree marks it lost, and nothing else does', async () => {
   const { got, preview, calls } = await bootPreview()
   got.treeHost.openNote('pics/a.png')
