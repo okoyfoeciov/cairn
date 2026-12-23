@@ -7,6 +7,9 @@
  * `write_note` (like the user-paced `pick_vault`) is never raced, while every
  * other command still rejects after 30 s. Timer-mocked: the 30 s timeout is
  * advanced instantly instead of waited out.
+ *
+ * And one row on the raw replies: bytes that did not arrive as an ArrayBuffer
+ * are refused by name.
  */
 
 import { test, before, mock } from 'node:test'
@@ -44,6 +47,23 @@ test('F91: write_note waits past the 30 s timeout; other commands reject', async
     void r
   } finally {
     mock.timers.reset()
+    delete globalThis.cairn
+  }
+})
+
+test('a raw reply that is not an ArrayBuffer is refused, and the message names the command', async () => {
+  globalThis.cairn = { invoke: async () => ({ ok: true, value: new Uint8Array(30) }) }
+  try {
+    for (const [ask, command] of [[() => IPC.treeSnapshot(), 'tree_snapshot'], [() => IPC.readEpub('B.epub'), 'read_epub']]) {
+      await assert.rejects(ask, {
+        message: command + ' did not return an ArrayBuffer (got [object Uint8Array]) - the IPC transport has degraded',
+      })
+    }
+    const whole = new ArrayBuffer(8)
+    globalThis.cairn = { invoke: async () => ({ ok: true, value: whole }) }
+    assert.equal(await IPC.treeSnapshot(), whole)
+    assert.equal(await IPC.readEpub('B.epub'), whole)
+  } finally {
     delete globalThis.cairn
   }
 })

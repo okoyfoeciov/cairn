@@ -165,6 +165,22 @@ async function call<T>(command: string, args?: unknown): Promise<T> {
   return (r ? r.value : undefined) as T
 }
 
+/** `call()` for a command that answers in raw bytes.  A transport that has
+ *  quietly degraded hands back something `new Uint8Array(...)` would happily
+ *  accept, so it is refused here, loudly. */
+async function callBytes(command: string, args?: unknown): Promise<ArrayBuffer> {
+  const buf = await call<ArrayBuffer>(command, args)
+  if (!(buf instanceof ArrayBuffer)) {
+    throw new Error(
+      command +
+        ' did not return an ArrayBuffer (got ' +
+        Object.prototype.toString.call(buf) +
+        ') - the IPC transport has degraded'
+    )
+  }
+  return buf
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
  * 1-5.  The vault.
  * ═══════════════════════════════════════════════════════════════════════════ */
@@ -208,18 +224,8 @@ export function rescanAll(): Promise<VaultInfo> {
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /** §1.3 command 6.  TreeBlob v1, ONE crossing (B1/B19/M49). */
-export async function treeSnapshot(): Promise<ArrayBuffer> {
-  const buf = await call<ArrayBuffer>('tree_snapshot')
-  // A transport that has quietly degraded hands back something
-  // `new Uint8Array(...)` would happily accept.
-  if (!(buf instanceof ArrayBuffer)) {
-    throw new Error(
-      'tree_snapshot did not return an ArrayBuffer (got ' +
-        Object.prototype.toString.call(buf) +
-        ') - the IPC transport has degraded'
-    )
-  }
-  return buf
+export function treeSnapshot(): Promise<ArrayBuffer> {
+  return callBytes('tree_snapshot')
 }
 
 /** §1.3 command 7.  `sort` is the wire u8 0..3 (M28/M53).  Resolves to the NEW
@@ -258,16 +264,8 @@ export async function readNote(path: VaultPath, claimOpen = true): Promise<NoteR
  *  container is the reader's to interpret.  Opening a book claims the open-note
  *  slot exactly as `readNote` does, so `lastNote` and the tree's active row
  *  survive a restart. */
-export async function readEpub(path: VaultPath): Promise<ArrayBuffer> {
-  const buf = await call<ArrayBuffer>('read_epub', { path })
-  if (!(buf instanceof ArrayBuffer)) {
-    throw new Error(
-      'read_epub did not return an ArrayBuffer (got ' +
-        Object.prototype.toString.call(buf) +
-        ') - the IPC transport has degraded'
-    )
-  }
-  return buf
+export function readEpub(path: VaultPath): Promise<ArrayBuffer> {
+  return callBytes('read_epub', { path })
 }
 
 /** `C R F 1`, little-endian: command 30's frame magic (`FILE_FRAME_MAGIC`). */
@@ -287,14 +285,7 @@ export async function readFile(path: VaultPath, maxBytes: number): Promise<FileR
   // napi takes max_bytes as a u32 and wraps any other number (2**32+3 reads 3
   // bytes, -1 the whole file), so the core's clamp only holds once this has run.
   const max = maxBytes > 0 ? Math.min(MAX_FILE_BYTES, Math.floor(maxBytes)) : 0
-  const buf = await call<ArrayBuffer>('read_file', { path, max_bytes: max })
-  if (!(buf instanceof ArrayBuffer)) {
-    throw new Error(
-      'read_file did not return an ArrayBuffer (got ' +
-        Object.prototype.toString.call(buf) +
-        ') - the IPC transport has degraded'
-    )
-  }
+  const buf = await callBytes('read_file', { path, max_bytes: max })
   if (buf.byteLength < FILE_FRAME_HEADER) throw new Error('read_file: the frame is shorter than its header')
   const view = new DataView(buf)
   if (view.getUint32(0, true) !== FILE_FRAME_MAGIC) throw new Error('read_file: bad frame magic')
