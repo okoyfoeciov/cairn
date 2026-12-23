@@ -44,7 +44,9 @@ node tools/scroll-bench.mjs --self-test     67 passed, 0 failed
 ```
 
 A skipped test names what it needs: a disk that ignores case (macOS), a large corpus, `syncthing`, a
-live ai-service, or a window that can lose the focus. `npm test` uses **globs**
+live ai-service, or a window that can lose the focus. A Linux desktop allows 128 inotify instances for
+each user: when other programs hold nearly all of them, tests that watch a vault fail with
+`nc://watch-degraded` in their report. `npm test` uses **globs**
 (`core-ts/tests/*.test.ts`, `tests/frontend/*.test.mjs`), not directories — the directory form dies
 on node 24 and is a CLI failure wearing a test failure's clothes. `test:engine` needs a display and
 takes a few minutes; two of its suites and G9 open a real window.
