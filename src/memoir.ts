@@ -42,6 +42,8 @@
  * list.  `menu.ts` imports only `icons.ts`, so this is not a cycle — and
  * like the transport, `ipc.ts` itself is never imported here (§6.4). */
 import { clipMenu, openMenu } from './menu'
+import { createDraftSender } from './draft'
+import type { DraftBody } from './draft'
 
 export const MEMOIR_API = 'http://127.0.0.1:8770/api/memoir'
 
@@ -66,6 +68,9 @@ export interface MemoirDeps {
   path: string
   transport: MemoirTransport
   onDirtyChanged(dirty: boolean): void
+  /** §0.64 E117: the unsaved entry for the main process to hold; null once it
+   *  is on disk or discarded. */
+  onDraft?(d: DraftBody | null): void
   /** After the lazy first create, so the shell can refresh the tree. */
   onFirstCreate(): void
   onError(err: unknown, ctx: string): void
@@ -98,6 +103,9 @@ export interface MemoirView {
    * keeps its buffer and the conflict surfaces on the next save.
    */
   externalChange(): void
+  /** §0.64 E117: put back the entry a crashed page left unsaved.  Nothing is
+   *  read, so an entry changed on disk since still refuses the next save. */
+  restoreDraft(d: DraftBody): boolean
   /** Drop the session (vault switch/close): buffer, baseline and panels. */
   reset(): void
 }
@@ -264,6 +272,15 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     deps.onDirtyChanged(next)
   }
 
+  // Cleared after the receipt and never in `setDirty`: `flushSave` drops the
+  // dirty flag BEFORE its write, while the text is still only here.
+  const drafts = createDraftSender({
+    snapshot: () => !loaded || baseMtime === null || !(dirty || inFlight)
+      ? null
+      : { path: deps.path, text: editor.value, baseMtimeMs: baseMtime, flags, state: 'live' },
+    send: (d) => deps.onDraft?.(d),
+  })
+
   function setStatus(text: string): void {
     statusEl.textContent = text
   }
@@ -387,12 +404,15 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     try {
       await put()
       if (gen !== generation) return
+      if (dirty) drafts.touch()
+      else drafts.clear()
       setStatus('Saved')
     } catch (err) {
       // F50: a write retired mid-flight reports, but must not dirty the NEW
       // session's clean buffer.
       if (gen === generation) {
         setDirty(true)
+        drafts.touch()
         setStatus('Unsaved — will retry')
       }
       deps.onError(err, 'flush-memoir')
@@ -423,6 +443,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   editor.addEventListener('input', () => {
     setDirty(true)
+    drafts.touch()
     setStatus('Editing')
     scheduleSave(SAVE_IDLE_MS)
   })
@@ -833,6 +854,22 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       if (dirty) throw { kind: 'conflict', message: 'the journal was not saved' }
     },
     isDirty: () => dirty,
+    restoreDraft: (d) => {
+      if (dirty || inFlight || d.path !== deps.path || d.baseMtimeMs === null) return false
+      // A load still running would land over the restored text.
+      generation++
+      loading = false
+      editor.value = d.text
+      baseMtime = d.baseMtimeMs
+      flags = d.flags
+      loaded = true
+      editor.readOnly = false
+      setDirty(true)
+      drafts.touch()
+      setStatus('Editing')
+      scheduleSave(SAVE_IDLE_MS)
+      return true
+    },
     reset: () => {
       // F50: retire the session FIRST, so a load or write still running from
       // the old vault cannot touch the new one when it lands.
@@ -856,6 +893,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       loading = false
       baseMtime = null
       setDirty(false)
+      drafts.clear()
       editor.value = ''
       editor.readOnly = true
       check.list.textContent = ''

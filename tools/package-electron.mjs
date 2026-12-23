@@ -80,6 +80,7 @@ if (indexHtml.includes('../../src/'))
 const APP_FILES = [
   'app-main.mjs',
   'confine.mjs', // imported by app-main.mjs: without it the package cannot start
+  'drafts.mjs', // likewise
   'native.mjs',
   'preload.cjs',
   'cairn.node',

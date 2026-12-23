@@ -84,7 +84,7 @@ function shellHelpers({ pixeltest = false, file, env = {} } = {}) {
 }
 
 /** Run the real preload with `argv`; returns what it exposed to the page. */
-function runPreload(argv, { platform = 'darwin', env = {} } = {}) {
+function runPreload(argv, { platform = 'darwin', env = {}, drafts = [] } = {}) {
   const exposed = new Map()
   const electron = {
     contextBridge: {
@@ -93,7 +93,12 @@ function runPreload(argv, { platform = 'darwin', env = {} } = {}) {
         exposed.set(name, value)
       },
     },
-    ipcRenderer: {},
+    ipcRenderer: {
+      sendSync: (channel) => {
+        assert.equal(channel, 'cairn:drafts', 'the one synchronous question the preload asks')
+        return drafts
+      },
+    },
   }
   const req = (m) => {
     assert.equal(m, 'electron', 'the sandboxed preload may require nothing but electron')
@@ -103,6 +108,12 @@ function runPreload(argv, { platform = 'darwin', env = {} } = {}) {
   new Function('require', 'process', preloadSrc)(req, { platform, env, argv: ['electron', ...argv] })
   return exposed
 }
+
+test('E117 preload — a crashed page\'s text is published, and an ordinary launch publishes nothing', () => {
+  assert.equal(runPreload([]).has('__CAIRN_DRAFTS__'), false)
+  const held = [{ kind: 'note', path: 'a.md', text: 'mine' }]
+  assert.deepEqual(runPreload([], { drafts: held }).get('__CAIRN_DRAFTS__'), held)
+})
 
 /* ── state.ts: the patch carries explainH ─────────────────────────────────── */
 

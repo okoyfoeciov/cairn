@@ -54,4 +54,8 @@ interface Window {
    *  refused `CAIRN_AI_BASE` arrives as `http://127.0.0.1:9`, which the engine
    *  will not fetch: it fails closed, never to the billed default. */
   __CAIRN_AI_BASE__?: string
+  /** §0.64 E117.  The unsaved text a crashed page left behind, held by the main
+   *  process and handed to the page that replaces it.  Absent when there is
+   *  none, which is every ordinary launch. */
+  __CAIRN_DRAFTS__?: import('./draft').HeldDraft[]
   }

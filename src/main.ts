@@ -63,6 +63,7 @@ import {
   onFlushAndClose as editorFlushAndClose,
   openNote,
   reloadFromDisk,
+  restoreDraft,
   resumeAfterVaultRestored,
   runOnWriteChain,
   saveAs,
@@ -89,6 +90,8 @@ import {
   createNote,
   deleteEntry,
   emitFrontendReady,
+  crashDrafts,
+  emitDraft,
   emitReloadReady,
   onFlushAndClose,
   onFlushForReload,
@@ -127,6 +130,7 @@ import {
 import type { EpubBookmark, VaultInfo } from './ipc'
 import { modalIsOpen, openModal } from './modal'
 import { mountFind, type FindPanel } from './find'
+import type { DraftBody, DraftKind, HeldDraft } from './draft'
 import { mountSearch, type SearchPanel } from './search'
 import { configurePersist, discardPendingUi, flushUi, patchUi } from './state'
 import { createTabStrip, type TabId, type TabStrip } from './tabstrip'
@@ -1683,8 +1687,51 @@ async function releaseVault(reason: string): Promise<void> {
 /* ═══════════════════════════════════════════════════════════════════════════
  * 7.  `nc://vault-opened` — the ONE place a vault is applied.
  * ═══════════════════════════════════════════════════════════════════════════ */
+
+/** §0.64 E117: what a crashed page left unsaved, until this page puts it back. */
+let heldDrafts: HeldDraft[] = []
+
+const sendDraft = (kind: DraftKind) => (d: DraftBody | null): void =>
+  emitDraft(kind, d === null ? null : { ...d, root: vaultLostPath ?? vault?.root ?? null })
+
+/** Put back the text of a crashed page, for the vault at `root`.  `note` says the
+ *  note is in the editor, so the caller must not open another over it.  Text that
+ *  cannot be put back is shown to the user, never dropped in silence. */
+function recoverDrafts(root: string): { any: boolean; note: boolean } {
+  const drafts = heldDrafts
+  heldDrafts = []
+  const stuck: HeldDraft[] = []
+  let any = false
+  let note = false
+  for (const d of drafts) {
+    const ok = d.root === root && (d.kind === 'note' ? restoreDraft(d) : memoir?.restoreDraft(d) ?? false)
+    if (!ok) stuck.push(d)
+    else {
+      any = true
+      if (d.kind === 'note') note = true
+    }
+  }
+  if (stuck.length > 0) void offerStuckText(stuck).catch((e: unknown) => reportError(e, 'recover-draft'))
+  return { any, note }
+}
+
+async function offerStuckText(stuck: HeldDraft[]): Promise<void> {
+  const pick = await openModal({
+    title: 'Some unsaved text could not be put back.',
+    detail: 'You were writing it in ' + stuck.map((d) => d.path).join(' and ') + ' when Cairn crashed. Copy it now and paste it where you want it.',
+    buttons: [
+      { id: 'keep', label: 'Copy the text' },
+      { id: 'discard', label: 'Discard it', destructive: true },
+    ],
+    defaultId: 'keep',
+  })
+  if (pick !== 'discard') await copyText(stuck.map((d) => d.text).join('\n\n'))
+}
+
 async function applyVaultInfo(info: VaultInfo): Promise<void> {
   const switched = vault === null || vault.root !== info.root
+  // The vault whose loss this page is showing: its note may still be held here.
+  const cameBack = vaultLostPath === info.root
   vault = info
   if (switched) lastNoteSent = info.lastNote
   // §0.55 E108's READ PATH.  `info.bookmarks` is already sanitised by Rust and
@@ -1761,18 +1808,24 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   // The ORDER does not move: `setExpanded` BEFORE the snapshot, because
   // `restore()` then applies the set in the same pass that resolves the cursor;
   // `setScrollTop` AFTER it, because the clamp needs real content height.
+  //
+  // The recovered text goes in BEFORE the snapshot, so that the tree's own
+  // check of the open note marks one whose file has gone (§7.3 case 5).
+  const recovered = recoverDrafts(info.root).note
   if (switched) tree.setExpanded(info.expanded)
   await refreshTree()
   if (switched) tree.setScrollTop(info.scrollTop)
 
+  // A recovered note IS the open one; `lastNote` may name an older one.
   if (
+    !recovered &&
     info.lastNote !== null &&
     currentPath() !== info.lastNote &&
     reader?.path() !== info.lastNote &&
     preview?.path() !== info.lastNote
   ) {
     await openNoteAt(info.lastNote)
-  } else if (!switched && currentNoteState() === 'vault-lost') {
+  } else if ((recovered || cameBack || !switched) && currentNoteState() === 'vault-lost') {
     // F66: the vault is back on the same root and the note is still marked
     // vault-lost — return it to live (the base-mtime guard still detects a
     // note changed while the vault was away). Without this the Re-open left
@@ -1841,6 +1894,23 @@ async function flushAndClose(): Promise<void> {
   // EDITOR BUFFER FIRST, THE MEMOIR PAGE'S SECOND, `state.json` LAST (§1.6,
   // §7.6).  Rust closes the instant it sees `confirm_close(true)`, so every
   // write must be on disk before that call — not merely started.
+  //
+  // §0.64 E117: text still waiting for its vault is in no buffer the flushes
+  // below can see.
+  if (heldDrafts.length > 0) {
+    await confirmClose(false, 'conflict')
+    const pick = await openModal({
+      title: 'Your unsaved text is not back yet.',
+      detail: 'Cairn crashed and is still opening the vault. Quitting now discards what you had not saved.',
+      buttons: [
+        { id: 'keep', label: 'Keep Cairn open' },
+        { id: 'quit', label: 'Discard changes and quit', destructive: true },
+      ],
+      defaultId: 'keep',
+    })
+    if (pick === 'quit') await confirmClose(true).catch((e: unknown) => reportError(e, 'confirm-close'))
+    return
+  }
   const r = await editorFlushAndClose()
   if (r.ok) {
     // F57: the tree's own 1 s debounce would otherwise die with the renderer.
@@ -2013,6 +2083,7 @@ function boot(): void {
       chromeHandle.noteState(stateName === 'conflict' || stateName === 'detached' ? stateName : null)
     },
     onFlushError: (reason, err) => reportError(err, 'flush-' + reason),
+    onDraft: sendDraft('note'),
     onEmpty: () => {
       tabs.setNote(null)
       tree.setActivePath(null)
@@ -2030,6 +2101,7 @@ function boot(): void {
       path: MEMOIR_PATH,
       transport: { readNote, writeNote, createNote },
       onDirtyChanged: (dirty) => tabs.setDirty(dirty),
+      onDraft: sendDraft('memoir'),
       onFirstCreate: () => {
         void refreshTree()
       },
@@ -2201,6 +2273,9 @@ function boot(): void {
     onError: reportError,
   })
 
+  // Before anything can apply a vault: that is what puts them back.
+  heldDrafts = crashDrafts()
+
   /* ── §1.4's six `nc://` events, each to its owner's handler. ──────────── */
   const subs: Array<Promise<unknown>> = [
     onVaultOpened((info) => { void applyVaultInfo(info) }),
@@ -2238,6 +2313,10 @@ function boot(): void {
         // instead of "Switch vault — <name>", and a screen reader has no other
         // way to tell the two apart.
         bar.setVault(null)
+        // Held text and no vault: the vault was lost before the page died, or
+        // while it was dead.  The text waits, read-only, behind the same bar.
+        const lost = heldDrafts[0]?.root ?? null
+        if (lost !== null && recoverDrafts(lost).any) chromeHandle.vaultLost(lost)
       } else if (st.state === 'open') {
         void applyVaultInfo(st.info)
       }

@@ -152,6 +152,16 @@ if (aiBase) {
   if (origin) contextBridge.exposeInMainWorld('__CAIRN_AI_BASE__', origin)
 }
 
+/**
+ * §0.64 E117: the unsaved text a crashed page left with the main process.
+ * SYNCHRONOUS on purpose: it must be in the page before the page opens the last
+ * note, or the restore races that open. One round trip per page load.
+ */
+const drafts = ipcRenderer.sendSync('cairn:drafts')
+if (Array.isArray(drafts) && drafts.length > 0) {
+  contextBridge.exposeInMainWorld('__CAIRN_DRAFTS__', drafts)
+}
+
 contextBridge.exposeInMainWorld('cairn', {
   invoke: (command, args) => ipcRenderer.invoke('cairn:invoke', command, args),
   on: (event, handler) => {

@@ -95,6 +95,7 @@ async function bootMain(extra = {}, { pane = false } = {}) {
     './ipc:onVaultLost': () => Promise.resolve(),
     './ipc:onWatchDegraded': () => Promise.resolve(),
     './ipc:onNoteExternalChange': () => Promise.resolve(),
+    './ipc:crashDrafts': () => [],
     './ipc:currentVault': () => Promise.resolve({ state: 'none' }),
     './ipc:treeSnapshot': () => Promise.resolve(new ArrayBuffer(64)),
     './ipc:showMainWindow': () => Promise.resolve(),
@@ -282,6 +283,77 @@ test('Re-open of the SAME vault resumes a note that went read-only with it, afte
   calls.clear()
   await apply(vaultInfo({ root: '/tmp/B' }))
   assert.equal(calls.countOf('resumeAfterVaultRestored'), 0)
+})
+
+/* ═══ §0.64 E117 — a crashed page's text ═══════════════════════════════ */
+
+const heldNote = (over = {}) => ({
+  kind: 'note', path: 'Draft.md', text: 'mine', baseMtimeMs: 1, flags: 0, state: 'live', root: vaultInfo().root, ...over,
+})
+
+/** The vault is still opening, which is what a reloaded page finds. */
+const opening = { './ipc:currentVault': () => Promise.resolve({ state: 'loading' }) }
+
+test('E117 — recovered text goes in before the tree loads, and no other note is opened over it', async () => {
+  const { calls, apply } = await bootMain({
+    ...opening,
+    './ipc:crashDrafts': () => [heldNote()],
+    './editor:restoreDraft': () => true,
+    './editor:currentPath': () => 'Draft.md',
+  })
+  await apply(vaultInfo({ lastNote: 'Older.md' }))
+  assert.equal(calls.countOf('restoreDraft'), 1)
+  assert.equal(calls.countOf('openNote'), 0, 'lastNote was opened over the recovered text')
+  assert.deepEqual(calls.order('restoreDraft', 'applySnapshot'), ['restoreDraft', 'applySnapshot'],
+    'the first snapshot could not mark a note whose file has gone')
+  await apply(vaultInfo({ lastNote: 'Draft.md' }))
+  assert.equal(calls.countOf('restoreDraft'), 1, 'a second apply put the old text back again')
+})
+
+test('E117 — text that went read-only with its vault is live again once the vault is open', async () => {
+  const { calls, apply } = await bootMain({
+    ...opening,
+    './ipc:crashDrafts': () => [heldNote({ state: 'vault-lost' })],
+    './editor:restoreDraft': () => true,
+    './editor:currentNoteState': () => 'vault-lost',
+  })
+  await apply(vaultInfo())
+  assert.equal(calls.countOf('resumeAfterVaultRestored'), 1)
+})
+
+test('E117 — text that cannot be put back is offered, and never goes into another vault', async () => {
+  for (const [draft, restored] of [[heldNote(), false], [heldNote({ root: '/tmp/other' }), true]]) {
+    const modals = []
+    const copied = []
+    const { calls, apply } = await bootMain({
+    ...opening,
+      './ipc:crashDrafts': () => [draft],
+      './editor:restoreDraft': () => restored,
+      './modal:openModal': (a) => { modals.push(a[0]); return Promise.resolve('keep') },
+      './ipc:copyText': (a) => { copied.push(a[0]); return Promise.resolve() },
+    })
+    await apply(vaultInfo())
+    assert.equal(calls.countOf('restoreDraft'), draft.root === '/tmp/other' ? 0 : 1)
+    assert.equal(modals.length, 1)
+    assert.match(modals[0].detail, /Draft\.md/)
+    assert.equal(modals[0].defaultId, 'keep', 'Escape must not discard')
+    assert.deepEqual(copied, ['mine'])
+  }
+})
+
+test('E117 — a quit before the text is back asks, and only `quit` quits', async () => {
+  for (const pick of ['keep', 'quit']) {
+    const { calls, got } = await bootMain({
+    ...opening,
+      './ipc:crashDrafts': () => [heldNote()],
+      './modal:openModal': () => Promise.resolve(pick),
+    })
+    calls.clear()
+    await got.flushAndClose()
+    await new Promise((r) => setTimeout(r, 0))
+    const answers = calls.argsOf('confirmClose').map((a) => a[0])
+    assert.deepEqual(answers, pick === 'quit' ? [false, true] : [false])
+  }
 })
 
 /* ═══ §7.3 case 4 — renames and moves go through the write chain ═════════ */

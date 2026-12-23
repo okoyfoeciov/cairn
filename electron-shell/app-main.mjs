@@ -26,6 +26,7 @@ import {
   aiPatterns, appHandler, clipFetcher, clipHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules, egressProxy,
   hasUserActivation, refuseFile, withClips, withCors, withFeaturesOff,
 } from './confine.mjs'
+import { createCrashLoop, createDraftStore } from './drafts.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
@@ -525,6 +526,48 @@ async function invokeCommand(e, command, args) {
 }
 ipcMain.handle('cairn:invoke', invokeCommand)
 
+/* §0.64 E117: unsaved text, held in memory here because this process outlives a
+   crashed page. Never logged and never written to disk. */
+const drafts = createDraftStore()
+const crashLoop = createCrashLoop()
+ipcMain.on('cairn:drafts', (e) => { e.returnValue = drafts.all() })
+const writeNoteNative = COMMANDS.write_note
+COMMANDS.write_note = (args) => drafts.track(args, () => writeNoteNative(args))
+/** From the page's death until its replacement answers: nobody can flush. */
+let pageDown = false
+/** How long a reload waits for a save the dead page had under way. */
+const SAVE_WAIT_MS = 2_000
+
+/** The page has died three times in a minute, so reloading it again would only
+ *  spin. The user decides, and can take the unsaved text along. */
+async function askAfterCrashLoop() {
+  let copied = false
+  for (;;) {
+    const held = drafts.all()
+    const buttons = held.length > 0 ? ['Try again', 'Copy unsaved text', 'Quit'] : ['Try again', 'Quit']
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'error',
+      message: 'Cairn keeps crashing.',
+      detail: held.length === 0
+        ? 'There is no unsaved text to recover.'
+        : copied
+          ? 'Copied. Paste it somewhere safe before you quit: the copy can disappear with Cairn.'
+          : 'Your unsaved text is still held in memory. Copy it before you quit: quitting discards it.',
+      buttons,
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    })
+    const pick = buttons[response]
+    if (pick === 'Copy unsaved text') {
+      clipboard.writeText(held.map((d) => d.text).join('\n\n'))
+      copied = true
+      continue
+    }
+    return pick === 'Quit' ? 'quit' : 'retry'
+  }
+}
+
 /**
  * §0.5 E7's three window controls, the Electron half. `lib.rs:353-367` is the
  * reference and this matches it action for action.
@@ -589,6 +632,11 @@ function emitWindowState(force = false) {
 }
 
 ipcMain.on('cairn:emit', (_e, event, payload) => {
+  // Before the CAIRN_DIAG line below, which would print the note's text.
+  if (event === 'draft') {
+    drafts.put(payload)
+    return
+  }
   if (event === 'frontend-ready' && win && !win.isDestroyed() && !HEADLESS) win.showInactive()
   // THE FIRST PUBLISH RIDES ON `frontend-ready`, not on window creation.
   // lib.rs:381 emits during `setup()`, before the webview exists, so its first
@@ -598,6 +646,7 @@ ipcMain.on('cairn:emit', (_e, event, payload) => {
   // `onWindowState` subscription is guaranteed attached is this one. A window
   // mapped already maximized therefore draws the restore glyph on frame one.
   if (event === 'frontend-ready') emitWindowState(true)
+  if (event === 'frontend-ready') pageDown = false
   if (event === 'window-control') handleWindowControl(payload)
   if (event === 'reload-ready' && reloadRequested) {
     clearReloadRequest()
@@ -1055,7 +1104,20 @@ app.whenReady().then(async () => {
   win.webContents.on('render-process-gone', (_e, details) => {
     const reason = details ? details.reason : 'unknown'
     console.error('cairn: render-process-gone reason=' + reason)
-    if (reason !== 'clean-exit' && win && !win.isDestroyed()) win.webContents.reload()
+    if (reason === 'clean-exit' || !win || win.isDestroyed()) return
+    pageDown = true
+    const reload = () => { if (win && !win.isDestroyed()) win.webContents.reload() }
+    if (!crashLoop.crashed(Date.now())) {
+      void drafts.settled(SAVE_WAIT_MS).then(reload)
+      return
+    }
+    console.error('cairn: the page keeps crashing; not reloading it by itself')
+    if (HEADLESS) return
+    void askAfterCrashLoop().then((pick) => {
+      if (pick === 'quit') return addon.confirmClose(true, null)
+      crashLoop.reset()
+      reload()
+    })
   })
   win.webContents.on('unresponsive', () => {
     console.error('cairn: renderer unresponsive')
@@ -1074,6 +1136,12 @@ app.whenReady().then(async () => {
      which is exactly how `lib.rs` behaves, and it means there is one place
      that decides the process may go away. */
   win.on('close', (e) => {
+    // A dead page cannot answer the handshake, and its watchdog would discard
+    // the text held for the next one. The user closes again a moment later.
+    if (pageDown && !drafts.empty()) {
+      e.preventDefault()
+      return
+    }
     if (addon.beginClose()) e.preventDefault()
   })
 

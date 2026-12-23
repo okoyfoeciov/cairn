@@ -164,6 +164,7 @@ async function bootMain(extraReturns = {}) {
     './ipc:onFlushForReload': () => Promise.resolve(),
     // §7.5 / M65: 'none' so boot() applies NO vault — every application in this
     // file goes through the event, which is the only path the app uses.
+    './ipc:crashDrafts': () => [],
     './ipc:currentVault': () => Promise.resolve({ state: 'none' }),
     // §0.12 E14.  A SENTINEL, not the real join: `absolutePath` is a pure
     // function with its own unit test in chrome-ui.test.mjs, and what this file

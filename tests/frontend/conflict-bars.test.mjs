@@ -122,6 +122,7 @@ async function bootMain(over = {}) {
     './ipc:onFlushAndClose': () => Promise.resolve(),
     './ipc:onFlushForReload': () => Promise.resolve(),
     './editor:onFlushAndClose': () => Promise.resolve({ ok: true }),
+    './ipc:crashDrafts': () => [],
     './ipc:currentVault': () => Promise.resolve({ state: 'none' }),
     './ipc:treeSnapshot': () => Promise.resolve(new ArrayBuffer(64)),
     './ipc:secretNotes': () => Promise.resolve([]),

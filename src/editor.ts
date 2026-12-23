@@ -83,6 +83,8 @@ import { clipMenu, imageMenu, openMenu } from './menu'
  * transport field would make it optional at exactly the call site where it is
  * the whole point. */
 import { openModal } from './modal'
+import { createDraftSender } from './draft'
+import type { DraftBody } from './draft'
 
 /* ===========================================================================
  * 0.  The wire shapes this module consumes (see the header note).
@@ -169,6 +171,9 @@ export interface EditorHooks {
   onPathChanged?: (path: string) => void
   onDirtyChanged?: (dirty: boolean) => void
   onNoteStateChanged?: (state: NoteState, err: VaultErrorLike | null) => void
+  /** §0.64 E117: the unsaved text for the main process to hold; null once it
+   *  is on disk or discarded. */
+  onDraft?: (d: DraftBody | null) => void
   /** A background flush (idle, max, blur, hidden) that was refused. */
   onFlushError?: (reason: FlushReason, err: VaultErrorLike) => void
   /** §7.4: no note open.  The shell hides the tab.  There is no longer a
@@ -272,9 +277,29 @@ function asVaultError(e: unknown): VaultErrorLike {
   return fail('io', String(e))
 }
 
+const drafts = createDraftSender({
+  snapshot: () => view === null || open === null || !dirty
+    ? null
+    : {
+        path: open.path,
+        text: view.state.doc.toString(),
+        baseMtimeMs: open.baseMtimeMs,
+        flags: open.flags,
+        state: noteState,
+      },
+  send: (d) => hooks.onDraft?.(d),
+  busy: scrollBusy,
+})
+
+/** Something the held copy records has changed while there is unsaved text. */
+function touchDraft(): void {
+  if (dirty && hooks.onDraft) drafts.touch()
+}
+
 function setDirty(v: boolean): void {
   if (dirty === v) return
   dirty = v
+  if (!v) drafts.clear()
   hooks.onDirtyChanged?.(v)
 }
 
@@ -282,6 +307,7 @@ function setNoteState(s: NoteState, err: VaultErrorLike | null): void {
   noteState = s
   lastError = err
   if (s !== 'live') cancelTimers()
+  touchDraft()
   reconfigureEditable()
   hooks.onNoteStateChanged?.(s, err)
 }
@@ -457,6 +483,7 @@ function onUpdate(u: ViewUpdate): void {
   if (!u.docChanged) return
   docGen++
   setDirty(true)
+  touchDraft()
   scheduleAutosave()
   // Entering secret mode, leaving it, or re-rendering inside it.  The full
   // marker walk runs only when it can change the answer: already in secret
@@ -1174,6 +1201,36 @@ export async function openNote(path: string): Promise<OpenResult> {
 }
 
 /**
+ * §0.64 E117: put back the text a crashed page left unsaved.
+ *
+ * NOTHING IS READ FROM DISK.  The draft keeps the base it was typed against, so
+ * a file that changed since still answers the next write with a conflict, and a
+ * note whose file is gone still shows its only copy.
+ */
+export function restoreDraft(d: DraftBody): boolean {
+  const v = view
+  if (!v || dirty || d.baseMtimeMs === null) return false
+  let next: EditorState
+  try {
+    next = buildDoc(d.path, d.text)
+  } catch {
+    return false
+  }
+  open = { path: d.path, baseMtimeMs: d.baseMtimeMs, flags: d.flags, bytes: utf8Len(d.text) }
+  docGen++
+  applyDoc(v, d.path, next)
+  syncSecretMode()
+  setDirty(true)
+  setNoteState(d.state, d.state === 'live' ? null : fail(
+    d.state === 'conflict' ? 'conflict' : d.state === 'detached' ? 'notFound' : 'vaultLost',
+    'recovered after the page crashed',
+  ))
+  scheduleAutosave()
+  hooks.onPathChanged?.(d.path)
+  return true
+}
+
+/**
  * Secret-file creation's second half (`main.ts` does the `createNote`): fill
  * a fresh EMPTY note with the template.  Refuses anything else — overwriting
  * a non-empty document from a creation gesture would be data loss wearing a
@@ -1332,6 +1389,7 @@ export function adoptRenamedPath(oldPath: string, newPath: string): void {
   if (next === null) return
   rekeyCursor(open.path, next)
   open.path = next
+  touchDraft()
   view?.dispatch({ effects: setTitle.of(basenameNoMd(next)) })
   hooks.onPathChanged?.(next)
 }
@@ -1694,7 +1752,10 @@ async function write(
       note.baseMtimeMs = receipt.mtimeMs
       note.bytes = utf8Len(text)
       if (docGen === gen) setDirty(false)
-      else scheduleAutosave()
+      else {
+        touchDraft()
+        scheduleAutosave()
+      }
       if (noteState === 'conflict') setNoteState('live', null)
     }
     return 'written'

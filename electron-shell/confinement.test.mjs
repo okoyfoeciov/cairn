@@ -818,7 +818,7 @@ function fixtures() {
   if (!PKG_BIN) {
     // The copied shell (T-1): HERE follows the module, so the copy serves its own app/.
     mkdirSync(shellDir, { recursive: true })
-    for (const f of ['app-main.mjs', 'native.mjs', 'confine.mjs', 'preload.cjs', 'cairn.node', 'app']) {
+    for (const f of ['app-main.mjs', 'native.mjs', 'confine.mjs', 'drafts.mjs', 'preload.cjs', 'cairn.node', 'app']) {
       if (existsSync(join(HERE, f))) cpSync(join(HERE, f), join(shellDir, f), { recursive: true })
     }
     if (OVERLAY) for (const f of readdirSync(OVERLAY)) cpSync(join(OVERLAY, f), join(shellDir, f), { recursive: true })

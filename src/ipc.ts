@@ -50,6 +50,7 @@
  */
 
 import { decodeNote } from './note_frame.js'
+import type { Draft, DraftKind, HeldDraft } from './draft'
 
 // Only the names this file's own signatures mention.  `FileGroup` and
 // `VaultError` are part of §1.5 and are re-exported below, but nothing here
@@ -571,6 +572,18 @@ export function emitFrontendReady(): void {
 /** The answer to `nc://flush-for-reload`; false means the shell must not reload. */
 export function emitReloadReady(ok: boolean, detail = ''): void {
   bridge().emit('reload-ready', { ok, detail })
+}
+
+/** §0.64 E117.  What a crashed page left unsaved; empty on an ordinary launch. */
+export function crashDrafts(): HeldDraft[] {
+  return window.__CAIRN_DRAFTS__ ?? []
+}
+
+/** §0.64 E117.  The unsaved text for the shell to hold in memory; null once it is
+ *  safe.  It comes back to a page that replaces a crashed one through
+ *  `crashDrafts`. */
+export function emitDraft(kind: DraftKind, draft: Draft | null): void {
+  bridge().emit('draft', { kind, draft })
 }
 
 /** §0.5 E7.  A three-string union, and the shell IGNORES anything else rather

@@ -1,0 +1,118 @@
+/**
+ * electron-shell/drafts.mjs -- §0.64 E117: the unsaved text the main process
+ * holds, so that a renderer that dies does not take it along.
+ *
+ * IN MEMORY ONLY.  §7.2 rules out a journal file, and a secret note's text must
+ * not gain a second home on disk.  Nothing here writes, and nothing here may be
+ * logged: a draft can be the credentials note.
+ *
+ * No `electron` import, so tests/frontend/drafts.test.mjs runs it under node.
+ */
+
+const KINDS = new Set(['note', 'memoir'])
+const STATES = new Set(['live', 'conflict', 'detached', 'vault-lost'])
+
+/** The page's payload, or null when it is not a draft. */
+function parse(d) {
+  if (d === null || typeof d !== 'object') return null
+  const { path, text, baseMtimeMs, flags, state, root } = d
+  if (typeof path !== 'string' || path === '' || typeof text !== 'string') return null
+  if (typeof baseMtimeMs !== 'number' && baseMtimeMs !== null) return null
+  if (typeof flags !== 'number' || !STATES.has(state)) return null
+  if (typeof root !== 'string' && root !== null) return null
+  return { path, text, baseMtimeMs, flags, state, root }
+}
+
+/** The bases of the last few saves are enough: only a page that has not heard of
+ *  its newest one can still send the base from before it. */
+const LANDED_MAX = 8
+
+export function createDraftStore() {
+  /** kind -> { d, at }.  `at` orders drafts against saves: the page's messages
+   *  arrive in the order it sent them. */
+  const held = new Map()
+  /** path -> { from, to }: the last save that landed there. */
+  const landed = new Map()
+  const underway = new Set()
+  let seq = 0
+
+  /** A draft typed on top of a save the page has not heard of yet: without the
+   *  new base it would come back in conflict with the user's own text. */
+  const rebase = (d) => {
+    const w = landed.get(d.path)
+    if (!w || w.from !== d.baseMtimeMs) return d
+    return { ...d, baseMtimeMs: w.to, state: d.state === 'conflict' ? 'live' : d.state }
+  }
+
+  function onLanded(call, mtimeMs) {
+    landed.delete(call.path)
+    landed.set(call.path, { from: call.from, to: mtimeMs })
+    if (landed.size > LANDED_MAX) landed.delete(landed.keys().next().value)
+    for (const [kind, h] of held) {
+      if (h.d.path !== call.path) continue
+      // Sent before the save was: the save carried the same text or newer, and
+      // putting this back would undo it.
+      if (h.at < call.at) held.delete(kind)
+      else held.set(kind, { ...h, d: rebase(h.d) })
+    }
+  }
+
+  return {
+    /** The page's newest unsaved text for `kind`; `draft: null` means saved. */
+    put(payload) {
+      const kind = payload && payload.kind
+      if (!KINDS.has(kind)) return false
+      if (payload.draft === null) {
+        held.delete(kind)
+        return true
+      }
+      const d = parse(payload.draft)
+      if (d === null) return false
+      held.set(kind, { d: rebase(d), at: ++seq })
+      return true
+    },
+    /** Run a `write_note` and learn its outcome here as well: the page that
+     *  asked may be dead by the time it lands. */
+    async track({ path, baseMtimeMs }, write) {
+      const mine = [...held.values()].find((h) => h.d.path === path)
+      // *Keep mine* sends no base; what it replaces is what the page still holds.
+      const call = { path, from: baseMtimeMs ?? mine?.d.baseMtimeMs, at: ++seq }
+      const p = write()
+      underway.add(p)
+      try {
+        const receipt = await p
+        onLanded(call, receipt.mtimeMs)
+        return receipt
+      } finally {
+        underway.delete(p)
+      }
+    },
+    /** Resolves once no save is under way, or after `ms` on a hung disk. */
+    async settled(ms) {
+      if (underway.size === 0) return
+      let timer
+      await Promise.race([
+        Promise.allSettled([...underway]),
+        new Promise((r) => { timer = setTimeout(r, ms) }),
+      ])
+      clearTimeout(timer)
+    },
+    /** Everything held, for the page that replaces a dead one.  Not removed:
+     *  the new page says when the text is safe, by the same `put`. */
+    all: () => [...held].map(([kind, h]) => ({ kind, ...h.d })),
+    empty: () => held.size === 0,
+  }
+}
+
+/** True once `limit` crashes fall inside `windowMs`: reloading is not helping. */
+export function createCrashLoop({ limit = 3, windowMs = 60_000 } = {}) {
+  let times = []
+  return {
+    crashed(now) {
+      times = times.filter((t) => now - t < windowMs)
+      times.push(now)
+      return times.length >= limit
+    },
+    reset() { times = [] },
+  }
+}

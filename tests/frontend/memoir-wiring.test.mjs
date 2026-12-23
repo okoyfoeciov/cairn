@@ -137,6 +137,7 @@ async function bootMain(memoirFake) {
       return Promise.resolve()
     },
     './ipc:onFlushForReload': () => Promise.resolve(),
+    './ipc:crashDrafts': () => [],
     './ipc:currentVault': () => Promise.resolve({ state: 'none' }),
     './ipc:treeSnapshot': () => Promise.resolve(new ArrayBuffer(64)),
     './ipc:showMainWindow': () => Promise.resolve(),

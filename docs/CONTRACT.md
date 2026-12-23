@@ -239,6 +239,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.63, then 
 | E114 | The page sends only to ai-service's three routes: one filterless `onBeforeRequest` in main cancels every other request (http, https, ws, wss); the SharedWorker switch, FedCM turned off, a WebRTC UDP policy, a dead proxy and host-resolver rules close what that hook cannot see; the one exception is the pronunciation clip, which main fetches (E116); `open_external` still sends, only right after a real click or key press (E115) | §0.61 |
 | E115 | Command 22 `open_external` opens a link only while the page holds transient user activation (a real click or key press, about 5 s), read by main in its own isolated world; a refusal is `invalidPath`; main refuses Electron's `openExternal` permission; typing counts and one activation is not used up | §0.62 |
 | E116 | Main fetches the pronunciation clip: the page plays `app://cairn/mw-clip?src=<MW URL>`; main admits only Merriam-Webster's `/audio/prons/en/us/mp3/<folder>/<name>.mp3` shape and fetches it with Node's own client; the clip's file name, seen by Merriam-Webster, is the accepted leak | §0.63 |
+| E117 | Unsaved text survives a crashed page: the page sends its unsaved note and journal entry to main, which holds them in memory only and hands them to the page it reloads; three crashes in a minute stop the reloads and ask | §0.64 |
 
 ### §0.1 — DELETED (the errata changelog; the X/Y/Z ids it alone defined are folded into §0's index).
 
@@ -3223,6 +3224,55 @@ at 30).
     not run; `explain-badge.test.mjs` 21 of 21, the dpr 1.25 row included; `npm test`
     `ℹ tests 1068`, `ℹ pass 1068`, `ℹ fail 0`.
 
+### §0.64 — Unsaved text survives a crashed page (E117)
+
+**User ruling (2026-12-23):** fix the bug that a crash loses the text just typed. Before it, a dead
+renderer was reloaded and the note reopened from disk: up to 5 s of typing was gone, and everything
+typed since a conflict, a detach or a lost vault, because autosave is stopped in those states (§7.2).
+
+- **What is held.** The unsaved text of the open note and of the journal page: path, text, base mtime,
+  flags, note state and vault root. The main process holds the newest of each kind
+  (`electron-shell/drafts.mjs`). **In memory only:** it is never written to disk and never logged,
+  because a secret note's text must not gain a second home. §7.2's "no journal or WAL" stands.
+- **Sending** (`src/draft.ts`). The page emits `draft` with `{ kind, draft }`. The first change goes at
+  once; later ones at least 200 ms apart, and at least 25 times what the last send cost, so sending
+  takes at most 1/25 of the time. A send waits while a scroll is in flight. `draft: null` follows when
+  the text is on disk or the user discarded it. The journal clears its draft after the write's
+  receipt, not with its dirty flag, which it drops before the write.
+- **A save the page never heard back from.** Every `write_note` runs through the store. When it lands,
+  text the page sent before that save is dropped, because the save carried the same or newer text;
+  text sent after it takes the new base, so it does not conflict with the user's own save. The reload
+  waits up to 2 s for a save under way.
+- **Restoring.** After `render-process-gone` main reloads the page. `preload.cjs` asks for the drafts
+  synchronously (`cairn:drafts`) and publishes `window.__CAIRN_DRAFTS__` when there are any, so they
+  are there before the last note is opened. `applyVaultInfo` puts back the drafts of the vault it
+  applies, and no other, before the tree loads: the tree's check of the open note then marks one whose
+  file has gone. With no vault open, the text waits read-only behind the vault-lost bar. **Nothing is read from disk and nothing is written by the restore:** the text
+  comes back unsaved, against the base it was typed on, and in the state it was in. So a file changed
+  since still conflicts, a deleted file is not brought back, and a note whose vault is lost comes back
+  read-only behind the vault-lost bar. Main keeps the draft until the new page says the text is safe,
+  so a second crash loses nothing.
+- **Never dropped in silence.** Text that cannot be put back is offered for copying in a dialog. A
+  close while the page is down is refused when text is held, because a dead page cannot answer
+  §1.6's handshake; a close before the text is back asks first.
+- **A page that keeps crashing.** The third crash within a minute is not reloaded. A dialog offers
+  *Try again* (the default, and what Escape does), *Copy unsaved text* when there is any, and *Quit*.
+  After a copy it says to paste first: on a desktop with no clipboard manager the copy goes with the
+  app.
+- **What it does not cover.** A crash of the main process, a kill of the whole app and a power cut:
+  §7.2's figures stand for those. A Properties field still being edited is not in the document yet, so
+  it is not held. Undo history and the cursor are not restored.
+- **Cost** (Debian, 160 keys at 20 per second): on a 20 KB and a 1 MB note the 95th percentile of
+  the page's lateness to a key is unchanged (0.4 to 0.5 ms). On a 7 MB note it goes from 0.3 to
+  1.7 ms, with one 50 ms task in the run.
+- **Not changed:** the IPC table (30): `draft` is an event and `cairn:drafts` a load-time question,
+  like the injected widths.
+- **Covered by:** `electron-shell/crash-draft.test.mjs` (a real renderer killed under a typed, a
+  conflicted, a deleted, a vault-lost, a secret and a saved note and the journal; under a save and
+  under a quit; the crash loop; no copy on disk), `tests/frontend/main-flows.test.mjs` (the order, the
+  prompts), `tests/frontend/drafts.test.mjs` (the store, the crash loop, the dialog, the
+  sender) and `tests/frontend/explain-persist.test.mjs` (the preload).
+
 ## 1. The IPC contract
 
 ### 1.1 Conventions (normative)
@@ -3378,6 +3428,7 @@ One namespace: **`nc://`**. `vault://`, `note://` and `tree:` are STRUCK everywh
 | `nc://flush-and-close` | `{ deadlineMs: 2000 }` | a close/quit was intercepted; the frontend must flush | editor |
 | `nc://flush-for-reload` | `{}` | **dev shell only:** a rebuilt bundle was detected; flush before the window reloads | editor / memoir / state |
 | `reload-ready` | `{ ok: boolean, detail?: string }` | the page's answer to `nc://flush-for-reload` | `electron-shell/app-main.mjs` |
+| `draft` | `{ kind: "note" \| "memoir", draft: Draft \| null }` | unsaved text, for main to hold in memory; `null` once it is safe (§0.64 E117). Never logged, `CAIRN_DIAG` included | `electron-shell/app-main.mjs` |
 | `nc://window-state` | `{ maximized: boolean }` | the WM maximizes/unmaximizes, or the app toggles it | chrome (§0.5 E7) |
 | `geometry-report` | the probe result object | `--pixeltest` only | `electron-shell/app-main.mjs` — §5.11 |
 | `bench-mark` | `{ mark: string, epoch_ms: number }` | only under `window.__CAIRN_BENCH__` | **none on this shell** — `src/bench.ts` still emits it and nothing consumes it; the memory harness is retired. Treated as dead code |
@@ -4842,6 +4893,7 @@ src/tables.ts            03  the table widget
 src/totp.ts              03  the totp block (§0.46)
 src/secrets.ts           03  secret notes
 src/memoir.ts            03  the Memoir tab
+src/draft.ts             03  E117: sends the unsaved text to main, spaced by what a send costs
 src/epub.ts              02  the EPUB container, OPF/spine/TOC and chapter text
 src/reader.ts            03  the EPUB reader surface, sanitising renderer and word pick (E109)
 src/find.ts              03  the find bar, shared by the note viewer and the reader
@@ -4869,6 +4921,7 @@ core/napi/src/lib.rs     07  the binding layer — no logic, no wire types (§6.
 core/tests/*             02  vault_ops, dataloss, path_safety, search_int, frame_fixtures, …
 electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112), capture probes
 electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
+electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text and the crash-loop count; no electron import
 electron-shell/preload.cjs    07  the page bridge
 electron-shell/native.mjs     07  the addon loader and the value envelope
 electron-shell/build-app.mjs  07  the frontend build (§6.3)
@@ -4978,6 +5031,8 @@ unconditionally on note switch, window blur, `visibilitychange` to hidden, and t
 `Mod-s` flushes and returns `true` to suppress the engine's own save dialog. The core does no
 autosave timing and holds no dirty buffer. Maximum loss on a hard power cut: **800 ms
 idle-triggered, 5 s under sustained typing.** There is deliberately no journal or WAL.
+A crash of the page alone loses far less: the main process holds the unsaved text in memory and the
+reloaded page puts it back (§0.64 E117).
 
 On `VaultError::Conflict` the buffer stays dirty, **autosave stops for that note**, and a
 non-blocking bar offers *Keep mine* (re-write with `baseMtimeMs: null`) or *Reload from disk*.

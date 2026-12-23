@@ -584,9 +584,10 @@ const MAX_MS  = 5000    // ceiling, from the FIRST unsaved keystroke
   every path in §9.5 that stops autosave.
 * The serialise step must not land on a frame in which a scroll is in flight (§7.3). The debounce
   already gives it somewhere else to go; this is a scheduling rule, not a new timer.
-* There is deliberately **no journal / WAL / crash-recovery file** — it would need either a second
-  in-memory copy of the buffer or a disk write per keystroke, and CONTRACT.md §7.2 has already sized
-  the risk it would cover.
+* There is deliberately **no journal / WAL / crash-recovery file**: CONTRACT.md §7.2 has sized the
+  risk it would cover, and a secret note must not gain a second home on disk. A crash of the page
+  alone is covered without one: the main process holds the unsaved text in memory (CONTRACT.md §0.64
+  E117).
 
 ### 9.2 The flush points
 
