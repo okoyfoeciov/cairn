@@ -330,16 +330,41 @@ function recoverDrafts(root: string): { any: boolean; note: boolean } {
 }
 
 async function offerStuckText(stuck: HeldDraft[]): Promise<void> {
-  const pick = await openModal({
-    title: 'Some unsaved text could not be put back.',
-    detail: 'You were writing it in ' + stuck.map((d) => d.path).join(' and ') + ' when Cairn crashed. Copy it now and paste it where you want it.',
-    buttons: [
-      { id: 'keep', label: 'Copy the text' },
-      { id: 'discard', label: 'Discard it', destructive: true },
-    ],
-    defaultId: 'keep',
-  })
-  if (pick !== 'discard') await copyText(stuck.map((d) => d.text).join('\n\n'))
+  const text = stuck.map((d) => d.text).join('\n\n')
+  const where = 'You were writing it in ' + stuck.map((d) => d.path).join(' and ') + ' when Cairn crashed. '
+  // This dialog is the only place where the text still is.
+  for (let detail = where + 'Copy it now and paste it where you want it.'; ; detail = where + 'It could not be copied. Try again.') {
+    // A second dialog would be refused, and nobody would see the text's.
+    while (modalIsOpen()) await new Promise((r) => setTimeout(r, 200))
+    const pick = await openModal({
+      title: 'Some unsaved text could not be put back.',
+      detail,
+      buttons: [
+        { id: 'keep', label: 'Copy the text' },
+        { id: 'discard', label: 'Discard it', destructive: true },
+      ],
+      defaultId: 'keep',
+    })
+    if (pick === 'discard' || await copied(text)) return
+  }
+}
+
+/** The browser's clipboard takes a text of any length.  Command 23 takes a short one
+ *  only, but also in a window without the focus. */
+async function copied(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    /* The command, then. */
+  }
+  try {
+    await copyText(text)
+    return true
+  } catch (err) {
+    reportError(err, 'recover-draft')
+    return false
+  }
 }
 
 async function applyVaultInfo(info: VaultInfo): Promise<void> {

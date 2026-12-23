@@ -236,6 +236,51 @@ test('E117 — text that cannot be put back is offered, and never goes into anot
   }
 })
 
+test('E117 — `Copy the text` takes a text of any length, and asks again when nothing was copied', async () => {
+  const long = 'x'.repeat(5000)
+  const run = async ({ clipboard, picks, open = () => false }) => {
+    const modals = []
+    const command = []
+    const own = Object.getOwnPropertyDescriptor(globalThis.navigator, 'clipboard')
+    Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } })
+    try {
+      const { apply } = await bootMain({
+        ...opening,
+        './ipc:crashDrafts': () => [heldNote({ text: long })],
+        './editor:restoreDraft': () => false,
+        './modal:openModal': (a) => { modals.push(a[0]); return Promise.resolve(picks.shift() ?? 'discard') },
+        './modal:modalIsOpen': open,
+        // As the real command 23 does.
+        './ipc:copyText': (a) => { command.push(a[0]); return a[0].length > 4096 ? Promise.reject({ kind: 'invalidPath' }) : Promise.resolve() },
+      })
+      await quietly(async () => {
+        await apply(vaultInfo())
+        for (let i = 0; i < 50 && modals.length === 0; i++) await new Promise((r) => setTimeout(r, 20))
+        await drain()
+      })
+    } finally {
+      if (own) Object.defineProperty(globalThis.navigator, 'clipboard', own)
+      else delete globalThis.navigator.clipboard
+    }
+    return { modals, command }
+  }
+  const taken = []
+  const easy = await run({ clipboard: async (t) => { taken.push(t) }, picks: ['keep'] })
+  assert.deepEqual([taken, easy.command, easy.modals.length], [[long], [], 1])
+
+  let busy = 2
+  const waited = await run({ clipboard: async () => {}, picks: ['keep'], open: () => busy-- > 0 })
+  assert.equal(waited.modals.length, 1)
+  assert.ok(busy < 0, 'the dialog was asked for while another one was open')
+
+  let tries = 0
+  const hard = await run({ clipboard: async () => { if (++tries === 1) throw new Error('not focused') }, picks: ['keep', 'keep'] })
+  assert.equal(hard.command.length, 1, 'the command was not tried')
+  assert.equal(hard.modals.length, 2, 'the text is gone and nobody was told')
+  assert.match(hard.modals[1].detail, /could not be copied/i)
+  assert.equal(tries, 2)
+})
+
 test('E117 — a quit before the text is back asks, and only `quit` quits', async () => {
   for (const pick of ['keep', 'quit']) {
     const { calls, got } = await bootMain({
