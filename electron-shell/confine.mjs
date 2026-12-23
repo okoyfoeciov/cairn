@@ -199,15 +199,10 @@ export const WEBRTC_POLICY = 'disable_non_proxied_udp'
     ai-service at any path the page chose (measured). The browser feature is
     turned off; the Blink switch alone hides the API but still sent (measured). */
 export const EGRESS_FEATURES_OFF = 'FedCm'
-/** Nothing to do with the network.  Chromium may hold a scrolled frame back for
-    a few refreshes while it waits for the page, and in a note that shows as a
-    stutter.  Named here because a second --disable-features replaces the first.
-    Measure it again with each Electron: a name that is gone does nothing. */
-export const FRAME_FEATURES_OFF = 'DeferImplInvalidation'
 /** --disable-features with ours added, keeping whatever the command line had. */
 export function withFeaturesOff(current) {
   const have = String(current ?? '').split(',').map((f) => f.trim()).filter((f) => f !== '')
-  return [...new Set([...have, EGRESS_FEATURES_OFF, FRAME_FEATURES_OFF])].join(',')
+  return [...new Set([...have, EGRESS_FEATURES_OFF])].join(',')
 }
 
 /** onHeadersReceived body for the ai-service origins only. Strips any

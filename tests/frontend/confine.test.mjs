@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
-  AI_ROUTES, APP_HOST, APP_INDEX, APP_PRIVILEGES, APP_SCHEME, DEAD_PROXY, EGRESS_BLINK_OFF, EGRESS_FEATURES_OFF, FRAME_FEATURES_OFF, WEBRTC_POLICY,
+  AI_ROUTES, APP_HOST, APP_INDEX, APP_PRIVILEGES, APP_SCHEME, DEAD_PROXY, EGRESS_BLINK_OFF, EGRESS_FEATURES_OFF, WEBRTC_POLICY,
   aiOrigins, aiPatterns, appHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules, egressProxy, explainBase,
   loopbackOrigin, refuseFile, resolveAppPath, withCors, withFeaturesOff,
 } from '../../electron-shell/confine.mjs'
@@ -558,13 +558,11 @@ test('U10 E114 the levers for what the hook cannot see', () => {
   assert.equal(EGRESS_BLINK_OFF, 'SharedWorker')
   assert.equal(WEBRTC_POLICY, 'disable_non_proxied_udp')
   assert.equal(EGRESS_FEATURES_OFF, 'FedCm')
-  // Not a lever: it is here because one switch carries every feature turned off.
-  assert.equal(FRAME_FEATURES_OFF, 'DeferImplInvalidation')
   // Added to what the command line already turned off, never replacing it.
-  assert.equal(withFeaturesOff(''), 'FedCm,DeferImplInvalidation')
-  assert.equal(withFeaturesOff(undefined), 'FedCm,DeferImplInvalidation')
-  assert.equal(withFeaturesOff('A,B'), 'A,B,FedCm,DeferImplInvalidation')
-  assert.equal(withFeaturesOff(' A , FedCm ,'), 'A,FedCm,DeferImplInvalidation')
+  assert.equal(withFeaturesOff(''), 'FedCm')
+  assert.equal(withFeaturesOff(undefined), 'FedCm')
+  assert.equal(withFeaturesOff('A,B'), 'A,B,FedCm')
+  assert.equal(withFeaturesOff(' A , FedCm ,'), 'A,FedCm')
 })
 
 test('E114 app-main — one filterless onBeforeRequest, and every lever, before the window', () => {
