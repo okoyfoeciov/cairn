@@ -1653,6 +1653,108 @@ test('releaseVault: a document clicked at any moment of a switch never opens in 
   }
 })
 
+/* The old tree stays on screen until the next one is drawn, and the next vault
+ * may have files of the same names. */
+test('a menu, a name field or a dialog of the closing vault does nothing in the next one', async () => {
+  const CHANGES = ['createNote', 'createFolder', 'importEpub', 'renameEntry', 'moveEntry', 'deleteEntry']
+  const items = (a) => a[0]
+  const boot = async (extra = {}) => {
+    const b = await bootDocuments({
+      './menu:fileRowMenu': items, './menu:folderRowMenu': items, './menu:emptySpaceMenu': items,
+      './modal:openModal': () => Promise.resolve('delete'),
+      './editor:runOnWriteChain': (a) => a[0](),
+      'tree:beginRename': () => ({}), 'tree:beginCreate': () => ({}), 'tree:getSelection': () => [], 'tree:expanded': () => [],
+      ...Object.fromEntries(CHANGES.map((c) => ['./ipc:' + c, () => Promise.resolve({ path: 'Made.md', epoch: 2 })])),
+      ...extra,
+    })
+    const changes = () => CHANGES.filter((c) => b.calls.countOf(c) > 0)
+    const menu = (path, isDir) => b.got.treeHost.onContextMenu({ clientX: 1, clientY: 1 }, path, isDir)
+    const next = () => b.apply(vaultInfo({ root: '/tmp/B', name: 'B' }))
+    return { ...b, changes, menu, next }
+  }
+
+  // What was open when the vault closed goes with it.
+  {
+    const b = await boot()
+    b.calls.clear()
+    await b.release()
+    assert.equal(b.calls.countOf('closeMenu'), 1, 'the menu stays up')
+    assert.equal(b.calls.countOf('releaseRowHost'), 1, 'the name field in the tree stays up')
+  }
+
+  // Nothing new starts from the old tree.
+  const GESTURES = {
+    'a menu on a note': (b) => b.menu('X.md', false),
+    'a menu on a folder': (b) => b.menu('F', true),
+    'a menu on empty space': (b) => b.menu(null, false),
+    'F2': (b) => b.got.treeHost.onRenameRequest('X.md', false),
+    'the Delete key': (b) => b.got.treeHost.onDeleteRequest('X.md', false),
+    'a drop': (b) => b.got.treeHost.onMoveRequest([{ path: 'X.md', isDir: false }], 'F'),
+    'New note': (b) => b.got.chromeDeps.newNote(),
+  }
+  for (const [name, gesture] of Object.entries(GESTURES)) {
+    for (const closing of [true, false]) {
+      const b = await boot()
+      b.calls.clear()
+      await quietly(async () => {
+        if (closing) await b.release()
+        gesture(b)
+        await drain()
+        if (closing) await b.next()
+        await drain()
+      })
+      const started = [...b.changes(), ...['openMenu', 'beginRename'].filter((c) => b.calls.countOf(c) > 0)]
+      assert.equal(started.length, closing ? 0 : 1, `${name}, ${closing ? 'while the vault closes' : 'in an open vault'}: ${started}`)
+    }
+  }
+
+  // A dialog that asks for a name covers the tree, so it can outlive its vault.
+  for (const [name, path, isDir, item] of [
+    ['Rename', 'X.md', false, 'rename'], ['New folder', 'F', true, 'newFolder'], ['New secret file', 'F', true, 'newSecret'],
+  ]) {
+    for (const switched of [true, false]) {
+      let field = null
+      const b = await boot({
+        'tree:beginRename': () => null, 'tree:beginCreate': () => null,
+        './inline-edit:attachNameEditor': (a) => { field = a[1]; return { focus() {} } },
+      })
+      const { document } = globalThis
+      const doc = new ADocument()
+      doc.body = doc.createElement('body')
+      AElement.prototype.appendChild ??= function (n) { this.append(n); return n }
+      globalThis.document = doc
+      try {
+        b.menu(path, isDir)
+        b.calls.argsOf('openMenu')[0][0][item]()
+        assert.notEqual(field, null, `fixture: ${name} asked for no name`)
+        if (switched) { await b.release(); await b.next() }
+        let answer = null
+        void field.onCommit('New').then((a) => { answer = a })
+        await drain()
+        await b.readAll()
+        assert.deepEqual(answer, { ok: true }, `${name}: the dialog stays up`)
+      } finally { globalThis.document = document }
+      assert.equal(b.changes().length, switched ? 0 : 1, `${name}, ${switched ? 'after a switch' : 'in its own vault'}: ${b.changes()}`)
+    }
+  }
+})
+
+test('a switch that is stopped leaves the tree\'s row on what is open', async () => {
+  // A note goes on being read; a book and a file are given up.
+  for (const [path, open] of [['Y.md', 'Y.md'], ['Book.epub', 'X.md'], ['pic.png', 'X.md']]) {
+    let dirty = false
+    const b = await bootDocuments({ './editor:isDirty': () => dirty })
+    await b.clickRow('X.md')
+    await b.readAll()
+    await b.clickRow(path)
+    assert.equal(b.activeRow(), path, 'fixture: the row is marked before the read')
+    dirty = true
+    await quietly(async () => { await assert.rejects(b.release()); await b.readAll() })
+    assert.deepEqual(b.st, { note: open, book: null, file: null, journal: false }, path)
+    assert.equal(b.activeRow(), open, `${path} was clicked and ${open} is open`)
+  }
+})
+
 /* The core gives the old vault up only once it has found the next one, so a
  * folder that is gone leaves the old vault open, and its tree on screen. */
 test('a vault that does not open leaves the one before it usable, with its reading positions', async () => {

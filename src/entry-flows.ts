@@ -52,10 +52,10 @@ import {
 } from './ipc'
 import { bookRowMenu, emptySpaceMenu, fileRowMenu, folderRowMenu, openMenu } from './menu'
 import { openModal } from './modal'
-import { promptForName } from './name-prompt'
+import { promptForName, type NamePrompt } from './name-prompt'
 import type { NoteTab } from './note-tab'
 import { SECRET_TEMPLATE } from './secrets'
-import { isLost, reportError, sameVault, stillIn, vaultInfo, vaultRoot } from './session'
+import { isFrozen, isSwitching, reportError, sameVault, stillIn, vaultInfo, vaultRoot } from './session'
 import { patchUi } from './state'
 import type { TreeController } from './tree'
 
@@ -83,6 +83,13 @@ export interface EntryFlows {
 export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps): EntryFlows {
   const { adoptReaderPath, hideFind, noteTabPath, openNoteAt } = noteTab
 
+  /** The dialog covers the tree and can outlive its vault: a name typed for that one
+   *  is then dropped. */
+  function askName(p: NamePrompt): void {
+    const same = sameVault()
+    promptForName({ ...p, commit: async (name) => { if (same()) await p.commit(name) } })
+  }
+
   /**
    * §0.55 E108 — `Import EPUB`, on a folder row or the empty space at the root.
    * The picker is the MAIN process's; this side only names the destination folder.
@@ -93,7 +100,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * error, no state change.
    */
   async function importEpubInto(parent: string): Promise<void> {
-    if (isLost()) return
+    if (isFrozen()) return
     const here = stillIn()
     try {
       const r = await importEpub(parent)
@@ -123,7 +130,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * tree and creates on commit.
    */
   function newNoteIn(parent: string): void {
-    if (isLost()) return
+    if (isFrozen()) return
     void (async () => {
       const here = stillIn()
       try {
@@ -153,7 +160,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
   }
 
   function newFolderIn(parent: string): void {
-    if (isLost()) return
+    if (isFrozen()) return
     const handle = tree().beginCreate(parent, {
       initial: 'Untitled',
       select: 'all',
@@ -166,7 +173,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
     // A collapsed or off-screen parent has no row to host the editor: ask in the
     // dialog rather than silently do nothing.
     if (!handle) {
-      promptForName({
+      askName({
         title: 'New folder in ' + (parent === '' ? vaultInfo()?.name ?? 'vault' : parent),
         initial: 'Untitled',
         async commit(name) {
@@ -187,7 +194,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * case 11), instead of leaving an `Untitled 3.md` nobody asked for.
    */
   function newSecretIn(parent: string): void {
-    if (isLost()) return
+    if (isFrozen()) return
     const handle = tree().beginCreate(parent, {
       initial: 'Untitled',
       select: 'all',
@@ -203,7 +210,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
     // A collapsed or off-screen parent has no row to host the editor — the same
     // fallback `newFolderIn` keeps for the same reason.
     if (!handle) {
-      promptForName({
+      askName({
         title: 'New secret file in ' + (parent === '' ? vaultInfo()?.name ?? 'vault' : parent),
         initial: 'Untitled',
         suffix: '.md',
@@ -285,7 +292,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * path with no row to host the field.
    */
   function renameFlow(path: string, isDir: boolean): void {
-    if (isLost()) return
+    if (isFrozen()) return
     // A folder shows its whole name; a note and a book show the STEM the row
     // drew (`displayName` strips both extensions).  `inline-edit.ts` always
     // appends `suffix`, so passing a book's full `Book.epub` would commit
@@ -336,7 +343,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
     // No row to host it: the path is not in the tree at all (a snapshot has not
     // landed yet, or it went away under us).  `rowHost` already un-collapses
     // ancestors, so this is not the collapsed-parent case.
-    promptForName({
+    askName({
       title: 'Rename ' + (isDir ? 'folder' : book ? 'book' : attachment ? 'file' : 'note'),
       initial: shown,
       select: 'all',
@@ -355,7 +362,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * the rest continue (there is no cancel on a drop, unlike `deleteTargets`).
    */
   function moveFlow(sources: Entry[], destParent: string): void {
-    if (isLost()) return
+    if (isFrozen()) return
     if (sources.length === 0) return
     // F56: ONE answer for the whole drop.  Every path in it is relative, and the
     // next vault may hold the same ones.
@@ -498,7 +505,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * `'deleted'` and `'failed'` (reported on its own dialog) both continue.
    */
   async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'failed' | 'cancelled'> {
-    if (isLost()) return 'cancelled'
+    if (isFrozen()) return 'cancelled'
 
     // F56: the confirm is an await — a vault switch under the dialog must not
     // retarget the pending relative path into the new vault.
@@ -671,6 +678,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * ROOT from empty space.
    */
   function rowMenu(ev: MouseEvent, path: string | null, isDir: boolean): void {
+    if (isSwitching()) return
     const opts = { x: ev.clientX, y: ev.clientY, label: 'Row actions' }
     if (path === null) {
       openMenu(
@@ -739,7 +747,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
     if (!cur) return
     const parent = parentOf(cur)
     let parentGone = false
-    promptForName({
+    askName({
       title: 'Save a copy of this note',
       initial: displayName(cur),
       select: 'all',

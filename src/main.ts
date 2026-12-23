@@ -107,6 +107,7 @@ import {
   currentVault,
 } from './ipc'
 import type { VaultInfo } from './ipc'
+import { closeMenu } from './menu'
 import { modalIsOpen, openModal } from './modal'
 import { mountFind, type FindPanel } from './find'
 import type { DraftBody, DraftKind, HeldDraft } from './draft'
@@ -274,7 +275,10 @@ async function releaseVault(reason: string): Promise<void> {
   hideFind()
   // 4. Cancel the search and clear the panel.
   search.reset(null)
-  // 5. Drop the blob and the per-vault view state.  The next `applySnapshot`
+  // 5. A menu or a name field over the old tree acts on paths of this vault.
+  closeMenu()
+  tree.releaseRowHost()
+  // Drop the blob and the per-vault view state.  The next `applySnapshot`
   //    replaces the ui/visible arrays and the name cache wholesale (§3.5).
   tree.setActivePath(null)
   tree.setExpanded([])

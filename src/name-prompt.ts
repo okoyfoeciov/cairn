@@ -11,7 +11,7 @@
 
 import { attachNameEditor } from './inline-edit'
 
-interface NamePrompt {
+export interface NamePrompt {
   title: string
   initial: string
   select?: 'all' | 'stem'

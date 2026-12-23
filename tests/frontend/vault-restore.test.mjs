@@ -364,7 +364,7 @@ test('New secret file names through the inline row, with the dialog fallback', a
   const body = functionSource(read('src/entry-flows.ts'), 'newSecretIn', 'entry-flows.ts')
   assert.match(body, /tree\(\)\.beginCreate\(parent,/, 'the secret create reserves no inline row')
   assert.match(body, /suffix: '\.md'/, 'the field would commit without the extension')
-  assert.match(body, /promptForName\(\{/, 'no fallback when no row can host the editor')
+  assert.match(body, /askName\(\{/, 'no fallback when no row can host the editor')
   assert.equal(body.match(/await createSecretNote\(parent, name\)/g)?.length, 2,
     'the commit of the row, or of the dialog, does not reach the shared second half')
 })

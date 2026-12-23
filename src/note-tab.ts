@@ -507,9 +507,13 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
   }
 
   /** Before the first `await` of a release: a read that lands during it must not
-   *  take the pane. */
+   *  take the pane.  The release can still abort, so the tree's row goes back to
+   *  the document that is open. */
   function cancelOpens(): void {
     ++surfaceSeq
+    reader?.cancelOpen()
+    preview?.cancelOpen()
+    tree().setActivePath(openDocumentPath())
   }
 
   /** The surfaces' part of step 1, once the editor is clean.  REJECTS when the

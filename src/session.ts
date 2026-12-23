@@ -25,6 +25,9 @@ export const vaultInfo = (): VaultInfo | null => vault
 export const vaultRoot = (): string | null => vault?.root ?? null
 export const isLost = (): boolean => lost !== null
 export const isSwitching = (): boolean => switching
+/** No change to a file may start from the tree on screen: its vault is lost, or it
+ *  is the tree of a vault that has closed. */
+export const isFrozen = (): boolean => lost !== null || switching
 /** The root of the vault that is lost.  It outlives `vaultReleased()`: only the
  *  next vault that opens ends the loss. */
 export const lostRoot = (): string | null => lost
