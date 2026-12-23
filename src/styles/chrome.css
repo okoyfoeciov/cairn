@@ -400,12 +400,9 @@
 .sidebar-resize:hover,
 .sidebar-resize.is-active { background: var(--accent); border-color: var(--accent); }
 
-/* While dragging, the cursor must not flicker as the pointer crosses the panes,
- * and nothing may select.  Obsidian does the same with `body.is-grabbing`. */
-.is-grabbing, .is-grabbing * {
-  cursor: col-resize !important;
-  user-select: none;
-}
+/* Nothing may select during a drag.  The cursor is tree.css's
+ * `body.is-grabbing` rule. */
+.is-grabbing, .is-grabbing * { user-select: none; }
 
 .editor {
   flex: 1 1 auto;
