@@ -5,14 +5,12 @@
  * ===========================================================================
  * WHY THIS IS A CHILD PROCESS AND NOT A UNIT TEST
  * ===========================================================================
- * The bug this guards against was NOT a wrong function. Every function
- * involved was already correct: `chrome.ts:547-549` wired the buttons,
- * `ipc.ts:421` emitted the action, `wheel.ts`-style globals had readers ready.
- * What was missing was a SEAM -- Tauri's `initialization_script` and its
- * `window-control` listener had no counterpart in `electron-shell/`, so
- * `__CAIRN_OS__` was never defined, `.window-controls` stayed `display: none`,
- * and the emits fell into a handler that answered `frontend-ready` and nothing
- * else. A unit test on either end would have PASSED throughout.
+ * The bug this guards against is NOT a wrong function.  Every function can be
+ * correct -- `chrome.ts` wires the buttons, `ipc.ts`'s `emitWindowControl` sends
+ * the action -- while the SEAM between the page and the shell is missing:
+ * without `__CAIRN_OS__` the cluster stays `display: none`, and without a
+ * `window-control` arm in `cairn:emit` the clicks reach nobody.  A unit test on
+ * either end PASSES throughout.
  *
  * So the only test that can fail for the right reason is one that crosses
  * every link: a real click on the real button, through `chrome.ts`'s own
@@ -94,13 +92,8 @@ function runProbe() {
         ...process.env,
         CAIRN_HEADLESS: '1',
         CAIRN_WINCTL_PROBE: '1',
-        /* HERMETIC, since §8.2 step 5 put `prefs.rs` in this process.
-           `app-main.mjs` now hands the addon a REAL `state.json` -- the same
-           `~/.config/com.cairn.app/state.json` the Tauri build writes -- and a
-           test that boots the app must not be able to rewrite the vault,
-           recents or window geometry of the person running it. That is
-           spike-M D1's exact failure mode: configuration arriving from ambient
-           state nobody in the run declared. */
+        /* HERMETIC: a test that boots the app must not rewrite the vault, the
+           recents or the sizes in the state.json of the person running it. */
         CAIRN_STATE_DIR: stateDir,
         // Not inherited: they would change what the probe is looking at.
         CAIRN_ELECTRON_GEOM: '',
@@ -153,8 +146,7 @@ test('§0.5 E7: the window controls are drawn, and only on Linux', { skip: SKIP 
     assert.equal(probe.controlsVisible, true, '.window-controls present but not visible')
     assert.deepEqual(probe.buttons, [true, true, true], 'a control button is missing')
   } else {
-    // The Tauri build's macOS behaviour, preserved: global absent, data-os
-    // stands at "macos", cluster hidden. lib.rs:233-237 says the same.
+    // macOS: the global absent, data-os stands at "macos", the cluster hidden.
     assert.equal(probe.cairnOs, null, '__CAIRN_OS__ must not be set off Linux')
     assert.equal(probe.dataOs, 'macos')
     assert.equal(probe.controlsVisible, false)
@@ -194,8 +186,8 @@ test('§0.5 E7: nc://window-state reaches the renderer, deduped', { skip: SKIP }
 
 test('§0.5 E7: an unknown action is ignored, never defaulted', { skip: SKIP }, async () => {
   const { probe } = await probeOnce()
-  // lib.rs:348-350: guessing `close` on drift is unthinkable. The window must
-  // still exist, and must not have silently toggled either.
+  // Guessing `close` when the two ends have drifted is unthinkable. The window
+  // must still exist, and must not have silently toggled either.
   assert.equal(probe.unknownActionSurvived, true, "'frobnicate' destroyed the window")
   assert.equal(probe.maxAfterUnknown, false, "'frobnicate' changed the maximize state")
 })
@@ -214,7 +206,7 @@ test('§0.5 E7: the ✕ closes the window THROUGH the §1.6 handshake', { skip: 
      the REAL frontend's flushAndClose() -> confirm_close(true) -> flush_prefs
      -> AppCtx::quit -> app.exit(0). A window destroyed by any other route
      reports `false` and fails here, which is exactly the `destroy()` regression
-     lib.rs warns about and dl_03/dl_04/dl_28 exist to prevent. */
+     dl_03/dl_04/dl_28 exist to prevent. */
   assert.equal(
     closed.viaHandshake,
     true,

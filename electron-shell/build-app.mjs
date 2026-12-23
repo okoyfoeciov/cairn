@@ -31,8 +31,7 @@ const HERE = dirname(SELF)
 const ROOT = dirname(HERE)
 const OUT = join(HERE, 'app')
 
-// The same cascade order build.mjs pins (tokens.css first -- every other sheet
-// assumes its custom properties exist).
+// The cascade's order.  tokens.css first: every other sheet uses its properties.
 export const CSS_ORDER = [
   'tokens.css',
   'base.css',
@@ -47,9 +46,8 @@ export const CSS_ORDER = [
   'preview.css',
 ]
 
-/** The token src/index.html carries where the stylesheet is inlined. Spelled the
- *  same way build.mjs spells it, and for the same reason: a second literal copy
- *  of the token anywhere in this file would be a candidate substitution site. */
+/** The token src/index.html carries where the stylesheet is inlined.  Written in
+ *  two pieces so that this file is not itself a place to substitute it. */
 const PLACEHOLDER = '<!' + '--CSS-->'
 
 /* The stylesheet, in one esbuild pass, in CSS_ORDER, with K5's drag-region sheet
@@ -125,8 +123,7 @@ async function main() {
   const css = await bundleCss()
 
   // The real index.html, with its CSS placeholder filled and its script URL
-  // cache-busted by the app.js hash. Read, never modified in place --
-  // src/index.html is owner 01's.
+  // cache-busted by the app.js hash. Read, never modified in place.
   const html = readFileSync(join(ROOT, 'src', 'index.html'), 'utf8')
 
   /* EXACTLY ONE, not "at least one": String.replace substitutes the FIRST

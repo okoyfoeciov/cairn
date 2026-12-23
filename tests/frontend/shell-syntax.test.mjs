@@ -67,7 +67,7 @@ test('electron-shell: every shell script parses', () => {
  * variable is ever set and neither ever will be — the window server is Quartz —
  * so the guard was not "no display", it was **"not Linux" wearing a display
  * check's clothes**, and it skipped 16 passing tests on the first macOS run.
- * That module's header writes the whole thing up.
+ * CONTRACT §0.22.2 E40 is the ruling.
  *
  * SIX SUITES WRITTEN AFTER THAT FIX RE-INTRODUCED IT, by copying the old
  * literal: live-preview, indent, fold, empty-pane, totp and pane-paint — which
