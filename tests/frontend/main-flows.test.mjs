@@ -1426,7 +1426,8 @@ test('a tree reply of the vault before is dropped, with the scroll, the note and
   await reply(0, 'tree A')
   assert.deepEqual(applied(calls), [], 'the closed vault wrote into the open one')
   await reply(1, 'tree B')
-  assert.deepEqual(applied(calls), ['applySnapshot tree B', 'setSecrets secret.md', 'setScrollTop 5', 'openNote in-B.md'])
+  assert.deepEqual(applied(calls),
+    ['setSecrets ', 'applySnapshot tree B', 'setScrollTop 5', 'openNote in-B.md', 'setSecrets secret.md'])
 })
 
 test('a row clicked before the next vault has drawn its own tree opens nothing; the vault\'s own note still opens', async () => {
@@ -1437,7 +1438,7 @@ test('a row clicked before the next vault has drawn its own tree opens nothing; 
     './ipc:secretNotes': () => new Promise((r) => { marks.push(r) }),
   })
   const click = async () => { calls.clear(); got.treeHost.openNote('X.md'); await drain(); return calls.argsOf('openNote') }
-  await apply(A)
+  await apply({ ...A, sort: 0 })
   await reply(0, 'tree A')
   await release('switch')
   // The watcher's last word on the closed vault: the tree is still the old one.
@@ -1450,11 +1451,13 @@ test('a row clicked before the next vault has drawn its own tree opens nothing; 
   got.chromeDeps.selectTab('memoir')
   await drain()
   assert.equal(tabs.st.active, 'memoir', 'the journal is the next vault\'s own already')
+  calls.clear()
   await reply(2, 'tree B')
+  assert.ok(applied(calls).includes('openNote in-B.md'), 'the vault\'s own note waits for nothing but the tree')
   assert.deepEqual(await click(), [['X.md']], 'the new tree is up, and only its secret marks are still to come')
   marks.at(-1)([])
   await drain()
-  assert.ok(applied(calls).includes('openNote in-B.md'))
+  assert.deepEqual(applied(calls), ['openNote X.md', 'setSecrets '], 'nothing opened over the row that was clicked')
 })
 
 test('a tree that cannot be read does not keep the vault\'s own note from opening', async () => {
@@ -1519,7 +1522,7 @@ test('a rescan during the open, a refused release and a lost vault do not stop t
     calls.clear()
     await reply(0, 'tree A')
     assert.deepEqual(applied(calls).slice(0, 4),
-      ['applySnapshot tree A', 'setSecrets secret.md', 'setScrollTop 777', 'openNote only-in-A.md'])
+      ['applySnapshot tree A', 'setScrollTop 777', 'openNote only-in-A.md', 'setSecrets secret.md'])
   }
   {
     const { calls, got, apply, reply } = await bootHeldTree()
@@ -1527,9 +1530,136 @@ test('a rescan during the open, a refused release and a lost vault do not stop t
     got.chromeDeps.onVaultLost(A.root)
     calls.clear()
     await reply(0, 'tree A')
-    assert.deepEqual(applied(calls).slice(0, 2), ['applySnapshot tree A', 'setSecrets secret.md'],
+    assert.deepEqual(applied(calls).slice(0, 3), ['applySnapshot tree A', 'setScrollTop 777', 'setSecrets secret.md'],
       'a lost vault lost the tree it still shows')
   }
+})
+
+/* ═══ command 25 — the last note does not wait for the secret marks ═══════ */
+
+test('the last note opens while the secret marks are still being looked for, and they come after it', async () => {
+  const marks = []
+  const { calls, apply } = await bootPreview({ './ipc:secretNotes': () => new Promise((r) => { marks.push(r) }) })
+  await apply(vaultInfo({ lastNote: 'a.md' }))
+  assert.deepEqual(calls.order('treeSnapshot', 'applySnapshot', 'openNote', 'secretNotes', 'setSecrets'),
+    ['treeSnapshot', 'applySnapshot', 'openNote', 'secretNotes'])
+  marks[0](['Creds.md'])
+  await drain()
+  assert.deepEqual(calls.argsOf('setSecrets'), [[['Creds.md']]])
+  assert.equal(marks.length, 1, 'the core read the head of every note twice')
+})
+
+/** Every way to a new tree.  Each leaves the page as `boot` made it, runs the
+ *  one path, and returns the calls of that path. */
+const WAYS_TO_A_TREE = {
+  'a start without a last note': { info: {} },
+  'a start with a last note': { info: { lastNote: 'a.md' } },
+  'a start with a last note that is refused': {
+    info: { lastNote: 'a.md' },
+    returns: { './editor:openNote': () => Promise.resolve({ ok: false, path: 'a.md', err: { kind: 'notUtf8' } }) },
+  },
+  'a start whose last note never answers': {
+    info: { lastNote: 'a.md' }, returns: { './editor:openNote': () => new Promise(() => {}) },
+  },
+  'a start with the journal as the last note': { info: { lastNote: 'Memoir.md' } },
+  'a start with a file as the last note': { info: { lastNote: 'pics/a.png' } },
+  'a start with recovered text': {
+    info: { lastNote: 'a.md' },
+    returns: {
+      './ipc:crashDrafts': () => [{ kind: 'note', path: 'b.md', text: 'x', baseMtimeMs: 1, flags: 0, state: 'live', root: '/tmp/A' }],
+      './editor:restoreDraft': () => true,
+    },
+  },
+  'a vault in another order': { info: { sort: 2, lastNote: 'a.md' } },
+  'the answer to the question at the start': {
+    returns: { './ipc:currentVault': () => Promise.resolve({ state: 'open', info: vaultInfo({ lastNote: 'a.md' }) }) },
+    run: async () => {},
+  },
+  'a switch': { run: async ({ release, apply }) => { await release('switch'); await apply(B) } },
+  'a refresh': { info: { lastNote: 'a.md' }, run: ({ apply }) => apply(vaultInfo({ lastNote: 'a.md', epoch: 2 })) },
+  'a change from outside': { run: ({ got }) => got.treeChanged({ epoch: 2 }) },
+  'a new note': {
+    returns: { './ipc:createNote': () => Promise.resolve({ path: 'Untitled.md' }) },
+    run: ({ got }) => got.chromeDeps.newNote(),
+  },
+  'a rename': {
+    returns: { './ipc:renameEntry': () => Promise.resolve({ path: 'b.md' }), 'tree:beginRename': () => ({ closed: false }) },
+    run: async ({ got, calls }) => {
+      got.treeHost.onRenameRequest('a.md', false)
+      await calls.argsOf('beginRename')[0][1].onCommit('b.md')
+    },
+  },
+  'a move': {
+    returns: { './ipc:moveEntry': () => Promise.resolve({ path: 'd/a.md' }) },
+    run: ({ got }) => got.treeHost.onMoveRequest([{ path: 'a.md', isDir: false }], 'd'),
+  },
+  'a delete': {
+    returns: { './modal:openModal': () => Promise.resolve('delete'), './ipc:deleteEntry': () => Promise.resolve() },
+    run: ({ got }) => got.treeHost.onDeleteRequest('a.md', false),
+  },
+}
+
+for (const [name, way] of Object.entries(WAYS_TO_A_TREE)) {
+  test(`the secret marks come after ${name}`, async () => {
+    let release
+    let treeChanged
+    const log = []
+    const booted = await quietly(() => bootPreview({
+      './ipc:secretNotes': () => Promise.resolve(['Creds.md']),
+      './ipc:onTreeChanged': (a) => { treeChanged = a[0]; return Promise.resolve() },
+      './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return new Proxy({}, { get: () => () => undefined }) },
+      'tree:applySnapshot': () => { log.push('tree') },
+      'tree:setSecrets': (a) => { log.push('marks ' + a[0]) },
+      ...way.returns,
+    }))
+    booted.got.treeChanged = treeChanged
+    await quietly(async () => {
+      // A path that starts from an open vault gets one first.
+      if (way.run === undefined || name !== 'the answer to the question at the start') {
+        await booted.apply(vaultInfo(way.info))
+        if (way.run) log.length = 0
+      }
+      await way.run?.({ ...booted, release })
+      await drain()
+    })
+    assert.ok(log.includes('tree'), 'fixture: no tree was drawn')
+    assert.equal(log.at(-1), 'marks Creds.md', log.join(', '))
+  })
+}
+
+test('the marks of the vault before go with its tree, and a refresh keeps the ones that are there', async () => {
+  const marks = []
+  const { calls, apply, release, reply } = await bootHeldTree({
+    './ipc:secretNotes': () => new Promise((r) => { marks.push(r) }),
+  })
+  await apply({ ...A, sort: 0 })
+  await reply(0, 'tree A')
+  marks[0](['same-name.md'])
+  await drain()
+  await release('switch')
+  await apply(B)
+  assert.equal(calls.argsOf('setSecrets').length, 1, 'the old tree is still on screen, and lost its marks')
+  calls.clear()
+  await reply(1, 'tree B')
+  assert.deepEqual(applied(calls).slice(0, 2), ['setSecrets ', 'applySnapshot tree B'],
+    'an ordinary note of B is drawn as a credentials note')
+  calls.clear()
+  await apply(B)
+  await reply(2, 'tree B, again')
+  assert.deepEqual(applied(calls).filter((x) => !x.startsWith('openNote')), ['applySnapshot tree B, again'],
+    'a refresh drew the credentials notes as ordinary ones')
+})
+
+/* ═══ the start applies its vault once ════════════════════════════════════ */
+
+test('a vault that was announced while the page asked for it is applied once', async () => {
+  let answer
+  const { calls, apply } = await bootPreview({ './ipc:currentVault': () => new Promise((r) => { answer = r }) })
+  const info = vaultInfo({ lastNote: 'a.md' })
+  await apply(info)
+  answer({ state: 'open', info })
+  await drain()
+  assert.deepEqual(['treeSnapshot', 'openNote', 'secretNotes'].map(calls.countOf), [1, 1, 1])
 })
 
 /* ═══ §4.3 — what `releaseVault` lets go of, and when ═════════════════════ */
