@@ -352,15 +352,9 @@
 .cm-scroller .cm-content .cm-line.nc-h
   + .cm-line:has(> br:only-child)
   + .cm-line.nc-h { padding-top: 0; }
-/* §0.30 E74 — THERE IS NO SPACE BELOW A HEADING, and the six
- * `padding-bottom: var(--hN-space-after)` rules that used to stand here are
- * DELETED with their tokens.  Obsidian's heading declares no padding-bottom
- * anywhere, its base `.cm-line` is `padding: 0` (app.css:3888), and the rule it
- * writes for the line after a heading sets `padding-top: var(--p-spacing-empty)`
- * = 0 — so the gap is the two line boxes touching, and nothing else.
- * Measured on the same DOM in the pinned engine: Obsidian 0px, Cairn 10px on an
- * H1, every other number in the pair identical.  The user saw the 10 as the gap
- * between `Memory Index` and the list under it. */
+/* §0.30 E74 — THERE IS NO SPACE BELOW A HEADING.  Obsidian declares none: its
+ * base `.cm-line` is `padding: 0` (app.css:3888), and the line after a heading
+ * takes `padding-top: var(--p-spacing-empty)` = 0.  Measured: 0px. */
 
 /* §5.4.1 rule 2 — the marker revealed on the caret line.  COLOUR ONLY: it is a
  * mark decoration INSIDE an `.nc-hN` line and inherits the heading's own
