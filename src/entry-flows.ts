@@ -403,8 +403,12 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * with the file by hand.  Nothing here offers `permanent: true` as a retry: an
    * error dialog that answers "the Trash refused" with a one-click `unlink` is the
    * data loss that flag exists to prevent.
+   *
+   * `same` says whether the vault of the delete is still open.  Command 20 takes a
+   * path inside the OPEN vault, so after a switch it could show another file of the
+   * same name.
    */
-  async function reportDeleteFailure(path: string, isDir: boolean, err: unknown): Promise<void> {
+  async function reportDeleteFailure(path: string, isDir: boolean, err: unknown, same: () => boolean): Promise<void> {
     const kind = kindOf(err)
     // Only claim the entry survived where that is actually known to be true.
     // `trashUnavailable` is the refusal `dl_27` pins: the note is byte-unchanged
@@ -425,11 +429,11 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
         // ids that MEAN "change nothing" (§1.6.1 [N1]), and dismissing this dialog
         // changes nothing.  The label the user reads may differ from the id.
         { id: 'keep', label: 'OK' },
-        { id: 'reveal', label: 'Show in Finder' },
+        ...(same() ? [{ id: 'reveal', label: 'Show in Finder' }] : []),
       ],
       defaultId: 'keep',
     })
-    if (pick === 'reveal') {
+    if (pick === 'reveal' && same()) {
       // A failure here is genuinely residue — the dialog has already told the
       // user what went wrong, and a second dialog about the first dialog's
       // button would stack, which §1.6.1 behaviour 5 forbids.
@@ -565,7 +569,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
       }
       // The pane is settled BEFORE the dialog goes up, so the modal is the last
       // thing drawn and the user is not answering a question over a stale pane.
-      await reportDeleteFailure(path, isDir, err)
+      await reportDeleteFailure(path, isDir, err, same)
       return same() ? 'failed' : 'cancelled'
     }
     // The new vault may have a file of the same name; nothing of it is forgotten.

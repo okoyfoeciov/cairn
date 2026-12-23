@@ -1222,6 +1222,27 @@ test('a vault switch while a delete runs ends the sequence and leaves the new va
   }
 })
 
+test('Show in Finder on a failed delete never looks for the path in another vault', async () => {
+  for (const [when, offered, revealed] of [['never', true, [['X.md']]], ['under the dialog', true, []], ['while the delete ran', false, []]]) {
+    let answer = null
+    const { calls, st } = await deletingOpenNote({
+      './modal:openModal': (a) => (a[0].title.startsWith('Delete ')
+        ? Promise.resolve('delete')
+        : new Promise((r) => { answer = r })),
+      './ipc:revealInOs': () => Promise.resolve(),
+    })
+    if (when === 'while the delete ran') await st.switchTo()
+    await quietly(async () => { st.land({ kind: 'io' }); await drain() })
+    assert.equal(typeof answer, 'function', 'fixture: the failure was not reported')
+    const { buttons } = calls.argsOf('openModal').at(-1)[0]
+    assert.equal(buttons.some((b) => b.id === 'reveal'), offered, `switched ${when}: a button that cannot find the file`)
+    if (when === 'under the dialog') await st.switchTo()
+    answer('reveal')
+    await drain()
+    assert.deepEqual(calls.argsOf('revealInOs'), revealed, `switched ${when}`)
+  }
+})
+
 test('a vault switch while the guard still writes the open note deletes nothing in the new vault', async () => {
   let proceed
   const { calls, tabs, st } = await deletingOpenNote({
