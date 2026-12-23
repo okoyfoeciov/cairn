@@ -211,15 +211,15 @@ function buildDeb(stage) {
     ].join('\n')
   )
 
-  // The sized PNGs are the shipped assets (core/icons/<n>x<n>.png), resampled
-  // from core/icons/source/logo-tight-native.png -- the v1_original_blue
+  // The sized PNGs are the shipped assets (icons/<n>x<n>.png), resampled
+  // from its source/logo-tight-native.png -- the v1_original_blue
   // stone as a tight transparent cutout re-squared on a ~4% padded canvas
   // (see source/VERSION.json). No dark tile, no bounding box: just the stone
   // at dock weight, like Chrome/VS Code. No scalable SVG source exists.
   for (const n of [16, 24, 32, 48, 64, 128, 256, 512]) {
     const iconDir = join(debRoot, 'usr', 'share', 'icons', 'hicolor', `${n}x${n}`, 'apps')
     mkdirSync(iconDir, { recursive: true })
-    cpSync(join(ROOT, 'core', 'icons', `${n}x${n}.png`), join(iconDir, 'cairn.png'))
+    cpSync(join(SHELL, 'icons', `${n}x${n}.png`), join(iconDir, 'cairn.png'))
   }
 
   mkdirSync(join(debRoot, 'DEBIAN'), { recursive: true })
@@ -297,12 +297,12 @@ function packageMac() {
   renameSync(join(contents, 'MacOS', 'Electron'), join(contents, 'MacOS', NAME))
   rmSync(join(contents, 'Resources', 'default_app.asar'), { force: true })
   // macOS uses the SAME tight transparent stone as Linux
-  // (`core/icons/icon.icns` is the Linux cutout re-packed: 16/32/64/128/256/512
+  // (`icons/icon.icns` is the Linux cutout re-packed: 16/32/64/128/256/512
   // slots are the sized Linux PNGs byte for byte, 1024 is
   // `source/logo-tight-native.png` centred on a transparent 1024 canvas at the
   // same ~4% padded framing; retina slots duplicate their base size). No dark
   // tile, no bounding box: Tahoe plates the bare stone itself, like Linux.
-  cpSync(join(ROOT, 'core', 'icons', 'icon.icns'), join(contents, 'Resources', 'cairn.icns'))
+  cpSync(join(SHELL, 'icons', 'icon.icns'), join(contents, 'Resources', 'cairn.icns'))
   stageApp(join(contents, 'Resources', 'app'))
 
   const plist = join(contents, 'Info.plist')
