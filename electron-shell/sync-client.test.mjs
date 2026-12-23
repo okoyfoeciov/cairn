@@ -88,7 +88,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { loadAddon, nativeCommands } from './native.mjs'
+import { loadCore, coreCommands } from './native.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
@@ -387,9 +387,9 @@ before(async () => {
 
   // Cairn opens folder A as a vault, through the REAL core.
   writeFileSync(join(inst.a.dir, 'note.md'), 'the original body, written before the vault opened\n')
-  const addon = loadAddon()
-  cmd = nativeCommands(addon)
-  addon.start((event, payload) => events.push({ event, payload }), () => {}, join(work, 'state.json'))
+  const core = loadCore()
+  cmd = coreCommands(core)
+  core.start((event, payload) => events.push({ event, payload }), () => {}, join(work, 'state.json'))
   const info = await cmd.open_vault({ path: inst.a.dir })
   assert.equal(info.watching, true, 'the watcher must be running for case 7 to be observable')
 })

@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInvoke, createOpenExternal, createOpenVault, createPickVault, vaultError } from './commands.mjs'
 import { menuTemplate } from './menu.mjs'
-import { loadAddon, nativeCommands } from './native.mjs'
+import { loadCore, coreCommands } from './native.mjs'
 import {
   APP_INDEX, APP_PRIVILEGES, APP_SCHEME, EGRESS_BLINK_OFF, WEBRTC_POLICY,
   aiOrigins, aiPatterns, appHandler, clipFetcher, clipHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules,
@@ -35,7 +35,7 @@ import { pageArguments, savedSizes, windowSize } from './window-args.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
 const HEADLESS = process.env.CAIRN_HEADLESS === '1'
-const addon = loadAddon()
+const core = loadCore()
 
 // NOTE: the ozone backend is not chosen here. Chromium reads it before app
 // code runs -- an appendSwitch at this spot was measured too late while the
@@ -186,14 +186,14 @@ const send = (event, payload) => {
 
 /* §0.60 E113: the roots the user chose, which are the only ones command 2 opens
    for the renderer. `recentVaults` is asked only at check time, after
-   `addon.start`. */
+   `core.start`. */
 const vaultGate = createVaultGate({
-  recentRoots: async () => (await addon.recentVaults()).map((r) => r.root),
+  recentRoots: async () => (await core.recentVaults()).map((r) => r.root),
   envVault: process.env.CAIRN_VAULT,
 })
 
 const COMMANDS = {
-  ...nativeCommands(addon),
+  ...coreCommands(core),
 
   pick_vault: createPickVault({ dialog, getWindow: () => win, vaultGate }),
 
@@ -208,7 +208,7 @@ const COMMANDS = {
       filters: [{ name: 'EPUB books', extensions: ['epub', 'EPUB'] }],
     })
     if (r.canceled || r.filePaths.length === 0) return null
-    return addon.importEpub(r.filePaths[0], parent ?? '')
+    return core.importEpub(r.filePaths[0], parent ?? '')
   },
 
   show_main_window: () => {
@@ -386,7 +386,7 @@ const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
    The second function is the core's quit; only §1.6's `confirm_close` and its
    watchdog reach it.  `app.exit`, not `app.quit`: the flush is over by then, and a
    quit would run the `close` handler and arm the handshake again. */
-addon.start(
+core.start(
   (event, payload) => {
     // §0.60 E113: every root the core opened in this process stays openable.
     if (event === 'nc://vault-opened') vaultGate.noteOpened(payload?.root)
@@ -562,7 +562,7 @@ app.whenReady().then(async () => {
   win.webContents.session.on('will-download', (e) => e.preventDefault())
 
   if (process.env.CAIRN_VAULT) {
-    await addon.openVault(process.env.CAIRN_VAULT).catch((e) => {
+    await core.openVault(process.env.CAIRN_VAULT).catch((e) => {
       console.error('failed to open CAIRN_VAULT:', e.message)
     })
     /* What a fixture run shows first, in the state of its own folder.  It goes in
@@ -571,12 +571,12 @@ app.whenReady().then(async () => {
        SKIPPED, and one skip fails the run (§5.11).  Not in harness/: a run
        may set these and no probe (cdp-drive.mjs), and then loads no harness. */
     if (process.env.CAIRN_PIXELTEST_EXPANDED !== undefined) {
-      addon.saveUiState({
+      core.saveUiState({
         expanded: process.env.CAIRN_PIXELTEST_EXPANDED.split(',').filter(Boolean),
       })
     }
     if (process.env.CAIRN_PIXELTEST_NOTE) {
-      addon.saveUiState({ lastNote: process.env.CAIRN_PIXELTEST_NOTE })
+      core.saveUiState({ lastNote: process.env.CAIRN_PIXELTEST_NOTE })
     }
   } else {
     // §7.5: a normal launch reopens the vault state.json last recorded; a CAIRN_VAULT run opened its own above.
@@ -584,7 +584,7 @@ app.whenReady().then(async () => {
     // dead network mount delays this by at most the probe deadline and never
     // blocks this thread. Awaited so `current_vault` already answers `loading`
     // when the page first asks.
-    await addon.startupOpen().catch((e) => {
+    await core.startupOpen().catch((e) => {
       console.error('cairn: the startup vault open failed:', e && e.message)
     })
   }
@@ -614,7 +614,7 @@ app.whenReady().then(async () => {
       ask: (options) => dialog.showMessageBox(win, options),
       copy: (text) => clipboard.writeText(text),
     }).then((pick) => {
-      if (pick === 'quit') return addon.confirmClose(true, null)
+      if (pick === 'quit') return core.confirmClose(true, null)
       crashLoop.reset()
       reload()
     })
@@ -626,7 +626,7 @@ app.whenReady().then(async () => {
   /* §1.6's handshake, and the core decides.  It holds the close back, sends
      `nc://flush-and-close` and starts its watchdog (2 s without a write).  The page
      flushes and answers with `confirm_close`: that writes state.json and quits
-     through `addon.start`'s second function, or, when the flush failed, cancels the
+     through `core.start`'s second function, or, when the flush failed, cancels the
      close.  Nothing here destroys the window, so one place alone decides that the
      app may go away. */
   win.on('close', (e) => {
@@ -636,7 +636,7 @@ app.whenReady().then(async () => {
       e.preventDefault()
       return
     }
-    if (addon.beginClose()) e.preventDefault()
+    if (core.beginClose()) e.preventDefault()
   })
 
   // §0.5 E7.  `resize` is for a WM that changes the state without the other two.

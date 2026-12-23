@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
 
-import { loadAddon, nativeCommands } from './native.mjs'
+import { loadCore, coreCommands } from './native.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -48,8 +48,8 @@ esbuild.buildSync({
 const { adopt } = await import(pathToFileURL(outFile).href)
 const { decodeNote } = await import(pathToFileURL(join(ROOT, 'src', 'note_frame.js')).href)
 
-const addon = loadAddon()
-const cmd = nativeCommands(addon)
+const core = loadCore()
+const cmd = coreCommands(core)
 
 const VAULT = join(work, 'vault')
 /** On-disk rel -> body.  Filled in `before`, once the filesystem has answered
@@ -78,7 +78,7 @@ before(() => {
     const [only] = readdirSync(VAULT).filter((n) => n.toLowerCase() === 'dup.md')
     BODY.set(only, readFileSync(join(VAULT, only), 'utf8'))
   }
-  addon.start(() => {}, () => {}, join(work, 'state.json'))
+  core.start(() => {}, () => {}, join(work, 'state.json'))
 })
 
 const snapshot = async () => adopt(await cmd.tree_snapshot())

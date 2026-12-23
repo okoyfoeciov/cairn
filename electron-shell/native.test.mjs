@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
 
-import { loadAddon, nativeCommands, toEnvelope } from './native.mjs'
+import { loadCore, coreCommands, toEnvelope } from './native.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -60,8 +60,8 @@ esbuild.buildSync({
 })
 const IPC = await import(pathToFileURL(ipcFile).href)
 
-const addon = loadAddon()
-const cmd = nativeCommands(addon)
+const core = loadCore()
+const cmd = coreCommands(core)
 const events = []
 
 /* ── the vault ────────────────────────────────────────────────────────────
@@ -81,7 +81,7 @@ before(() => {
   writeFileSync(join(VAULT, 'Notes', 'Beta.md'), '# Beta\n')
   writeFileSync(join(VAULT, 'README.md'), 'readme body\n')
 
-  addon.start(
+  core.start(
     (event, payload) => events.push({ event, payload }),
     () => {},
     // §7.6's file, inside the temp tree: a test must never write the state.json
@@ -136,7 +136,7 @@ test('TreeBlob v1: the encoded length is exactly 36 + 14N + M', async () => {
 
 /* ── K4: the assumption `native.mjs`'s `asArrayBuffer` rests on ───────────── */
 test('K4: the core’s Buffer owns its whole ArrayBuffer, so handing it on costs nothing', async () => {
-  const buf = await addon.treeSnapshot()
+  const buf = await core.treeSnapshot()
   assert.equal(buf.byteOffset, 0, 'not a slice of node’s 8 KiB pool')
   assert.equal(
     buf.byteLength,
@@ -273,7 +273,7 @@ test('every §1.5 field survives, not just `kind`', async () => {
 })
 
 test('§0.30 E70 — command 21 round-trips, and REFUSES the open vault', async () => {
-  // Through the real `nativeCommands` map, because what this file proves is that
+  // Through the real `coreCommands` map, because what this file proves is that
   // the seam carries what the core returns, a §1.5 error included.
   const before = await cmd.recent_vaults()
   assert.ok(before.some((v) => v.root === VAULT), 'the open vault is not in recents')
@@ -313,7 +313,7 @@ test('command 25 — secret_notes lists marked files, in snapshot order', async 
   writeFileSync(join(v, 'Notes', 'Plain.md'), '# plain\n')
   writeFileSync(join(v, 'Top.md'), '# top\n')
   await cmd.open_vault({ path: v })
-  // Through the real `nativeCommands` map: the seam must
+  // Through the real `coreCommands` map: the seam must
   // carry a plain JSON string array, not a Buffer and not an envelope.
   assert.deepEqual(await cmd.secret_notes(), ['Notes/Creds.md'])
   await cmd.open_vault({ path: VAULT })          // …and switch back
@@ -322,7 +322,7 @@ test('command 25 — secret_notes lists marked files, in snapshot order', async 
 
 test('a fault that is NOT a §1.5 condition still throws (start() twice)', () => {
   assert.throws(
-    () => addon.start(() => {}, () => {}, null),
+    () => core.start(() => {}, () => {}, null),
     /start\(\) was called twice/
   )
 })
@@ -420,7 +420,7 @@ test('commands 28/29: read_epub is RAW and import_epub MOVES the source', async 
   writeFileSync(source, bytes)
 
   // Command 29 is shell-owned; this is the call the main process makes.
-  const moved = await addon.importEpub(source, 'Notes')
+  const moved = await core.importEpub(source, 'Notes')
   assert.equal(moved.path, 'Notes/Holes.epub')
   assert.equal(existsSync(source), false, 'the source is MOVED, not copied')
 
@@ -437,7 +437,7 @@ test('commands 28/29: read_epub is RAW and import_epub MOVES the source', async 
   // A second import from the same outside name uniquifies at the destination.
   const second = join(downloads, 'Holes.epub')
   writeFileSync(second, Buffer.from('PK\x03\x04SECOND', 'latin1'))
-  const again = await addon.importEpub(second, 'Notes')
+  const again = await core.importEpub(second, 'Notes')
   assert.equal(again.path, 'Notes/Holes 1.epub')
   assert.equal(existsSync(second), false)
 })

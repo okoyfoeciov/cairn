@@ -16,7 +16,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadAddon } from './native.mjs'
+import { loadCore } from './native.mjs'
 
 const SCENARIO = process.argv[2]
 const SENTINEL = 'CLOSE-HANDSHAKE-SENTINEL'
@@ -33,11 +33,11 @@ writeFileSync(join(vault, 'note.md'), '# note\n')
 
 const events = []
 const quits = []
-const addon = loadAddon()
+const core = loadCore()
 /** Read at the instant of the quit, so no later debounce can be mistaken for the flush. */
 const stateNow = () => (existsSync(statePath) ? readFileSync(statePath, 'utf8') : null)
 
-addon.start(
+core.start(
   (event, payload) => events.push({ event, payload, at: Date.now() }),
   (code) => quits.push({ code, at: Date.now(), state: stateNow() }),
   statePath
@@ -50,7 +50,7 @@ const done = (o) => {
   process.exit(0)
 }
 
-await addon.openVault(vault)
+await core.openVault(vault)
 
 if (SCENARIO === 'accept') {
   /* The frontend answers YES. §1.6's ordering: editor buffer first (which is
@@ -62,15 +62,15 @@ if (SCENARIO === 'accept') {
      reported, so a run slow enough for the debounce to have fired is visible
      rather than a false pass. */
   const savedAt = Date.now()
-  addon.saveUiState({ expanded: [SENTINEL] })
+  core.saveUiState({ expanded: [SENTINEL] })
   const stateBefore = stateNow()
 
-  const armed = addon.beginClose()
-  addon.confirmClose(true, null)
+  const armed = core.beginClose()
+  core.confirmClose(true, null)
   await sleep(200)
 
   const stateAfterQuit = quits.length > 0 ? quits[0].state : null
-  const secondArm = addon.beginClose()
+  const secondArm = core.beginClose()
 
   // The watchdog from the FIRST arm must be disarmed by the answer. If the
   // token arithmetic were wrong, a second quit lands here.
@@ -95,15 +95,15 @@ if (SCENARIO === 'reject') {
      unconditional watchdog is STRUCK because "a watchdog that closes anyway is
      a silent discard wearing a timeout's clothes" -- so the thing to prove is
      that after a NO, NOTHING quits, for longer than the deadline. */
-  const armed = addon.beginClose()
-  addon.confirmClose(false, 'io')
+  const armed = core.beginClose()
+  core.confirmClose(false, 'io')
   await sleep(2400)          // past CLOSE_DEADLINE_MS with room to spare
   const quitsAfterDeadline = quits.length
 
   // And the ✕ must still work afterwards: a cancelled close leaves the window
   // usable, so the handshake has to be re-armable.
-  const secondArm = addon.beginClose()
-  addon.confirmClose(false, 'io')
+  const secondArm = core.beginClose()
+  core.confirmClose(false, 'io')
   await sleep(150)
 
   done({
@@ -128,11 +128,11 @@ if (SCENARIO === 'watchdog') {
      fires. If the file read inside the quit callback contains it, `flush_prefs`
      is what wrote it and nothing else could have. */
   const armedAt = Date.now()
-  const armed = addon.beginClose()
+  const armed = core.beginClose()
 
   await sleep(1500)
   const stateBeforeSentinel = stateNow()
-  addon.saveUiState({ expanded: [SENTINEL] })
+  core.saveUiState({ expanded: [SENTINEL] })
 
   // Wait for the quit, with a ceiling well past the deadline so a watchdog that
   // never fires is a reported timeout rather than a hang.

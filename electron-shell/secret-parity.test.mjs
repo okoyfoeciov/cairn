@@ -29,7 +29,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
 
-import { loadAddon, nativeCommands } from './native.mjs'
+import { loadCore, coreCommands } from './native.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -63,8 +63,8 @@ await esbuild.build({
 const { isSecretText, EditorState } = await import(pathToFileURL(bundle).href)
 const { decodeNote } = await import(pathToFileURL(join(ROOT, 'src', 'note_frame.js')).href)
 
-const addon = loadAddon()
-const cmd = nativeCommands(addon)
+const core = loadCore()
+const cmd = coreCommands(core)
 const events = []
 const VAULT = join(work, 'vault')
 
@@ -100,7 +100,7 @@ const FIXTURES = {
 before(async () => {
   mkdirSync(VAULT, { recursive: true })
   for (const [name, [text]] of Object.entries(FIXTURES)) writeFileSync(join(VAULT, name + '.md'), text)
-  addon.start(
+  core.start(
     (event, payload) => events.push({ event, payload }),
     () => {},
     // A test must never write the state.json of the person running it.

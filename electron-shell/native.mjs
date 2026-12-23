@@ -1,7 +1,7 @@
 /**
  * electron-shell/native.mjs -- the commands of CONTRACT §1.3 that the vault core
  * answers.  The core is `electron-shell/core`, built from core-ts/ by
- * build-core.mjs; `addon` is the shell's word for it.
+ * build-core.mjs.
  *
  * Only argument names and one call each belong here.  A vault rule, a path check
  * or a wire format in this file would be a second one beside the core's own.
@@ -15,10 +15,10 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 /** What the core puts in front of a §1.5 error: `VAULT_ERROR` in
- *  core-ts/src/client.ts. */
+ *  core-ts/src/core-thread.ts. */
 const VAULT_ERROR = 'cairn.VaultError:'
 
-export function loadAddon() {
+export function loadCore() {
   const client = fileURLToPath(new URL('./core/client.mjs', import.meta.url))
   if (!existsSync(client)) {
     throw new Error(`cairn: ${client} is missing. Run \`node electron-shell/build-core.mjs\`.`)
@@ -68,45 +68,45 @@ export async function toEnvelope(work) {
  * core sends `nc://tree-changed` itself, before it answers, and a second one from
  * here would draw the tree twice.
  */
-export function nativeCommands(addon) {
+export function coreCommands(core) {
   return {
-    open_vault: ({ path }) => addon.openVault(path),
-    current_vault: () => addon.currentVault(),
-    recent_vaults: () => addon.recentVaults(),
-    rescan_all: () => addon.rescanAll(),
+    open_vault: ({ path }) => core.openVault(path),
+    current_vault: () => core.currentVault(),
+    recent_vaults: () => core.recentVaults(),
+    rescan_all: () => core.rescanAll(),
 
-    tree_snapshot: async () => asArrayBuffer(await addon.treeSnapshot(), 'tree_snapshot'),
-    set_sort: ({ sort }) => addon.setSort(sort),
+    tree_snapshot: async () => asArrayBuffer(await core.treeSnapshot(), 'tree_snapshot'),
+    set_sort: ({ sort }) => core.setSort(sort),
     // Command 25: the paths of the secret notes, for the mark on their rows.
-    secret_notes: () => addon.secretNotes(),
+    secret_notes: () => core.secretNotes(),
 
     read_note: async ({ path, claim_open }) =>
-      asArrayBuffer(await addon.readNote(path, claim_open ?? true), 'read_note'),
+      asArrayBuffer(await core.readNote(path, claim_open ?? true), 'read_note'),
     // Command 28 (§0.55 E108): an EPUB's raw bytes, for the in-app reader.
-    read_epub: async ({ path }) => asArrayBuffer(await addon.readEpub(path), 'read_epub'),
+    read_epub: async ({ path }) => asArrayBuffer(await core.readEpub(path), 'read_epub'),
     // Command 30 (E112): the CRF1 frame -- size, mtime, the first max_bytes --
     // of any file that is not a note, for the preview.
     read_file: async ({ path, max_bytes }) =>
-      asArrayBuffer(await addon.readFile(path, max_bytes), 'read_file'),
+      asArrayBuffer(await core.readFile(path, max_bytes), 'read_file'),
     // `text` is already the Uint8Array that src/ipc.ts encoded: §2.3's body is bytes.
     write_note: ({ path, text, flags, baseMtimeMs, create }) =>
-      addon.writeNote(path, text, flags, baseMtimeMs, create),
+      core.writeNote(path, text, flags, baseMtimeMs, create),
 
-    create_note: ({ parent, name }) => addon.createNote(parent, name ?? null),
-    create_folder: ({ parent, name }) => addon.createFolder(parent, name ?? null),
-    rename_entry: ({ path, new_name }) => addon.renameEntry(path, new_name),
-    delete_entry: ({ path, permanent }) => addon.deleteEntry(path, permanent),
-    move_entry: ({ path, dest_parent }) => addon.moveEntry(path, dest_parent ?? ''),
+    create_note: ({ parent, name }) => core.createNote(parent, name ?? null),
+    create_folder: ({ parent, name }) => core.createFolder(parent, name ?? null),
+    rename_entry: ({ path, new_name }) => core.renameEntry(path, new_name),
+    delete_entry: ({ path, permanent }) => core.deleteEntry(path, permanent),
+    move_entry: ({ path, dest_parent }) => core.moveEntry(path, dest_parent ?? ''),
 
     search_start: ({ query, generation }) =>
-      addon.searchStart(query, generation, 'search:' + generation),
-    search_expand: ({ query, rel }) => addon.searchExpand(query, rel),
-    search_cancel: ({ generation }) => addon.searchCancel(generation),
+      core.searchStart(query, generation, 'search:' + generation),
+    search_expand: ({ query, rel }) => core.searchExpand(query, rel),
+    search_cancel: ({ generation }) => core.searchCancel(generation),
 
-    save_ui_state: ({ patch }) => addon.saveUiState(patch),
-    confirm_close: ({ ok, reason }) => addon.confirmClose(ok, reason ?? null),
-    reveal_in_os: ({ path }) => addon.revealInOs(path),
+    save_ui_state: ({ patch }) => core.saveUiState(patch),
+    confirm_close: ({ ok, reason }) => core.confirmClose(ok, reason ?? null),
+    reveal_in_os: ({ path }) => core.revealInOs(path),
     // Command 21 (§0.30 E70). Writes `state.json` and NOTHING in the vault.
-    forget_vault: ({ root }) => addon.forgetVault(root),
+    forget_vault: ({ root }) => core.forgetVault(root),
   }
 }

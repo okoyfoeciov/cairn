@@ -26,7 +26,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { EditorState } from '@codemirror/state'
 
-import { loadAddon, nativeCommands } from './native.mjs'
+import { loadCore, coreCommands } from './native.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const { decodeNote, FLAG_BOM, FLAG_CRLF } = await import(pathToFileURL(join(ROOT, 'src', 'note_frame.js')).href)
@@ -38,8 +38,8 @@ process.on('exit', () => {
   } catch {}
 })
 
-const addon = loadAddon()
-const cmd = nativeCommands(addon)
+const core = loadCore()
+const cmd = coreCommands(core)
 const VAULT = join(work, 'vault')
 
 const BOM = [0xef, 0xbb, 0xbf]
@@ -58,7 +58,7 @@ const FILES = {
 before(async () => {
   mkdirSync(VAULT, { recursive: true })
   for (const [name, b] of Object.entries(FILES)) writeFileSync(join(VAULT, name), b)
-  addon.start(() => {}, () => {}, join(work, 'state.json'))
+  core.start(() => {}, () => {}, join(work, 'state.json'))
   await cmd.open_vault({ path: VAULT })
 })
 

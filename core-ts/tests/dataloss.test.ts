@@ -1261,13 +1261,13 @@ test('every way to close the window goes through the flush, and the page answers
   const shell = text('electron-shell/app-main.mjs')
   const commands = text('electron-shell/native.mjs')
 
-  assert.equal(shell.split('addon.beginClose()').length - 1, 1, 'one place asks the page')
-  assert.ok(shell.includes('if (addon.beginClose()) e.preventDefault()'))
+  assert.equal(shell.split('core.beginClose()').length - 1, 1, 'one place asks the page')
+  assert.ok(shell.includes('if (core.beginClose()) e.preventDefault()'))
   assert.ok(!shell.includes('win.destroy()'), '`destroy` skips the close event, and the flush with it')
   assert.match(shell, /case 'close':\s+win\.close\(\)/, 'the close button has another way out')
   assert.match(shell, /default:/, 'an unknown window action must do nothing')
   assert.match(shell, /trashItem: \(abs\) => shell\.trashItem\(abs\)/)
-  assert.match(commands, /confirm_close: .*addon\.confirmClose\(ok, reason \?\? null\)/)
+  assert.match(commands, /confirm_close: .*core\.confirmClose\(ok, reason \?\? null\)/)
   assert.equal(client.CLOSE_DEADLINE_MS, 2_000)
 
   const calls = `${shell}\n${commands}`.matchAll(/\baddon\.(\w+)\(/g)

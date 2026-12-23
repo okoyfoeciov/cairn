@@ -384,10 +384,10 @@ test('E113 app-main — the window keeps sandbox, contextIsolation and no Node',
 test('E113 app-main — the gate is built from CAIRN_VAULT and the core\'s recents', async () => {
   const m = appMain.match(/^const vaultGate = (createVaultGate\(\{[\s\S]*?^\}\))$/m)
   assert.ok(m, 'app-main.mjs no longer declares `const vaultGate = createVaultGate({…})`')
-  const addon = { recentVaults: async () => [{ root: '/r1', name: 'r1' }, { root: '/r2', name: 'r2' }] }
+  const core = { recentVaults: async () => [{ root: '/r1', name: 'r1' }, { root: '/r2', name: 'r2' }] }
   // eslint-disable-next-line no-new-func
-  const args = new Function('createVaultGate', 'addon', 'process', 'return ' + m[1])(
-    (a) => a, addon, { env: { CAIRN_VAULT: '/work/./A' } })
+  const args = new Function('createVaultGate', 'core', 'process', 'return ' + m[1])(
+    (a) => a, core, { env: { CAIRN_VAULT: '/work/./A' } })
   assert.equal(args.envVault, '/work/./A', 'rule (4) is not wired to CAIRN_VAULT')
   assert.deepEqual(await args.recentRoots(), ['/r1', '/r2'], 'rule (2) is not wired to the core\'s recents')
 })

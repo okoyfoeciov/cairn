@@ -28,8 +28,8 @@ const CORE = join(HERE, 'core')
 const BUILD = join(HERE, 'build-core.mjs')
 
 const CHILD = `
-import { loadAddon } from ${JSON.stringify(pathToFileURL(join(HERE, 'native.mjs')).href)}
-const core = loadAddon()
+import { loadCore } from ${JSON.stringify(pathToFileURL(join(HERE, 'native.mjs')).href)}
+const core = loadCore()
 const found = Promise.withResolvers()
 core.start((event, payload) => {
   if (event !== 'search:1') return

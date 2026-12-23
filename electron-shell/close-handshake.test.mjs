@@ -193,11 +193,11 @@ test('G-b/5: the ✕ is WIRED to the handshake — a cheap guard on top of the e
   const main = read('electron-shell/app-main.mjs')
   const closeHandler = /win\.on\('close',[\s\S]{0,400}?\n  \}\)/.exec(main)
   assert.ok(closeHandler, "app-main.mjs must register a win.on('close') handler")
-  assert.match(closeHandler[0], /addon\.beginClose\(\)/, 'the ✕ arms the handshake')
+  assert.match(closeHandler[0], /core\.beginClose\(\)/, 'the ✕ arms the handshake')
   assert.match(closeHandler[0], /preventDefault\(\)/, 'and PREVENTS the close while it is armed')
 
   // The frontend's half has to be reachable, or a YES can never arrive.
-  assert.match(read('electron-shell/native.mjs'), /confirm_close:.*addon\.confirmClose/)
+  assert.match(read('electron-shell/native.mjs'), /confirm_close:.*core\.confirmClose/)
   assert.match(read('src/ipc.ts'), /export function confirmClose/)
   assert.match(read('src/main.ts'), /onFlushAndClose\(\(\) => \{ void flushAndClose\(\) \}\)/)
 
