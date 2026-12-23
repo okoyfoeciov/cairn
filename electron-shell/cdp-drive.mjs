@@ -107,9 +107,9 @@ export async function connect(child, { onEvent } = {}) {
  * environment); `state` is written to the launch's own `state.json` before
  * the spawn; `main` is the entry file to run instead of this directory's
  * `app-main.mjs` (a copied shell); `bin` is a packaged binary, run with no
- * entry file at all.
+ * entry file at all; `args` are switches for Chromium.
  */
-export async function launch({ files, note, env = {}, state, main, bin }) {
+export async function launch({ files, note, env = {}, state, main, bin, args: switches = [] }) {
   const work = mkdtempSync(join(tmpdir(), 'cairn-cdp-'))
   const vault = join(work, 'vault')
   const stateDir = join(work, 'state')
@@ -123,8 +123,8 @@ export async function launch({ files, note, env = {}, state, main, bin }) {
     writeFileSync(join(stateDir, 'state.json'), JSON.stringify(state))
   }
   const args = bin
-    ? ['--remote-debugging-port=0']
-    : ['--remote-debugging-port=0', main ?? join(HERE, 'app-main.mjs')]
+    ? ['--remote-debugging-port=0', ...switches]
+    : ['--remote-debugging-port=0', ...switches, main ?? join(HERE, 'app-main.mjs')]
   const child = spawn(bin ?? BIN, args, {
     cwd: ROOT,
     env: {
