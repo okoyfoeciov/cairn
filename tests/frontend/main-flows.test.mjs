@@ -873,6 +873,48 @@ test('E108 — a book read that is abandoned or fails re-sends the open note as 
   }
 })
 
+/* ═══ a note that cannot be written keeps the pane ════════════════════════ */
+
+test('a note that cannot be saved stays open: a book or a file never replaces it, before or after its read', async () => {
+  const real = console.error
+  try {
+    for (const [path, context] of [['B.epub', 'open-book'], ['pics/a.png', 'open-file']]) {
+      for (const when of ['before the read', 'after the read']) {
+        for (const how of ['the write fails', 'the note is still dirty']) {
+          const leg = `${path}, ${when}, ${how}`
+          let refusing = when === 'before the read'
+          const st = { path: null, visible: false }
+          const view = (p) => { refusing = true; st.path = p; st.visible = true; return Promise.resolve(true) }
+          const r = fakeReader(st, view)
+          const preview = fakePreview((p) => { refusing = true; return Promise.resolve(p === path) })
+          const { got, calls, tabs } = await bootWithNote({
+            './editor:flushNow': () => (refusing && how === 'the write fails' ? Promise.reject({ kind: 'io' }) : Promise.resolve()),
+            './editor:isDirty': () => refusing && how !== 'the write fails',
+          }, preview, r)
+          const reports = []
+          console.error = (at) => { reports.push(at) }
+          got.treeHost.openNote(path)
+          await drain()
+          console.error = real
+
+          const log = context === 'open-book' ? r.log : preview.log
+          const opened = log.includes('open ' + path)
+          assert.equal(opened, when === 'after the read', `${leg}: fixture`)
+          assert.equal(log.includes('close'), opened, `${leg}: the view it opened stayed up`)
+          assert.equal(calls.countOf('showEmpty'), 0, `${leg}: the note was dropped`)
+          assert.equal(tabs.st.path, 'a.md', `${leg}: the tab moved off the note`)
+          assert.deepEqual(calls.argsOf('setActivePath').at(-1), ['a.md'], `${leg}: the row stayed on the clicked file`)
+          assert.deepEqual(reasserted(calls), opened ? { lastNote: 'a.md', flushed: true } : { lastNote: 'none', flushed: false },
+            `${leg}: the claim of a read that landed`)
+          assert.deepEqual(reports, [`cairn[${context}${how === 'the write fails' ? '-flush' : ''}]:`], leg)
+        }
+      }
+    }
+  } finally {
+    console.error = real
+  }
+})
+
 /* ═══ E112 — the note tab's hidden preview across a Memoir visit ══════════ */
 
 test('E112 — a previewed file gone while on Memoir: back on the note tab, the tab empties and is the active one', async () => {
