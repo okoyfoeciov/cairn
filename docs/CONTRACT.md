@@ -3431,7 +3431,6 @@ One namespace: **`nc://`**. `vault://`, `note://` and `tree:` are STRUCK everywh
 | `draft` | `{ kind: "note" \| "memoir", draft: Draft \| null }` | unsaved text, for main to hold in memory; `null` once it is safe (§0.64 E117). Never logged, `CAIRN_DIAG` included | `electron-shell/app-main.mjs` |
 | `nc://window-state` | `{ maximized: boolean }` | the WM maximizes/unmaximizes, or the app toggles it | chrome (§0.5 E7) |
 | `geometry-report` | the probe result object | `--pixeltest` only | `electron-shell/app-main.mjs` — §5.11 |
-| `bench-mark` | `{ mark: string, epoch_ms: number }` | only under `window.__CAIRN_BENCH__` | **none on this shell** — `src/bench.ts` still emits it and nothing consumes it; the memory harness is retired. Treated as dead code |
 
 `nc://tree-changed` carries **the epoch and nothing else**. `dirs` and `total` are STRUCK: the
 frontend rebuilds wholesale, so a changed-directory list has no consumer. `epoch` is a `u64`
@@ -3439,10 +3438,9 @@ monotonic counter serialised as a JS number (it cannot reach 2^53) and is the **
 the blob header's `epoch` and every mutating command's returned `epoch`. There is exactly one such
 counter in the process.
 
-**`geometry-report` and `bench-mark` are deliberately outside the `nc://` namespace.** `nc://` is
-the app's own bus, emitted by the core and consumed by a frontend owner; these two run the other
-way, emitted by the frontend and consumed by the shell under a harness only, and neither is a
-command.
+**`geometry-report` is deliberately outside the `nc://` namespace.** `nc://` is the app's own bus,
+emitted by the core and consumed by a frontend owner; this one runs the other way, emitted by the
+frontend and consumed by the shell under a harness only, and it is not a command.
 
 Search never uses the global event bus; it uses the per-call subscription (§1.3 command 14).
 
@@ -4667,8 +4665,6 @@ because comparing it to a constant would only compare Cairn to Cairn (§0.37 E84
 - **The capture seams** are `CAIRN_CAPTURE`, `CAIRN_CAPTURE_DPR`, `CAIRN_CAPTURE_EVAL` and
   `CAIRN_CAPTURE_CLICK` (one real `mousedown` before a capture, so an interactive state can be
   photographed at all).
-- **The `bench-mark` event has no consumer on this shell** — its only reader was the retired memory
-  harness — and is treated as dead code (§1.4).
 - **Window etiquette is void.** Launching a window is allowed; the only validity rule left is that a
   LOCKED SCREEN invalidates graphics and memory numbers: **refuse the run, do not disable the
   check.**
