@@ -35,12 +35,12 @@ Verified numbers move. **Re-run rather than trusting a count quoted here.** The 
 
 ```
 npm run typecheck                           clean (the page and the core)
-npm test                                    1969 tests: 1961 pass, 0 fail, 8 skipped
-npm run test:engine                         357 tests: 351 pass, 0 fail, 6 skipped
+npm test                                    2014 tests: 2006 pass, 0 fail, 8 skipped
+npm run test:engine                         377 tests: 371 pass, 0 fail, 6 skipped
 npm run build                               BUILD-CORE result=PASS files=3, BUILD-APP result=PASS modules=51
 npm run selftest:geometry                   50 identities, 50 pass
 ./tools/run-g9-electron.sh                  137/137, ok=True, 1920x964, dpr=1.25
-node tools/scroll-bench.mjs --self-test     67 passed, 0 failed
+node tools/scroll-bench.mjs --self-test     70 passed, 0 failed
 ```
 
 A skipped test names what it needs: a disk that ignores case (macOS), a large corpus, `syncthing`, a
