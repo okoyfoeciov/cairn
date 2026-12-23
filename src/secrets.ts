@@ -514,45 +514,43 @@ function replaceEntry(view: EditorView, from: number, to: number, entryText: str
   })
 }
 
-function totpRow(view: EditorView, parent: HTMLElement, e: TotpEntry): void {
+/**
+ * What both kinds of row share: the name, Edit, Delete, and the edit form
+ * beneath the row.  `middle` stands between the name and the buttons.
+ *
+ * A BAD ENTRY FAILS VISIBLY AND ALONE — E94's one kept behaviour: one bad seed
+ * must not take the other accounts down with it.  It keeps Edit, so a typo is
+ * fixed rather than re-typed.
+ */
+function entryRow(
+  view: EditorView,
+  parent: HTMLElement,
+  e: TotpEntry | SecretEntry,
+  form: CredentialForm,
+  middle: readonly HTMLElement[] = [],
+): HTMLElement {
   const row = el('div', 'nc-secrets-row')
   row.appendChild(labelMain(e.label, e.comment))
   if (e.error !== null) {
-    // VISIBLE, per-entry failure — E94's one kept behaviour: one bad seed
-    // must not take the other accounts down with it.  Edit is offered here
-    // too, so a typo is fixed rather than re-typed.
     row.classList.add('is-bad')
     row.appendChild(el('span', 'nc-secrets-error', e.error))
-    const bad = totpEditForm(view, e)
-    row.appendChild(editButton(() => { bad.el.hidden ? bad.open() : bad.close() }))
-    row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
-    parent.appendChild(row)
-    parent.appendChild(bad.el)
-    return
+  } else {
+    row.append(...middle)
   }
-  const form = totpEditForm(view, e)
   row.appendChild(editButton(() => { form.el.hidden ? form.open() : form.close() }))
   row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
   parent.appendChild(row)
   parent.appendChild(form.el)
-  armRowCopy(row, 'Click to copy a fresh code', () => totpCode(e))
+  return row
+}
+
+function totpRow(view: EditorView, parent: HTMLElement, e: TotpEntry): void {
+  const row = entryRow(view, parent, e, totpEditForm(view, e))
+  if (e.error === null) armRowCopy(row, 'Click to copy a fresh code', () => totpCode(e))
 }
 
 function secretRow(view: EditorView, parent: HTMLElement, e: SecretEntry): void {
-  const row = el('div', 'nc-secrets-row')
-  row.appendChild(labelMain(e.label, e.comment))
-  if (e.error !== null) {
-    row.classList.add('is-bad')
-    row.appendChild(el('span', 'nc-secrets-error', e.error))
-    const bad = secretEditForm(view, e)
-    row.appendChild(editButton(() => { bad.el.hidden ? bad.open() : bad.close() }))
-    row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
-    parent.appendChild(row)
-    parent.appendChild(bad.el)
-    return
-  }
   const value = el('span', 'nc-secrets-value', MASK)
-  row.appendChild(value)
   const show = document.createElement('button')
   show.className = 'nc-secrets-show'
   show.type = 'button'
@@ -566,13 +564,8 @@ function secretRow(view: EditorView, parent: HTMLElement, e: SecretEntry): void 
     show.textContent = showing ? 'Hide' : 'Show'
     show.title = showing ? 'Hide the secret' : 'Show the secret'
   })
-  row.appendChild(show)
-  const form = secretEditForm(view, e)
-  row.appendChild(editButton(() => { form.el.hidden ? form.open() : form.close() }))
-  row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
-  parent.appendChild(row)
-  parent.appendChild(form.el)
-  armRowCopy(row, 'Click to copy the secret', () => Promise.resolve(e.secret))
+  const row = entryRow(view, parent, e, secretEditForm(view, e), [value, show])
+  if (e.error === null) armRowCopy(row, 'Click to copy the secret', () => Promise.resolve(e.secret))
 }
 
 const FORM_CLASSES = {
