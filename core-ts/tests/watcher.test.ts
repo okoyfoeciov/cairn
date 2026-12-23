@@ -452,20 +452,6 @@ describe('live', { concurrency: true }, () => {
     assert.equal(w.hits.length, 40)
   })
 
-  test('noise without a pause is still reported in time', async (t) => {
-    const root = tempDir(t)
-    const w = new Watched(t, root)
-    const from = performance.now()
-    let first: number | undefined
-    while (performance.now() - from < 2 * MAX_ACCUM_MS + 300) {
-      writeFileSync(join(root, 'log.md'), String(performance.now()))
-      await sleep(20)
-      if (w.flushes.length > 0) first ??= performance.now() - from
-    }
-    assert.ok(first !== undefined && first >= MAX_ACCUM_MS - 50 && first < MAX_ACCUM_MS + 400, `${first}`)
-    assert.equal(w.flushes.length, 2)
-  })
-
   /* ── folders that come and go ───────────────────────────────────────────── */
 
   /** Every folder still reports a change in it, and nothing else does. */
@@ -916,6 +902,22 @@ test('a flood is cut off, and its flush renews the watches and finds what was mi
   script.failWith = () => 'ENOSPC'
   assert.deepEqual(await flood(), ['flush true '])
   assert.equal(script.live, 0)
+})
+
+/* By itself: the other live tests make many files at once, and while this thread is
+ * busy with that, 150 ms go by in which it hears of no write. */
+test('noise without a pause is still reported in time', async (t) => {
+  const root = tempDir(t)
+  const w = new Watched(t, root)
+  const from = performance.now()
+  let first: number | undefined
+  while (performance.now() - from < 2 * MAX_ACCUM_MS + 300) {
+    writeFileSync(join(root, 'log.md'), String(performance.now()))
+    await sleep(20)
+    if (w.flushes.length > 0) first ??= performance.now() - from
+  }
+  assert.ok(first !== undefined && first >= MAX_ACCUM_MS - 50 && first < MAX_ACCUM_MS + 400, `${first}`)
+  assert.equal(w.flushes.length, 2)
 })
 
 /* Reading events goes on for as long as there are any, and a save waits. */
