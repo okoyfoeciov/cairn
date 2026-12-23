@@ -22,6 +22,7 @@ import { importBundle } from './_bundle.mjs'
 before(async () => {
   T = await importBundle(`
     export * from './src/tables.ts'
+    export { blockIndex } from './src/livepreview.ts'
     export { EditorState, EditorSelection, Text } from '@codemirror/state'
   `)
   CM = T
@@ -193,4 +194,53 @@ test('§0.40 E87: the table the caret is in shows its markdown, the others do no
   assert.equal(decoCount(lines, 3), 1, 'the caret is in the first table')
   assert.equal(decoCount(lines, lines.join('\n').length - 2), 1, 'the caret is in the second')
   assert.equal(decoCount(lines, 20), 2, 'the caret is in the prose between them')
+})
+
+/* ── inside a code block, or the raw frontmatter ─────────────────────────── */
+
+/** The start of every table drawn, in the editor's own order of fields. */
+function drawn(state) {
+  const at = []
+  state.field(T.tableDecorations).between(0, state.doc.length, (from) => { at.push(from) })
+  return at
+}
+const withBlocks = (...lines) =>
+  CM.EditorState.create({ doc: lines.join('\n'), extensions: [T.blockIndex, T.tables] })
+
+const PIPES = ['| A | B |', '|---|---|', '| 1 | 2 |']
+
+/* Nothing inside a block is markdown, so a table there is code and stays the
+ * text that was typed.  Obsidian's mode hands code and frontmatter to an inner
+ * mode before it reaches its own table test. */
+test('a table inside a code fence is code, not a table', () => {
+  assert.deepEqual(drawn(withBlocks('```md', 'text', '', ...PIPES, '```')), [], 'after a blank line')
+  assert.deepEqual(drawn(withBlocks('```sh', '# comment', ...PIPES, '```')), [], 'after a # line')
+  assert.deepEqual(drawn(withBlocks('~~~', '', ...PIPES, '~~~')), [], 'in a tilde fence')
+  assert.deepEqual(drawn(withBlocks('```', '', ...PIPES)), [], 'in a fence that is never closed')
+  assert.deepEqual(drawn(withBlocks('```totp', '', ...PIPES, '```')), [], 'in a totp fence')
+})
+
+test('a table inside the frontmatter is properties, not a table', () => {
+  assert.deepEqual(drawn(withBlocks('---', '', 'a | b', '--- | ---', '1 | 2', '---', 'body')), [])
+  const open = withBlocks('---', '', 'a | b', '--- | ---', '1 | 2', 'body')
+  assert.deepEqual(drawn(open), [5], 'a `---` that never closes is a rule, and the table is real')
+})
+
+test('a table beside a closed fence is still drawn', () => {
+  const before = withBlocks(...PIPES, '', '```', 'code', '```')
+  assert.deepEqual(drawn(before), [0])
+  const lines = ['```', 'code', '```', '', ...PIPES]
+  assert.deepEqual(drawn(withBlocks(...lines)), [lines.slice(0, 4).join('\n').length + 1])
+})
+
+/* The fence is far from the table, so the table index itself does not rescan:
+ * the answer has to come from the block index at drawing time. */
+test('opening and closing a fence above a table hides it and brings it back', () => {
+  let state = withBlocks('intro', '', 'more', '', 'text', '', ...PIPES)
+  const at = drawn(state)
+  assert.equal(at.length, 1)
+  state = state.update({ changes: { from: 0, insert: '```\n' } }).state
+  assert.deepEqual(drawn(state), [], 'an open fence covers the table')
+  state = state.update({ changes: { from: 4, insert: '```\n' } }).state
+  assert.deepEqual(drawn(state), [(at[0]) + 8], 'the fence is closed above it')
 })

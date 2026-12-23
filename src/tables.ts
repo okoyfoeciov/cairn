@@ -38,7 +38,7 @@ import { StateEffect, StateField } from '@codemirror/state'
 import type { EditorState, Text, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view'
 import type { DecorationSet } from '@codemirror/view'
-import { inlineConstructs } from './livepreview'
+import { blockIndex, frontmatterEnd, inlineConstructs } from './livepreview'
 import type { Construct, ConstructKind, Marker } from './livepreview'
 
 /* ===========================================================================
@@ -468,9 +468,15 @@ export const tableIndex = StateField.define<TableIndex>({
 function decorate(state: EditorState): DecorationSet {
   const tables = state.field(tableIndex).tables
   if (tables.length === 0) return Decoration.none
+  // Nothing inside a code block or the frontmatter is markdown.  Tested here and
+  // not in `TableIndex`: an edit far from a table can open or close the fence
+  // around it, and the index rescans only near the edit.
+  const blocks = state.field(blockIndex, false)
+  const fmEnd = frontmatterEnd(state.doc)
   const focused = state.field(editorFocused)
   const ranges = []
   for (const t of tables) {
+    if (t.from < fmEnd || blocks?.blockAt(t.from)) continue
     let touched = false
     if (focused) {
       for (const r of state.selection.ranges) {
