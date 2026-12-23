@@ -1555,17 +1555,18 @@ export const SHOW_MARK = Decoration.mark({ class: 'nc-md-marker' })
  */
 export const SHOW_PLAIN = Decoration.mark({ class: 'nc-md-marker-plain' })
 
-/* Inline bodies.  Obsidian's `getType` puts the construct's own class on the
- * formatting tokens too, so these cover the markers — except `link`, whose
- * `cm-underline` lands on the text alone (`E10 -> J2` in its decorator). */
-const STRONG = Decoration.mark({ class: 'nc-strong' })
-const EM = Decoration.mark({ class: 'nc-em' })
-const STRIKE = Decoration.mark({ class: 'nc-strike' })
-const HIGHLIGHT = Decoration.mark({ class: 'nc-hl' })
-const INLINE_CODE = Decoration.mark({ class: 'nc-code' })
-const LINK_TEXT = Decoration.mark({ class: 'nc-link' })
-/* §0.36 E83.  TWO CLASSES, NOT ONE, because Obsidian has two rules and they
- * differ in more than a colour token that happens to hold the same value:
+/**
+ * The class over an inline construct's body, for the note and for a table cell
+ * (`tables.ts`) alike.  A kind that is not here has no body of its own.
+ *
+ * §0.39 E86 — `autolink` shares `link`'s class because Obsidian gives it the
+ * same rule: CM5 tags the inside of an autolink `link` with no `url` and no
+ * `formatting`, which is its decorator's `E`, which is `cm-underline` over
+ * `.cm-link` — the treatment `[text](url)`'s text gets.
+ *
+ * §0.36 E83 — `url` and `wikilink` are TWO CLASSES, NOT ONE, because Obsidian
+ * has two rules and they differ in more than a colour token that happens to
+ * hold the same value:
  *
  *   `.cm-s-obsidian span.cm-url`            (app.css:13447)  the BARE url
  *   `.markdown-source-view.mod-cm6 .cm-hmd-internal-link .cm-underline`
@@ -1578,8 +1579,39 @@ const LINK_TEXT = Decoration.mark({ class: 'nc-link' })
  * outside the `S` that adds it), and its own click handler refuses a plain
  * click on one for exactly the same reason.
  */
-const URL_TEXT = Decoration.mark({ class: 'nc-url' })
-const WIKILINK_TEXT = Decoration.mark({ class: 'nc-ilink' })
+const BODY_CLASS: Partial<Record<ConstructKind, string>> = {
+  strong: 'nc-strong',
+  emphasis: 'nc-em',
+  strikethrough: 'nc-strike',
+  highlight: 'nc-hl',
+  inlineCode: 'nc-code',
+  link: 'nc-link',
+  autolink: 'nc-link',
+  wikilink: 'nc-ilink',
+  url: 'nc-url',
+}
+
+export function bodyClass(kind: ConstructKind): string | null {
+  return BODY_CLASS[kind] ?? null
+}
+
+const BODY_DECO = new Map(
+  Object.values(BODY_CLASS).map((cls) => [cls, Decoration.mark({ class: cls })])
+)
+
+/** Where a construct's body starts and ends.  Obsidian's `getType` puts the
+ *  construct's own class on the formatting tokens too, so a body covers its
+ *  markers — except a link's, whose `cm-underline` lands on the text alone
+ *  (`E10 -> J2` in its decorator): the underline must not run under the
+ *  brackets.  A bare url has no markers, so the question never comes up. */
+export function bodyBounds(c: Construct): { from: number; to: number } {
+  const marks = c.markers
+  const stops = c.kind === 'link' || c.kind === 'wikilink' || c.kind === 'autolink'
+  return {
+    from: stops && marks.length > 0 ? (marks[0] as Marker).to : c.from,
+    to: stops && marks.length > 1 ? (marks[1] as Marker).from : c.to,
+  }
+}
 
 /* Markers that are re-drawn rather than removed. */
 const BULLET = Decoration.mark({ class: 'nc-bullet' })
@@ -1822,24 +1854,10 @@ function lineDeco(c: Construct, line: Line): Decoration | null {
   }
 }
 
-/** The mark decoration over an inline construct's body, and how far it reaches. */
+/** The mark decoration over an inline construct's body. */
 function bodyDeco(kind: ConstructKind): Decoration | null {
-  switch (kind) {
-    case 'strong': return STRONG
-    case 'emphasis': return EM
-    case 'strikethrough': return STRIKE
-    case 'highlight': return HIGHLIGHT
-    case 'inlineCode': return INLINE_CODE
-    case 'link': return LINK_TEXT
-    // §0.39 E86 — the SAME class, because Obsidian gives it the same rule:
-    // CM5 tags the inside of an autolink `link` with no `url` and no
-    // `formatting`, which is its decorator's `E`, which is `cm-underline` over
-    // `.cm-link` — the treatment `[text](url)`'s text gets.
-    case 'autolink': return LINK_TEXT
-    case 'wikilink': return WIKILINK_TEXT
-    case 'url': return URL_TEXT
-    default: return null
-  }
+  const cls = bodyClass(kind)
+  return cls === null ? null : BODY_DECO.get(cls) ?? null
 }
 
 /**
@@ -1992,13 +2010,7 @@ export function buildDecorations(
 
     const body = c.span === 'inline' ? bodyDeco(c.kind) : null
     if (body !== null) {
-      const marks = c.markers
-      // A link's underline is the one body that stops at its markers — true of
-      // `[text](url)` and of `[[wikilink]]`, and vacuous for a bare url, which
-      // has no markers at all.
-      const stops = c.kind === 'link' || c.kind === 'wikilink' || c.kind === 'autolink'
-      const from = stops && marks.length > 0 ? (marks[0] as Marker).to : c.from
-      const to = stops && marks.length > 1 ? (marks[1] as Marker).from : c.to
+      const { from, to } = bodyBounds(c)
       const f = from < lo ? lo : from
       const t = to > hi ? hi : to
       if (f < t) add(f, t, body)

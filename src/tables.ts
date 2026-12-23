@@ -38,8 +38,8 @@ import { StateEffect, StateField } from '@codemirror/state'
 import type { EditorState, Text, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view'
 import type { DecorationSet } from '@codemirror/view'
-import { blockIndex, frontmatterEnd, inlineConstructs } from './livepreview'
-import type { Construct, ConstructKind, Marker } from './livepreview'
+import { blockIndex, bodyBounds, bodyClass, frontmatterEnd, inlineConstructs } from './livepreview'
+import type { Construct, Marker } from './livepreview'
 
 /* ===========================================================================
  * 1.  The model.  Obsidian's own regexes, transcribed from the `hypermd` mode
@@ -248,28 +248,6 @@ function blankAfter(doc: Text, pos: number): number {
  *     inline tokeniser rather than a second parser.
  * ========================================================================= */
 
-/** The body class for an inline construct, mirroring §4's `bodyDeco`. */
-function bodyClass(kind: ConstructKind): string | null {
-  switch (kind) {
-    case 'strong': return 'nc-strong'
-    case 'emphasis': return 'nc-em'
-    case 'strikethrough': return 'nc-strike'
-    case 'highlight': return 'nc-hl'
-    case 'inlineCode': return 'nc-code'
-    case 'link': return 'nc-link'
-    case 'autolink': return 'nc-link'
-    case 'wikilink': return 'nc-ilink'
-    case 'url': return 'nc-url'
-    default: return null
-  }
-}
-
-/** A body that stops at its markers — §4's `stops`, kept in step by hand
- *  because the two run over different shapes and neither can call the other. */
-function stopsAtMarkers(kind: ConstructKind): boolean {
-  return kind === 'link' || kind === 'wikilink' || kind === 'autolink'
-}
-
 /**
  * Render one cell's inline markdown into `host`.
  *
@@ -293,9 +271,7 @@ export function renderCell(text: string, host: HTMLElement): void {
     }
     const body = bodyClass(c.kind)
     if (body === null) return
-    const stops = stopsAtMarkers(c.kind)
-    const from = stops && marks.length > 0 ? (marks[0] as Marker).to : c.from
-    const to = stops && marks.length > 1 ? (marks[1] as Marker).from : c.to
+    const { from, to } = bodyBounds(c)
     for (let p = from; p < to && p < n; p++) {
       cls[p] = cls[p] === null ? body : cls[p] + ' ' + body
     }
