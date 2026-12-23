@@ -613,8 +613,8 @@
      Obsidian's #b3b3b3 and #666666 predict exactly 149 and 72; Oceanic's
      `--text-muted` #a5b1c2 and `--text-faint` #626d7e are now the shipped
      values.  It read as "Obsidian's icons are bigger"; half of it was that
-     they were twice as bright. */
-  --icon-color: var(--text-muted);
+     they were twice as bright.  chrome.css's `.icon-btn` reads it too. */
+  --icon-color: var(--text-muted);         /* [C] Oceanic #a5b1c2                */
 
   --checkbox-size:   var(--fs-text);       /* app.css:2156 -> --font-text-size    */
   --checkbox-radius: var(--radius-s);      /* app.css:2155                        */
@@ -678,7 +678,6 @@
   --pill-gap: 6px;                       /* app.css:2626 --size-2-3           */
 
   /* ---- icons ----------------------------------------------------------- */
-  --icon-color:         #a5b1c2;  /* [C] Oceanic == --text-muted */
   --icon-opacity:       .85;      /* [O] Obsidian --icon-opacity                */
   --icon-opacity-hover: 1;        /* [O]                                        */
   --icon-vault:         16px;     /* [D] vault-switcher chevron                 */
