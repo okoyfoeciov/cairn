@@ -7,6 +7,7 @@ export const SHELL_FILES = [
   'commands.mjs',
   'confine.mjs',
   'drafts.mjs',
+  'menu.mjs',
   'native.mjs',
   'preload.cjs',
   'window-args.mjs',

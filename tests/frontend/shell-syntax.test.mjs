@@ -27,6 +27,7 @@ import { join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SHELL_FILES } from '../../electron-shell/shell-files.mjs'
 import { loadHarness, PROBES } from '../../electron-shell/harness/index.mjs'
+import { menuTemplate } from '../../electron-shell/menu.mjs'
 import { braceBlock, declLine } from './_source.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
@@ -151,10 +152,32 @@ test('the package ships every file the shell loads by name', () => {
 
 const APP_MAIN = readFileSync(join(ROOT, 'electron-shell', 'app-main.mjs'), 'utf8')
 
-test('F27: the application menu has no reload role, and Mod-R never reaches the page', () => {
-  assert.match(APP_MAIN, /Menu\.setApplicationMenu/, 'no explicit menu is installed at all')
-  assert.ok(!/'reload'/.test(APP_MAIN), 'a reload role survives in the menu template')
-  assert.ok(!/'forceReload'/.test(APP_MAIN), 'a forceReload role survives in the menu template')
+/** Electron's ready-made menus that may be used.  Each brings items of its own
+ *  (viewMenu: Reload and Force Reload), so look at them before adding one. */
+const READY_MADE_MENUS = []
+
+test('F27: the application menu cannot reload the page, on either system', () => {
+  const roles = (items) => items.flatMap((item) => {
+    // An accelerator or a click of our own would be a second way in.
+    assert.deepEqual(Object.keys(item).filter((k) => !['label', 'role', 'submenu', 'type'].includes(k)), [])
+    // Electron reads a role in any letter case.
+    return [...(item.role ? [item.role.toLowerCase()] : []), ...roles(item.submenu ?? [])]
+  })
+  for (const platform of ['linux', 'darwin']) {
+    const all = roles(menuTemplate(platform))
+    assert.ok(all.includes('quit') && all.includes('paste'), `${platform}: the walk found no menu`)
+    assert.deepEqual(all.filter((r) => ['reload', 'forcereload', 'viewmenu'].includes(r)), [], platform)
+    assert.deepEqual(all.filter((r) => r.endsWith('menu') && !READY_MADE_MENUS.includes(r)), [], platform)
+  }
+})
+
+test('F27: that menu is the one installed, before the window, and Mod-R never reaches the page', () => {
+  const menu = '\n  Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(process.platform)))\n'
+  assert.equal(APP_MAIN.split('Menu.setApplicationMenu(').length - 1, 1, 'the application menu is set some other way too')
+  assert.ok(APP_MAIN.includes(menu), 'no explicit menu is installed at all')
+  assert.ok(APP_MAIN.indexOf(menu) < APP_MAIN.indexOf('win = new BrowserWindow('), 'the window opens with the default menu')
+  assert.ok(!/'reload'/.test(APP_MAIN), 'a reload role is back in app-main.mjs')
+  assert.ok(!/'forceReload'/.test(APP_MAIN), 'a forceReload role is back in app-main.mjs')
   assert.match(APP_MAIN, /before-input-event/, 'the Mod-R guard is gone')
 })
 

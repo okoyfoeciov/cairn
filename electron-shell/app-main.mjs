@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInvoke, createOpenExternal, createOpenVault, createPickVault, vaultError } from './commands.mjs'
+import { menuTemplate } from './menu.mjs'
 import { loadAddon, nativeCommands } from './native.mjs'
 import {
   APP_INDEX, APP_PRIVILEGES, APP_SCHEME, EGRESS_BLINK_OFF, WEBRTC_POLICY,
@@ -524,49 +525,6 @@ addon.start(
   { trashItem: (abs) => shell.trashItem(abs) }
 )
 
-/**
- * F27: Electron installs a default application menu — File>Quit, View>Reload,
- * Force Reload, Toggle DevTools, Window>Close — and its accelerators stay live
- * on the frameless window. Neither the renderer's keydown (N/1/2/S/Shift+F/O
- * only) nor CodeMirror consumes Mod-R, so Ctrl/Cmd+R called webContents.reload
- * with no unload guard, bypassing §1.6 for every buffer no flush can save
- * (conflicted/detached notes, the journal beat). The explicit menu below has
- * NO reload/forceReload roles. Belt and braces: `before-input-event` swallows
- * the keystroke even if a future menu rebuild reintroduces it.
- */
-function installMenu() {
-  const isMac = process.platform === 'darwin'
-  const editSubmenu = [
-    { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
-    { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'delete' },
-    { role: 'selectAll' },
-  ]
-  const viewSubmenu = [
-    { role: 'toggleDevTools' }, { type: 'separator' },
-    { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
-    { type: 'separator' }, { role: 'togglefullscreen' },
-  ]
-  const template = isMac
-    ? [
-        { label: 'Cairn', submenu: [
-          { role: 'about' }, { type: 'separator' },
-          { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
-          { type: 'separator' }, { role: 'quit' },
-        ] },
-        { label: 'File', submenu: [{ role: 'close' }] },
-        { label: 'Edit', submenu: editSubmenu },
-        { label: 'View', submenu: viewSubmenu },
-        { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }] },
-      ]
-    : [
-        { label: 'File', submenu: [{ role: 'quit' }] },
-        { label: 'Edit', submenu: editSubmenu },
-        { label: 'View', submenu: viewSubmenu },
-        { label: 'Window', submenu: [{ role: 'close' }] },
-      ]
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
-}
-
 app.whenReady().then(async () => {
   if (HARNESS.length > 0) {
     try {
@@ -648,7 +606,7 @@ app.whenReady().then(async () => {
      granted, as Electron grants with no handler. */
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission !== 'openExternal'))
 
-  installMenu()
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(process.platform)))
   const size = windowSize(process.env)
   const { width, height } = size
   const display = screen.getPrimaryDisplay()
