@@ -232,6 +232,15 @@ function driver(app) {
 }
 
 const SCROLL = (y) => `(V().scrollDOM.scrollTop = ${y}, 1)`
+/** All the text of the field that has the caret, and there must be some: a
+ *  picture without a selection would match for nothing. */
+const SELECT = `(() => {
+  const e = document.activeElement
+  if (e.select) e.select()
+  else getSelection().selectAllChildren(e)
+  if ((e.select ? e.value.slice(e.selectionStart, e.selectionEnd) : getSelection().toString()) === '') throw new Error('nothing is selected in ' + e.className)
+  return 1
+})()`
 const TREE = (how) => `(document.querySelector('.tree-scroller').style.visibility = '${how}', 1)`
 
 /** Each scene starts where the one before it ended, and 'lists' anywhere. */
@@ -241,6 +250,17 @@ const SCENES = [
     await d.waitFor('the note', `V().state.doc.toString().includes('# The river')`)
   }],
   ['note-scrolled', async (d, app) => app.evaluate(`(document.querySelector('.cm-scroller').scrollTop = 700, 1)`)],
+  ['note-selected', async (d, app) => {
+    await app.evaluate(`(V().focus(), V().dispatch({ selection: { anchor: 0, head: V().state.doc.length } }), 1)`)
+    await app.evaluate(SCROLL(0))
+  }],
+  ['note-selected-far', async (d, app) => app.evaluate(SCROLL(500))],
+  ['property-selected', async (d, app) => {
+    await d.caret('# The river', 0)
+    await app.evaluate(SCROLL(0))
+    await d.waitFor('the properties', `!!document.querySelector('.metadata-input-longtext')`)
+    await app.evaluate(`(document.querySelector('.metadata-input-longtext').focus(), ${SELECT})`)
+  }],
   ['folders-open', async (d) => {
     await d.clickRow('Folder')
     await d.clickRow('Deeper')
@@ -265,6 +285,7 @@ const SCENES = [
     await d.text('river')
     await d.waitFor('matches', `/\\d/.test(document.querySelector('.find-bar:not([hidden]) .find-count').textContent)`)
   }],
+  ['find-selected', async (d, app) => app.evaluate(SELECT)],
   ['search', async (d) => {
     await d.esc()
     await d.chord('f', 70, MOD | SHIFT)
@@ -272,11 +293,27 @@ const SCENES = [
     await d.text('river')
     await d.waitFor('hits', `/Inside/.test(document.querySelector('.sr-list').textContent)`)
   }],
+  ['search-selected', async (d, app) => app.evaluate(SELECT)],
   ['search-closed', async (d) => d.chord('f', 70, MOD | SHIFT)],
   ['book', async (d) => {
     await d.clickRow('Book')
     await d.waitFor('the book', `/\\w/.test(document.querySelector('#reader')?.innerText ?? '')`)
   }],
+  // The word under the pointer and the picked one, as the reader marks them.
+  ['book-marked', async (d, app) => app.evaluate(`(() => {
+    const walk = document.createTreeWalker(document.querySelector('#reader'), NodeFilter.SHOW_TEXT), words = []
+    for (let n; (n = walk.nextNode()) && words.length < 24;) {
+      if (n.data.trim().length < 12 || n.parentElement.getClientRects().length === 0) continue
+      const r = new Range()
+      r.setStart(n, 0)
+      r.setEnd(n, 9)
+      words.push(r)
+    }
+    if (words.length < 2) throw new Error('no words in the book')
+    CSS.highlights.set('cairn-explain-hover', new Highlight(...words.filter((_, i) => i % 3 !== 1)))
+    CSS.highlights.set('cairn-explain-mark', new Highlight(...words.filter((_, i) => i % 3 !== 0)))
+    return 1
+  })()`)],
   ['picture', async (d) => {
     await d.clickRow('Picture')
     await d.waitFor('the picture', `(() => { const i = document.querySelector('#preview img'); return !!i && i.complete && i.naturalWidth > 0 })()`)
@@ -285,12 +322,14 @@ const SCENES = [
     await d.clickRow('Plain')
     await d.waitFor('the text', `/With two lines/.test(document.querySelector('#preview')?.textContent ?? '')`)
   }],
+  ['text-file-selected', async (d, app) => app.evaluate(`(getSelection().selectAllChildren(document.querySelector('#preview')), 1)`)],
   ['title-edit', async (d) => {
     await d.clickRow('Second note')
     await d.waitFor('the second note', `V().state.doc.toString().startsWith('The river again')`)
     await d.click(`document.querySelector('.nc-title')`)
     await d.waitFor('the title field', `document.activeElement?.className === 'nc-title-edit'`)
   }],
+  ['title-selected', async (d, app) => app.evaluate(SELECT)],
   ['title-refused', async (d, app) => {
     await app.evaluate(`(document.activeElement.select(), 1)`)
     await d.text('Note')
@@ -315,6 +354,7 @@ const SCENES = [
     await d.click(`document.querySelector('.nc-totp-save')`)
     await d.waitFor('the refusal', `!!document.querySelector('.nc-totp-msg:not(:empty)')`)
   }],
+  ['codes-form-selected', async (d, app) => app.evaluate(`(document.querySelector('.nc-totp-seed').focus(), ${SELECT})`)],
   ['lists', async (d) => {
     await d.clickRow('Lists')
     await d.waitFor('the lists', `V().state.doc.toString().includes('for the caret')`)
@@ -424,10 +464,17 @@ const SCENES = [
     for (const i of [0, 1]) await d.click(`document.querySelectorAll('.nc-secrets-section')[${i}].querySelector('.nc-secrets-add')`)
     await d.waitFor('both forms', `document.querySelectorAll('.nc-secrets-form:not([hidden])').length === 2`)
   }],
+  ['secret-form-selected', async (d, app) => app.evaluate(`(() => {
+    const field = [...document.querySelectorAll('.nc-secrets-form textarea, .nc-secrets-form input')].filter((e) => e.getClientRects().length > 0 && e.type !== 'button').pop()
+    field.value = 'some words to select'
+    field.focus()
+    return ${SELECT}
+  })()`)],
   ['journal', async (d) => {
     await d.click(`[...document.querySelectorAll('.tab')].find((t) => /Memoir/.test(t.textContent))`)
     await d.waitFor('the journal', `/river/.test(document.querySelector('#memoir textarea')?.value ?? '')`)
   }],
+  ['journal-selected', async (d, app) => app.evaluate(`(document.querySelector('#memoir textarea').focus(), ${SELECT})`)],
   // The copy the app keeps of a conflict has the time in its name, so from here
   // on the tree shows nothing.
   ['conflict', async (d, app) => {
