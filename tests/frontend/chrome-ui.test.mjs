@@ -718,6 +718,10 @@ test('E112 — an attachment row has its own neutral-grey ink, placed like the b
     if (later.startsWith('.tr.is-dr')) assert.ok(i > mine, `${later} must come after .tr.is-attachment`)
     else assert.ok(i < mine, `${later} must come before .tr.is-attachment`)
   }
+  // A dragged row under the pointer keeps the drag fill by source order alone:
+  // both selectors are (0,2,1).
+  assert.ok(at('.tr.is-drag::before') > at('.tr:hover::before'), '.tr.is-drag::before must come after .tr:hover::before')
+  assert.equal(/\.tr:hover\s*\{[^}]*color:/.test(tree), false, 'a hovered row must not set its own ink, or a dragged one loses its own')
   // The tag keeps Obsidian's own ink.
   assert.match(tree, /\.tr-tag\s*\{[^}]*color:\s*var\(--text-faint\);/)
   assert.match(tree, /\.tr:hover > \.tr-tag\s*\{\s*color:\s*var\(--text-muted\);/)
@@ -1198,6 +1202,11 @@ test('§0.12 E14 — the degraded signal is a BANNER, not a lit button, at the s
                               chromeCss.indexOf('.watch-degraded-line'))
   assert.match(bar, /overflow:\s*hidden/)
   assert.equal(/overflow[^;]*:\s*(auto|scroll|overlay)/.test(bar), false)
+  // Of the sidebar's banners only the vault that is gone is red. The muted ink
+  // wins by source order alone, so its rule must come after the shared one.
+  const inks = [...chromeCss.matchAll(/([^{}]*\.watch-degraded-line)\s*\{([^}]*)\}/g)]
+    .map((m) => /color:\s*([^;]+);/.exec(m[2])?.[1])
+  assert.deepEqual(inks, ['var(--text-error)', 'var(--text-muted)'])
   // The one route to rescan_all() is the delegated click on this button.
   assert.match(chromeTs, /watch-degraded-refresh'\)\)\s*guard\(deps\.rescanAll\(\)/)
 })
@@ -1843,7 +1852,7 @@ test('§0.32.4/§0.34.4 — the tree keeps Obsidian\'s own 24px below and 12px a
 
   // …and NOT on the search panel, which is grouped with the tree in every other
   // rule in that file. It draws no context menu, so space below its last hit
-  // buys nothing, and Obsidian does not pad it either.
+  // buys nothing. Obsidian's own search list has 12px there, not this 24.
   assert.equal(/\.search-scroller[^{]*\{[^}]*padding-bottom/.test(treeCss), false,
     'the search panel grew bottom padding it has no use for')
 })

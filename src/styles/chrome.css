@@ -4,13 +4,14 @@
  * §0.12 E14 (there is NO nav toolbar), §5.10 R2 (the vault bar), §3.3 (the cap
  * banners), §5.5 (window geometry), §7.4 (the empty state's element).
  *
- * The 39px title strip, the tab, the sidebar frame, the vault bar and the three
+ * The title strip, the tab, the sidebar frame, the vault bar and the three
  * banners (§7.3 case 8's vault-lost, §7.3 case 16's watcher-degraded and §3.3's
  * truncation caps).  DECLARES NO CUSTOM PROPERTY (CONTRACT §5.1).
  *
- * Every absolute number below is a content coordinate at the 1918x958 GATE
+ * Every absolute number below is a content coordinate at the 1920x964 GATE
  * window (CONTRACT §5.5) and is asserted by tools/verify-geometry.js.  The
- * shipped default is 1280x700 (min 900x520); only the sidebar's 412px is fixed.
+ * shipped window starts at 1000x700 and maximizes, and the sidebar's 412px is
+ * its default width.
  * ======================================================================== */
 
 /* ---- 1. title / tab strip — border box y 0..39, height 40 [M+S, §0.6 E8] --
@@ -35,23 +36,14 @@
   align-items: center;
 }
 
-/* Exactly --sidebar-w wide, so it ends on the sidebar's right edge.
- * §9 E4a: the `panel-left` button spec-01 §8.1 drew at content x 374..404 is
- * OMITTED — nothing in CONTRACT.md ever bound it, §5.5 fixes the sidebar at
- * 412px with no splitter, and E4's principle is "no inert decoration".  Omitting
- * it moves NOTHING, because the button sat at the end of a flex spacer inside a
- * width-fixed box: the tab strip's origin, the 88px traffic-light reserve and
- * both remaining buttons (search at 103, folder-open at 141) are unchanged, and
- * no gate row moves.  chrome.ts removes the element; `.at-edge` went with it. */
+/* Reserves --sidebar-w, so the tab strip starts at the sidebar's edge. */
 .titlebar-left {
   width: var(--sidebar-w);
   flex: 0 0 var(--sidebar-w);
   height: 100%;
   display: flex;
   align-items: center;
-  /* [D] §5.6 — the traffic-light reserve.  88, not 89: the discs span content
-     x 21..73 (right edge 73) and hit targets x 20..74, so an 88px reserve leaves
-     16px and puts the search button's centre on content x 103 exactly. */
+  /* [D] §5.6 — the traffic-light reserve: the discs span content x 21..73. */
   padding-left: var(--macos-tl-inset);
   gap: 8px;                              /* [M] 30px buttons on a 38px pitch */
 }
@@ -87,27 +79,15 @@
   position: relative;
   width: var(--tab-w);                   /* [M] sx 431..630 = 200px            */
   flex: 0 0 var(--tab-w);
-  /* §0.6 E8 — 34px, inset 6px from the strip's top, NOT the full 39 it used to
-     be.  `.tab-strip` is `align-items: flex-end` and 39px tall (the strip's
-     CONTENT box), so flex-end puts the tab's bottom on 39 and the -1px margin
-     bleeds it to 40 — over the strip's own rule, which is how tab and pane read
-     as one surface with no line between them.  Obsidian's `margin: 6px -5px -1px`
-     (app.css:6661) is the same three numbers. */
   /* THE TAB IS ANCHORED FROM THE TOP, AND ITS HEIGHT IS DERIVED — §0.26.2.
-     It was `height: var(--tab-h)` against the strip's `align-items: flex-end`,
-     i.e. anchored from the BOTTOM, and that is exact only while the strip's
-     content height is an integer.  It is not at a fractional scale: Chromium
-     snaps `.titlebar`'s 1px `border-bottom` to 0.8 CSS px at dpr 1.25, so the
-     strip's content box is 39.2 and a bottom-anchored 33px tab starts at 7.2
-     instead of 7.  Obsidian never sees that, because it lays its tab out from
-     the TOP — `.workspace-tab-header-container-inner { margin: 6px …; padding:
-     1px 15px 0 }` puts the header at 6 + 1 = 7 whatever the border does — and
-     lets the height fall out of the container, which is why its tab measures
-     33.2 here and 33 at dpr 1.
-     `align-self: stretch` + `margin-top` reproduces both numbers at every
-     scale: top = --tab-top exactly, height = strip content − 7 + 1.  The 1px
-     of bleed over the strip's own rule is unchanged and is still what makes
-     tab and pane read as one surface. */
+     Do not give it a height and `flex-end`: that is exact only while the strip's
+     content height is an integer, and at dpr 1.25 Chromium snaps `.titlebar`'s
+     1px `border-bottom` to 0.8 CSS px, so a bottom-anchored 33px tab starts at
+     7.2 instead of 7.  [S] Obsidian lays its tab out from the top too, at 6 + 1:
+     `.workspace-tab-header-container-inner { margin: 6px -5px -1px; padding: 1px
+     15px 0 }` (app.css:6661).  `align-self: stretch` + `margin-top` gives top =
+     --tab-top and height = strip content − 7 + 1 at every scale.  The -1px bleeds
+     the tab over the strip's own rule, so tab and pane read as one surface. */
   align-self: stretch;
   margin-top: var(--tab-top);
   margin-bottom: -1px;
@@ -116,7 +96,7 @@
   /* The ring, all four sides, exactly as Obsidian writes it.  The BOTTOM side
      lands at y 40..41, below the strip — and it is never seen, because `.app`
      is the later of two positioned siblings with `z-index: auto` and therefore
-     paints over it (index.html order; base.css:66-71 insets `.app` by
+     paints over it (index.html order; base.css insets `.app` by
      --titlebar-h).  Obsidian hides the same 1px with `overflow: auto` on an
      inner scroller, which is NOT available here: §5.12.4.3 forbids a third
      scroller outright and chrome-ui.test.mjs greps this file for it. */
@@ -221,8 +201,8 @@
      rule (app.css:3134) puts on everything and which
      `.workspace-tab-header-inner-title` inherits — measured on the live app,
      its computed line-height is 16.9px.  base.css puts `--lh-ui: 1` on Cairn's
-     body, so without this line the label's box is a flat 13px.  Same literal,
-     same reason and the same "there is no token for it" as `.vault-name`'s.
+     body, so without this line the label's box is a flat 13px.  A literal,
+     although `--line-height-tight` has the same value.
      ── AND IT IS ONE OF THE TWO HALVES OF §0.26.2's HALF-PIXEL, so do not drop
      it as cosmetic.  Neither this nor the tab's own top edge moves the glyphs
      ALONE: measured on this machine at dpr 1.25, the label ink sits one device
@@ -313,7 +293,7 @@
   padding: 0;
   margin: 0;
   /* [S] spike N §3.4 — `--titlebar-text-color-focused`, i.e. --text-normal, not
-     the muted --icon-color the strip's other buttons use.  Obsidian really does
+     the muted --icon-color the app's icon buttons use.  Obsidian really does
      draw these brighter than the icons beside them, and at full opacity: there
      is no --icon-opacity on a titlebar button. */
   color: var(--text-normal);
@@ -326,16 +306,13 @@
 }
 
 /* ---- 2. the two panes ---------------------------------------------------
- * Horizontal split: sidebar x 0..411 (412px), editor x 412..1917 (1506px).
- * NO DIVIDER LINE — the colour change alone separates them (spec-01 §2).
- * Obsidian draws one and Cairn does not; §2b has the measurement and
- * `KNOWN-ISSUES.md` UI-3 has the open ruling. */
+ * Horizontal split: sidebar x 0..411 (412px), editor x 412..1919 (1508px).
+ * The 1px line between them is `.sidebar-resize`'s border, below. */
 .sidebar {
   position: relative;                    /* §0.7 E9 — the resize handle's origin */
   width: var(--sidebar-w);
-  flex: 0 0 var(--sidebar-w);            /* [M] FIXED. §5.5: it does not scale,
-                                            there is no splitter, M60 deleted
-                                            `sidebar_w` from state.json.       */
+  flex: 0 0 var(--sidebar-w);            /* [M] the default; `.sidebar-resize`
+                                            drags it.                          */
   background: var(--bg-secondary);
   /* [D] §5.2 — the 3px beyond the scroller that closes 409 -> 412.  The tree
      scroller's border box is x 0..409 and the reserved 8px gutter is its
@@ -400,12 +377,9 @@
 .sidebar-resize:hover,
 .sidebar-resize.is-active { background: var(--accent); border-color: var(--accent); }
 
-/* While dragging, the cursor must not flicker as the pointer crosses the panes,
- * and nothing may select.  Obsidian does the same with `body.is-grabbing`. */
-.is-grabbing, .is-grabbing * {
-  cursor: col-resize !important;
-  user-select: none;
-}
+/* Nothing may select during a drag.  The cursor is tree.css's
+ * `body.is-grabbing` rule. */
+.is-grabbing, .is-grabbing * { user-select: none; }
 
 .editor {
   flex: 1 1 auto;
@@ -455,33 +429,16 @@
 }
 
 /* ---- 3. §0.12 E14 — THERE IS NO NAV TOOLBAR -----------------------------
- * The five-slot 40px band that stood here (New note, New folder, Sort, Refresh,
- * Collapse all) is DELETED at the user's request, and §5.9 is STRUCK with it —
- * its measured centres 141/173/205/237/269, the 156px group box [127,283), the
- * `padding-left: calc((var(--sidebar-w) - 156px) / 2 - 1px)` origin E9 derived,
- * and the `.is-lit` opacity rule that was the watcher-degraded signal.
- *
- * DELETING THE ELEMENT WAS SUFFICIENT AND NO OTHER RULE MOVED.  `.sidebar` is a
- * `flex-direction: column` and `.tree-scroller` is its only `flex: 1 1 auto`
- * child, so the 40px is redistributed to the scroller automatically and
- * `.vault-bar`'s `flex: 0 0 var(--vaultbar-h)` still pins its bottom.  The band
- * is now content y 40..914, height 875 (was 40..920 / 881 before the vault bar
- * went to its real 43px; and 80..920 / 841 before §0.6 E8 —
- * moved it 1px and §3.3's prose had not caught up; E14 fixes both).
- *
- * E9'S 158px FLOOR WENT WITH IT.  `--sidebar-w` could not fall below 158 or the
- * nav origin expression turned negative; nothing else in this file has that
- * property, so `SIDEBAR_MIN` (180, chrome.ts) now stands on `EDITOR_MIN` alone.
- * Do not reintroduce a toolbar without reintroducing that floor.
- */
+ * The tree scroller starts directly under the strip and takes the rest of the
+ * column by `flex: 1 1 auto`.  Do not add a toolbar without checking that it fits
+ * the narrowest sidebar: `SIDEBAR_MIN` (chrome.ts) was not chosen for one. */
 
 /* ---- 4. the §3.3 truncation banners (X9) --------------------------------
  * SIBLINGS of the tree scroller inside .sidebar, NEVER children of it — so a
  * banner does not scroll away and does not enter the tree's coordinate system.
  * Box height 24px border-box, 1px bottom rule.  Both can be present at once
  * (nodes AND depth), stacked in that order, for a maximum of 48px.  The tree
- * scroller is then 875 - 24 x (banners shown): 875 / 851 / 827 (§0.12 E14 — the
- * 842 / 818 / 794 this used to print predated both E8's 1px and E14's 40px).
+ * scroller is then 881 - 24 x (banners shown): 881 / 857 / 833.
  * The vault bar does not move.  No icon and no dismiss control: dismissing a
  * truth that is still true is a lie.
  *
@@ -504,10 +461,10 @@
 }
 
 /* ---- 5. the vault-switcher bar (§5.5, §5.10 R2) -------------------------
- * content y 915..957.  ONE 43px BORDER-BOX element whose `border-top` IS the
+ * content y 921..963.  ONE 43px BORDER-BOX element whose `border-top` IS the
  * 1px rule — not a 42px bar plus a separate 1px element.  A `height` that
  * excludes the border puts the rule one pixel low under border-box and makes the
- * sidebar column sum to 959.
+ * sidebar column one pixel too tall.
  *
  * IT WAS 37px, AND §5.10 R2 CALLED THAT NORMATIVE.  THE 37 WAS NEVER MEASURED:
  * it is `winH 958 - rule 921`, and the 958 is short.  The 43 is the reference
@@ -545,12 +502,6 @@
  * (8010-8022, 2352-2356).  1 + 8 + 26 + 8 = 43.  The user's own screenshot of
  * their running 1.13.7 measures 42.1 CSS px with its last row under the OS
  * taskbar, which is this 43 with one row hidden.  Three sources, one number.
- *
- * REPORTED AND NOT ACTED ON: `winH: 958` is 6 short of the reference's 964 and
- * `winW: 1918` is 2 short of its 1920.  Both are §5.5 gate constants and moving
- * either moves every row in tools/verify-geometry.js, so it needs a G9 run.
- * docs/PENDING-USER-ACTIONS.md carries it.  Nothing is broken at 958: the column
- * closes on itself (40 + 875 + 43 = 958).
  *
  * CAIRN OMITS THE `?` AND THE GEAR (§9 E4) AND STILL TAKES THE 43.  The switcher
  * alone is 24.9 and would give 41.9; E4 removes two CONTROLS, not the bar they
@@ -623,8 +574,8 @@
      make the line box 15.6 — under the 16px icon, so the icon would set the
      switcher's height and the hover box would come out 24 instead of 24.9.
      base.css puts `--lh-ui: 1` on Cairn's body, so without this line the name's
-     line box is a flat 13px and the same thing happens. A literal for the same
-     reason `font-weight: 500` is one: there is no token for it. */
+     line box is a flat 13px and the same thing happens. A literal, although
+     `--line-height-tight` has the same value. */
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -684,14 +635,7 @@
  * of padding.  §0.7 E9's lesson applies exactly: write the rule, not the answer.
  * The old box drew 28px rows at 15px in 12px padding with no glyph at all.
  *
- * COLOURS ARE CAIRN'S, NOT OBSIDIAN 1.12.7's, AND THAT IS A REPORTED CONFLICT,
- * NOT AN OVERSIGHT (§0.14.1), AND NO LONGER A CONFLICT.  The two "measurements"
- * were one build read two ways: docs/reference/obsidian-macos-window.png carries
- * an iCCP display profile (S27E390, gamma 1.961), so its bytes are framebuffer
- * values and decode to Obsidian 1.12.7's declared palette exactly.  The whole
- * palette now targets 1.13.7 — see tokens.css.
- * Repainting one box would leave it 4 units off every surface around it, so the
- * tokens stay and the palette question is escalated whole.
+ * Colours are Cairn's palette [C]; the box is Obsidian's.
  *
  * NO `overflow: auto` ANYWHERE IN THIS BLOCK, and no max-height paired with
  * scrolling.  §5.12.4.3: a menu MUST FIT OR CLIP — a floating box that scrolled
@@ -892,80 +836,19 @@
   text-overflow: ellipsis;
 }
 
-/* ---- 11. §7.3 case 8 — the vault root is gone --------------------------
- * `nc://vault-lost`, which before M57 had NO CONSUMER IN ANY FRONTEND SPEC.
- * The invariant: the app never autosaves into a path whose root is gone, and
- * never draws a vault that no longer exists.
+/* ---- 11. the two sidebar banners (§7.3 cases 8 and 16) ------------------
+ * `.vault-lost` — the vault root is gone.  The invariant of case 8: the app
+ * never autosaves into a path whose root is gone, and never draws a vault that
+ * no longer exists.  `.watch-degraded` — the vault is there, live updates
+ * stopped.
  *
- * §7.3 case 8 specifies no geometry, so this is [C]: a 48px two-line bar in the
- * same sidebar slot as the §3.3 banners and ABOVE them — "the vault is gone"
- * outranks "the vault is big".  It shortens the live scroller exactly as a cap
- * banner does, through the same ordinary-resize path.  The geometry fixture
- * never trips it (the gate vault is present), so no probe row moves and G9 is
- * unaffected.  `overflow: hidden`, never a scroller. */
-.vault-lost {
-  height: 48px;
-  flex: 0 0 48px;
-  box-sizing: border-box;
-  border-bottom: 1px solid var(--bg-modifier-border);
-  background: var(--bg-secondary);
-  padding: 0 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  overflow: hidden;
-}
-.vault-lost-line {
-  color: var(--text-error);
-  font-size: var(--fs-ui-smaller);       /* 12px */
-  line-height: 1.2;
-}
-.vault-lost-actions { display: flex; gap: 6px; }
-
-/* ---- 11c. F66 — the note-state bar (§7.3 cases 5/7) -----------------------
- * Same box as `.vault-lost`, deliberately, but across the top of `main.editor`
- * above `#ed`: it names the NOTE, not the vault. It shows only in the
- * conflict/detached states, so nothing at rest moves (G9). */
-.note-bar {
-  flex: 0 0 auto;
-  box-sizing: border-box;
-  border-bottom: 1px solid var(--bg-modifier-border);
-  background: var(--bg-secondary);
-  padding: 6px 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  overflow: hidden;
-}
-.note-bar-line {
-  color: var(--text-error);
-  font-size: var(--fs-ui-smaller);
-  line-height: 1.2;
-}
-.note-bar-actions { display: flex; gap: 6px; }
-
-/* ---- 11b. §7.3 case 16 — the watcher is degraded (§0.12 E14) ------------
- * Until E14 this state was one opacity change on nav slot 4, with the whole
- * explanation in that button's `title`.  E14 deleted the toolbar, so the signal
- * needs a box of its own — and a box is the better affordance anyway: a lit icon
- * asks the user to notice a shade of grey, a bar says what happened.
- *
- * SAME BOX AS `.vault-lost`, deliberately, so the sidebar has one banner shape
- * and not three: 48px border-box, two rows, 1px bottom rule, `overflow: hidden`
- * and NEVER a scroller (§5.12.4.3 / G5d — a third rendered scroller is ~23.5 MB
- * at 2x).  It ranks BELOW `.vault-lost` and ABOVE `.cap-banner`:
- * gone > stale > truncated.
- *
- * The ink is `--text-muted`, NOT `--text-error`.  The vault is intact and every
- * note is still readable and writable; what stopped is the live update.  Red is
- * reserved for `.vault-lost` and for Delete, and spending it here would leave
- * nothing louder for the case where the vault is actually gone.
- *
- * The geometry fixture has a healthy watcher, so this element never exists under
- * `--pixeltest` and no probe row moves — the same argument §7.3 case 8 makes,
- * and the probe asserts the absence rather than assuming it. */
+ * §7.3 specifies no geometry, so this is [C]: one 48px two-line box in the same
+ * sidebar slot as the §3.3 banners and ABOVE them.  The rank is
+ * gone > stale > truncated: `.vault-lost`, `.watch-degraded`, `.cap-banner`.
+ * Either one shortens the live scroller exactly as a cap banner does.  The
+ * geometry fixture trips neither, so no probe row moves.
+ * `overflow: hidden`, never a scroller (§5.12.4.3). */
+.vault-lost,
 .watch-degraded {
   height: 48px;
   flex: 0 0 48px;
@@ -979,17 +862,43 @@
   gap: 3px;
   overflow: hidden;
 }
+.vault-lost-line,
+.note-bar-line,
 .watch-degraded-line {
-  color: var(--text-muted);
+  color: var(--text-error);
   font-size: var(--fs-ui-smaller);       /* 12px */
   line-height: 1.2;
 }
+.vault-lost-actions,
+.note-bar-actions,
 .watch-degraded-actions { display: flex; gap: 6px; }
 
+/* The ink is `--text-muted`, NOT `--text-error`.  The vault is intact and every
+ * note is still readable and writable; what stopped is the live update.  Of the
+ * sidebar's banners only `.vault-lost` is red: spending it here would leave
+ * nothing louder for the case where the vault is actually gone.
+ * MUST come after the shared line rule: same specificity. */
+.watch-degraded-line { color: var(--text-muted); }
+
+/* ---- 11b. F66 — the note-state bar (§7.3 cases 5/7) -----------------------
+ * Like `.vault-lost`, but it grows with its text, and it lies across the top of
+ * `main.editor` above `#ed`: it names the NOTE, not the vault. It shows only in
+ * the conflict/detached states, so nothing at rest moves (G9). */
+.note-bar {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--bg-modifier-border);
+  background: var(--bg-secondary);
+  padding: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
 /* The shared small text button: §7.3 case 8's [ Re-open ] and [ Switch vault… ]
- * and §7.3 case 16's [ Refresh ].  It used to say "§7.5's first-run button is
- * deliberately larger and keeps its own rule"; that button is deleted (§0.44
- * E89) and this is the only text button in the chrome now. */
+ * and §7.3 case 16's [ Refresh ]. */
 .chrome-btn {
   font: inherit;
   font-size: var(--fs-ui-smaller);

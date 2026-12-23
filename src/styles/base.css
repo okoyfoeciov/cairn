@@ -57,8 +57,7 @@ body {
    * sheet says what Obsidian's says. */
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  /* wry sets dragDropEnabled:false (CONTRACT §6.1) so CM6's in-editor text drags
-     survive; this only suppresses the webview's own text-selection drag on chrome.
+  /* Only chrome text: the editor turns selection back on for itself.
      Obsidian writes the SAME TWO DECLARATIONS on `body` (app.css:3168) and
      nothing else about selection. */
   -webkit-user-select: none;
@@ -115,7 +114,7 @@ body [contenteditable=""] {
  * arrival and nothing failed:
  *   · `editor.css`'s fold-arrow rotation (app.css:7274)   — now `!important`
  *   · `properties.ts`'s 100ms fold slide (app.js `bl`/`wl`) — inline `!important`
- *   · `editor.css:453`'s checkbox box-shadow (app.css:12923) — still dead, and
+ *   · `editor.css`'s task-box `box-shadow` (app.css:12923) — still dead, and
  *     harmless, but NOT for the reason this comment gave until 2026-09-10.  It
  *     claimed the box is read-only and `pointer-events: none`; it is neither —
  *     the task box takes a real `mousedown` and edits the document (§0.23 E47),
@@ -126,7 +125,7 @@ body [contenteditable=""] {
  * THERE ARE FIVE EXEMPTIONS AND NOTHING ELSE.  Each is a user ruling.
  *   · the two above, inside the Properties block — "Obsidian - smooth. Cairn:
  *     just show/hide abruptly."
- *   · §0.44 E90, `tree.css`'s `.tr.d::before` — the folder chevron's
+ *   · §0.44 E90, `tree.css`'s `.tr.d > .chev` — the folder chevron's
  *     `transform 100ms ease-in-out`, Obsidian's app.css:7893.  "Please reverse
  *     engineer the open folder animation … both the animation of the arrow and
  *     the animation of the notes appearing."
@@ -144,12 +143,12 @@ body [contenteditable=""] {
  * THE THIRD ONE IS WHY THIS PARAGRAPH IS WORTH READING BEFORE ADDING A SIXTH.
  * It is declared `!important` in `tree.css` and it WINS, where a normal
  * declaration would have been silently dead: between two AUTHOR `!important`
- * declarations the cascade falls back to SPECIFICITY, and `.tr.d::before`
- * (0,2,1) outranks this rule's `*::before` (0,0,1).  Its duration is also a
+ * declarations the cascade falls back to SPECIFICITY, and `.tr.d > .chev`
+ * (0,3,0) outranks this rule's `*` (0,0,0).  Its duration is also a
  * custom property rather than a literal — `var(--chev-ms, 0ms)` — because the
  * tree's rows are POOLED and a blanket transition would animate a row that
  * merely changed which node it draws.  Neither trick is decoration; see the
- * block on `.tr.d::before` in `tree.css` for the whole argument.  The fourth
+ * block on `.tr.d > .chev` in `tree.css` for the whole argument.  The fourth
  * and fifth won the same way, scoped to `#memoir` and `.ep-explain`.  The
  * shorthand here resets every longhand, `animation-delay` included, so an
  * exemption that staggers needs its own `!important` delays too.  And an
@@ -190,7 +189,7 @@ body [contenteditable=""] {
  * was never the right element for it either way. */
 .app {
   position: absolute;
-  inset: var(--titlebar-h) 0 0 0;   /* below the 39px strip, filling the rest */
+  inset: var(--titlebar-h) 0 0 0;   /* below the strip, filling the rest */
   display: flex;
   min-height: 0;
 }

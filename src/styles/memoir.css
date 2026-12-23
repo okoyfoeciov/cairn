@@ -348,7 +348,6 @@
   border-radius: 50%;
   border: 1.5px solid color-mix(in srgb, var(--text-accent) 18%, transparent);
   border-top-color: var(--text-accent);
-  animation: mm-spin 0.9s linear infinite;
 }
 .mm-ink .mm-ink-dot {
   width: 8px;
@@ -357,7 +356,6 @@
   background: var(--text-accent);
   box-shadow: 0 0 12px color-mix(in srgb, var(--text-accent) 55%, transparent),
               0 0 28px color-mix(in srgb, var(--text-accent) 25%, transparent);
-  animation: mm-pulse 1.4s ease-in-out infinite;
 }
 @keyframes mm-pulse {
   0%, 100% { transform: scale(0.85); opacity: 0.9; }
@@ -376,7 +374,6 @@
   background: linear-gradient(90deg, transparent,
     color-mix(in srgb, var(--text-accent) 70%, transparent), transparent);
   background-size: 200% 100%;
-  animation: mm-shimmer 1.3s ease-in-out infinite;
 }
 .mm-lines span:nth-child(1) { width: 100%; }
 .mm-lines span:nth-child(2) { width: 82%; opacity: 0.9; }
@@ -409,7 +406,7 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-/* FOURTH EXEMPTION TO §5.1 RULE 5 (base.css: `animation: none !important`).
+/* AN EXEMPTION TO §5.1 RULE 5 (base.css: `animation: none !important`).
  * Reported frozen mid-frame by the user: the blanket ban stops the ink
  * ring/dot and the shimmer lines.  Scoped to these three selectors inside
  * `#memoir` only — `#memoir .mm-x` (1,1,0) outranks `*` (0,0,0), and
@@ -447,7 +444,7 @@
   .mm-frame { padding-bottom: 32px; }
 }
 
-/* Required, not cosmetic: CHECK at 0.26em tracking needs the narrower tracking
+/* Required, not cosmetic: CHECK at 0.12em tracking needs the narrower tracking
    in a narrow pane. */
 @media (max-width: 600px) {
   #mm-checkBtn { letter-spacing: 0.08em; }
