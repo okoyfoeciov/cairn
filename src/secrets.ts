@@ -75,7 +75,7 @@ import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
 import { paintIcons } from './icons'
-import { fencedBlocks, formatTotpEntry, parseCommentLine, parseOtpauth, seedProblem, totpBlocks, totpCode } from './totp'
+import { fencedBlocks, formatTotpEntry, parseCommentLine, readSeed, totpBlocks, totpCode } from './totp'
 import type { FencedBlock, TotpBlock, TotpEntry, TotpHost } from './totp'
 
 /** The frontmatter line that makes a note a secret file. */
@@ -183,6 +183,19 @@ export function secretTextProblem(secret: string): string | null {
     }
   }
   return null
+}
+
+/** What a form's text field says: the secret to write, or why there is none.
+ *  The secret is opaque: nothing inside it is trimmed, only blank lines off the
+ *  ends — leading and trailing spaces may BE the secret. */
+function readSecretText(field: string): { problem: string } | { secret: string } {
+  const lines = field.split('\n')
+  while (lines.length > 0 && /^\s*$/.test(lines[0] ?? '')) lines.shift()
+  while (lines.length > 0 && /^\s*$/.test(lines[lines.length - 1] ?? '')) lines.pop()
+  if (lines.length === 0) return { problem: 'Enter the secret text.' }
+  const secret = lines.join('\n')
+  const problem = secretTextProblem(secret)
+  return problem === null ? { secret } : { problem }
 }
 
 /**
@@ -601,36 +614,18 @@ function totpAddForm(view: EditorView, blocks: readonly TotpBlock[], addBtn: HTM
     seed.value = ''
   }
   const commit = (): void => {
-    const raw = seed.value.trim()
-    if (!raw) {
-      msg.textContent = 'Enter a secret.'
+    // The seed before the label: a URI may bring the label.
+    const read = readSeed(seed.value)
+    if ('problem' in read) {
+      msg.textContent = read.problem
       return
     }
-    let label = name.value.trim()
-    const comment = note.value.trim()
-    let line = raw
-    if (/^otpauth:/i.test(raw)) {
-      const parsed = parseOtpauth(raw)
-      if (!parsed || parsed.error !== null) {
-        msg.textContent = parsed?.error ?? 'Not a valid otpauth URI.'
-        return
-      }
-      // The URI is written VERBATIM: it carries digits/period/algorithm that
-      // a bare seed line cannot, and re-encoding it could lose a parameter.
-      if (!label) label = parsed.label
-    } else {
-      const bad = seedProblem(raw)
-      if (bad !== null) {
-        msg.textContent = bad.charAt(0).toUpperCase() + bad.slice(1) + '.'
-        return
-      }
-      line = raw.replace(/\s+/g, '')
-    }
+    const label = name.value.trim() || read.uriLabel
     if (!label) {
       msg.textContent = 'Enter a label.'
       return
     }
-    appendEntry(view, blocks, 'totp', formatTotpEntry(label, comment, line))
+    appendEntry(view, blocks, 'totp', formatTotpEntry(label, note.value.trim(), read.line))
     close()
   }
   save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
@@ -696,22 +691,12 @@ function secretAddForm(view: EditorView, blocks: readonly SecretBlock[], addBtn:
       msg.textContent = 'Enter a label.'
       return
     }
-    // The secret is opaque: no trimming inside, only blank lines off the
-    // ends — leading/trailing spaces may BE the secret.
-    const lines = body.value.split('\n')
-    while (lines.length > 0 && /^\s*$/.test(lines[0] ?? '')) lines.shift()
-    while (lines.length > 0 && /^\s*$/.test(lines[lines.length - 1] ?? '')) lines.pop()
-    if (lines.length === 0) {
-      msg.textContent = 'Enter the secret text.'
+    const read = readSecretText(body.value)
+    if ('problem' in read) {
+      msg.textContent = read.problem
       return
     }
-    const secret = lines.join('\n')
-    const problem = secretTextProblem(secret)
-    if (problem !== null) {
-      msg.textContent = problem
-      return
-    }
-    appendEntry(view, blocks, 'secret', formatSecretEntry(label, note.value.trim(), secret))
+    appendEntry(view, blocks, 'secret', formatSecretEntry(label, note.value.trim(), read.secret))
     close()
   }
   save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
@@ -800,35 +785,19 @@ function totpEditForm(view: EditorView, e: TotpEntry): FormHandle {
     name.focus()
   }
   const commit = (): void => {
-    const raw = seed.value.trim()
-    if (!raw) {
-      msg.textContent = 'Enter a secret.'
-      return
-    }
     const label = name.value.trim()
-    if (!label) {
+    if (!label && seed.value.trim()) {
       msg.textContent = 'Enter a label.'
       return
     }
-    const comment = note.value.trim()
-    let line = raw
-    if (/^otpauth:/i.test(raw)) {
-      const parsed = parseOtpauth(raw)
-      if (!parsed || parsed.error !== null) {
-        msg.textContent = parsed?.error ?? 'Not a valid otpauth URI.'
-        return
-      }
-      // The label travels on its own `#` line: the parser attaches a pending
-      // label to a URI instead of erroring, so this round-trips to one row.
-    } else {
-      const bad = seedProblem(raw)
-      if (bad !== null) {
-        msg.textContent = bad.charAt(0).toUpperCase() + bad.slice(1) + '.'
-        return
-      }
-      line = raw.replace(/\s+/g, '')
+    const read = readSeed(seed.value)
+    if ('problem' in read) {
+      msg.textContent = read.problem
+      return
     }
-    replaceEntry(view, e.from, e.to, formatTotpEntry(label, comment, line))
+    // The label travels on its own `#` line: the parser attaches a pending
+    // label to a URI instead of erroring, so this round-trips to one row.
+    replaceEntry(view, e.from, e.to, formatTotpEntry(label, note.value.trim(), read.line))
     form.hidden = true
   }
   save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
@@ -886,20 +855,12 @@ function secretEditForm(view: EditorView, e: SecretEntry): FormHandle {
       msg.textContent = 'Enter a label.'
       return
     }
-    const lines = body.value.split('\n')
-    while (lines.length > 0 && /^\s*$/.test(lines[0] ?? '')) lines.shift()
-    while (lines.length > 0 && /^\s*$/.test(lines[lines.length - 1] ?? '')) lines.pop()
-    if (lines.length === 0) {
-      msg.textContent = 'Enter the secret text.'
+    const read = readSecretText(body.value)
+    if ('problem' in read) {
+      msg.textContent = read.problem
       return
     }
-    const secret = lines.join('\n')
-    const problem = secretTextProblem(secret)
-    if (problem !== null) {
-      msg.textContent = problem
-      return
-    }
-    replaceEntry(view, e.from, e.to, formatSecretEntry(label, note.value.trim(), secret))
+    replaceEntry(view, e.from, e.to, formatSecretEntry(label, note.value.trim(), read.secret))
     form.hidden = true
   }
   save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })

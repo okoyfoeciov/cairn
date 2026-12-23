@@ -225,13 +225,35 @@ export function parseOtpauth(uri: string): Omit<TotpEntry, 'from' | 'to'> | null
 /** Why `secret` cannot make a code, or null when it can. Runs the real decoder,
  *  so a seed that would throw at code time fails HERE instead, where the row or
  *  the open form can say why. */
-export function seedProblem(secret: string): string | null {
+function seedProblem(secret: string): string | null {
   try {
     const b = base32Decode(secret)
     return b.length === 0 ? 'secret is too short' : null
   } catch (e) {
     return e instanceof Error ? e.message : 'invalid secret'
   }
+}
+
+/**
+ * What a form's seed field says: the line to write into the fence, or why there
+ * is nothing to write.  Every form that takes a seed reads it here, so none can
+ * accept one that makes no code.
+ *
+ * A URI is kept VERBATIM: it carries digits/period/algorithm that a bare seed
+ * line cannot, and re-encoding it could lose a parameter.  Its own name comes
+ * back beside it, for a form that lets it stand in for the label.
+ */
+export function readSeed(field: string): { problem: string } | { line: string; uriLabel: string } {
+  const raw = field.trim()
+  if (!raw) return { problem: 'Enter a secret.' }
+  if (/^otpauth:/i.test(raw)) {
+    const parsed = parseOtpauth(raw)
+    if (!parsed || parsed.error !== null) return { problem: parsed?.error ?? 'Not a valid otpauth URI.' }
+    return { line: raw, uriLabel: parsed.label }
+  }
+  const bad = seedProblem(raw)
+  if (bad !== null) return { problem: bad.charAt(0).toUpperCase() + bad.slice(1) + '.' }
+  return { line: raw.replace(/\s+/g, ''), uriLabel: '' }
 }
 
 /** A `# comment: …` line's text, or null when `raw` is not one.
@@ -717,7 +739,7 @@ class TotpWidget extends WidgetType {
  * button is that the next thing you see is a working code; a form that accepted
  * anything would put a broken row in a credentials file and tell you about it
  * only the next time you needed to log in.  Validation is the REAL decoder, not
- * a regex — see `seedProblem`.
+ * a regex — see `readSeed`.
  *
  * THE WRITE IS ONE INSERT AT THE END OF THE BLOCK BODY, never a
  * re-serialisation of the fence.  Same rule §0.24.6 E55 established for the
@@ -783,37 +805,17 @@ function makeAddForm(
   }
 
   const commit = (): void => {
-    const raw = seed.value.trim()
-    if (!raw) {
-      msg.textContent = 'Enter a secret.'
+    const read = readSeed(seed.value)
+    if ('problem' in read) {
+      msg.textContent = read.problem
       return
     }
-    let label = name.value.trim()
-    const note = comment.value.trim()
-    let line = raw
-
-    if (/^otpauth:/i.test(raw)) {
-      const parsed = parseOtpauth(raw)
-      if (!parsed || parsed.error !== null) {
-        msg.textContent = parsed?.error ?? 'Not a valid otpauth URI.'
-        return
-      }
-      // The URI is written VERBATIM: it carries digits/period/algorithm that a
-      // bare seed line cannot, and re-encoding it could lose a parameter.
-      if (!label) label = parsed.label
-    } else {
-      const bad = seedProblem(raw)
-      if (bad !== null) {
-        msg.textContent = bad.charAt(0).toUpperCase() + bad.slice(1) + '.'
-        return
-      }
-      line = raw.replace(/\s+/g, '')
-    }
+    const label = name.value.trim() || read.uriLabel
 
     // `\n` FIRST: `insertAt` is the END of a line, so this opens a new one and
     // cannot join itself onto the last seed. An empty block inserts after the
     // opening fence, which is the same shape.
-    const text = '\n' + formatTotpEntry(label, note, line)
+    const text = '\n' + formatTotpEntry(label, comment.value.trim(), read.line)
     view.dispatch({
       changes: { from: block.insertAt, insert: text },
       userEvent: 'input.totp',
