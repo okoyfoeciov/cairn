@@ -292,9 +292,10 @@
  * `calc(12px - var(--scrollbar-gutter-w) - 3px)` = 1px, and a symmetric
  * `right: 12px` would leave a 23px gap.
  *
- * Obsidian also raises the active row to weight 500; we keep 400, because a
- * weight change reflows the label and can push a long filename into ellipsis on
- * selection.  Brightening to --text-normal is enough to read as selected. [C]
+ * The active row keeps weight 400: Obsidian's `--nav-item-weight-active` is
+ * `inherit` (app.css:2472), and a heavier weight would reflow the label and could
+ * push a long filename into ellipsis on selection.  Brightening to --text-normal
+ * is enough to read as selected. [S]
  *
  * THREE ORTHOGONAL STATES, THREE SELECTORS (spec-04 §6.2) — plus the
  * shift-selection below, which is a fourth bit in the same table:
@@ -321,10 +322,8 @@
  * (`tools/verify-geometry.js` keys on `.tr` and `.tr.d` only).
  *
  * --bg-modifier-active AND --bg-modifier-hover ARE THE SAME VALUE, and that is
- * correct: Obsidian declares `--nav-item-background-active: var(--background-
- * modifier-hover)`, read from its own stylesheet 2026-09-09. This comment
- * previously called the collision a defect and Y3 ruled them apart at .075/.15;
- * both are overturned, and tokens.css carries the evidence. The active row is
+ * correct (Y3): Obsidian declares `--nav-item-background-active: var(--background-
+ * modifier-hover)`, and tokens.css carries the evidence. The active row is
  * distinguished by INK (--text-normal), exactly as Obsidian distinguishes it. */
 /* THE FILL STOPS 2px SHORT OF THE ROW PITCH, and that is measured, not taste.
  * Obsidian's `.nav-file-title` is `height: 24.9px; margin: 0 0 2px`, so its
