@@ -2,9 +2,9 @@
 /**
  * electron-shell/build-app.mjs -- bundles the REAL frontend for Electron.
  *
- * IT IS THE ONLY BUILD. The `tauri_modules=0` check below costs nothing and it
- * is the thing that would notice `@tauri-apps` coming back in through a
- * dependency.
+ * It is the only build of the page. The `tauri_modules=0` check below costs
+ * nothing and is the thing that would notice `@tauri-apps` coming back in
+ * through a dependency.
  *
  * Output goes to electron-shell/app/, which is generated -- never edit it,
  * and never commit it.
