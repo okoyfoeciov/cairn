@@ -3,31 +3,19 @@
  * Owner: 03 (MOVED in — CONTRACT.md §6.4, M56).  Spec: §7.4 (the tab strip and
  * the empty state), §5.7 (the drag region this markup sits inside).
  *
- * Locked feature 5 had pixel geometry and no behaviour, and its ownership was
- * disclaimed in a loop; §7.4 assigns it here.  User ruling 2026-09-16: BOTH
- * tabs are FIXED and neither carries a close button — *"Please remove the
- * close button on the first tab: We don't need that. Two tabs will be always
- * on this app. Fixed. Can't close!"*  §7.4's close table (clean -> close,
- * dirty -> flush-first with the §1.6 modal) is therefore VOID for the tab
- * strip: there is no control left that discards anything, and the dirty-close
- * guard lives on the paths that still tear down (quit, vault switch, delete).
+ * BOTH tabs are FIXED and neither carries a close button (a user ruling), so
+ * §7.4's close table is VOID here: no control in this strip discards anything.
+ * The dirty-close guard lives on the paths that still tear down (quit, vault
+ * switch, delete).
  *
- *   no note open               -> the note tab is NOT RENDERED and the pane is
- *                                 EMPTY.  (This used to read "the strip shows
- *                                 only the `+` button" — §0.30 E71 DELETED that
- *                                 button, so with no note open the strip shows
- *                                 the Memoir tab alone.  Corrected, not quietly
- *                                 dropped.)
- *   the empty state            -> §0.45 E91: THERE IS NO LONGER ONE.  The
- *                                 centred `No note open` line this module used
- *                                 to toggle is deleted, so "no note open" is
- *                                 now expressed by the note tab's absence alone.
+ * With no note open the note tab is NOT RENDERED, the pane is EMPTY, and the
+ * strip shows the Memoir tab alone.  There is no `No note open` line: the note
+ * tab's absence is the whole of that state (§0.45 E91).
  *
  * There is NO `(deleted)` tab marker: spec-04 §10.4's row is STRUCK (case 3).
- * TWO FIXED TABS since 2026-09-15/16 (user features): the note tab and the
- * `Memoir` tab, second, neither closable.  Exactly one carries `.is-active` at
- * any moment; the inactive style (transparent, no ring, no curves) is Obsidian
- * 1.13.7's own `.workspace-tab-header`, transcribed in
+ * The note tab is first and the `Memoir` tab second.  Exactly one carries
+ * `.is-active` at any moment; the inactive style (transparent, no ring, no
+ * curves) is Obsidian 1.13.7's own `.workspace-tab-header`, transcribed in
  * `src/styles/chrome.css`.  G9's `tab` row reads `.tab.is-active`, so it keeps
  * asserting the active tab's box and never sees the second one.
  *
@@ -64,15 +52,14 @@ export interface TabStripDeps {
 }
 
 export interface TabStrip {
-  /** `null` hides the note tab (§7.4 row 3).  It used to show the empty state too;
-   *  §0.45 E91 deleted that element, so hiding the tab is the whole of it. */
+  /** `null` hides the note tab (§7.4 row 3), which is the whole empty state. */
   setNote(path: string | null): void
   /** The fixed second tab: visible whenever a vault is open, never closable.
    *  Its label is fixed markup ("Memoir") and is never written here. */
   setMemoirVisible(visible: boolean): void
   /** Exactly one tab carries `.is-active`; G9 reads that one. */
   setActive(which: TabId): void
-  /** Repaint the label after a rename (§7.3 case 4, §5.4.2). */
+  /** Mark the ACTIVE tab's buffer as unsaved.  A class only: it draws nothing. */
   setDirty(dirty: boolean): void
   readonly path: string | null
   readonly active: TabId
