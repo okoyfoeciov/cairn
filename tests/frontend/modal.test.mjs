@@ -7,7 +7,7 @@
 // ===========================================================================
 // WHY THIS FILE EXISTS, AND WHAT IT IS ALLOWED TO CLAIM
 // ===========================================================================
-// `docs/DATA-LOSS-VERIFICATION.md` finding F1 was a LIVE DATA-LOSS BUG that
+// F1 in `docs/DATA-LOSS-VERIFICATION.md` was a LIVE DATA-LOSS BUG that
 // reached a working, shipping app: deleting the open note with unsaved edits
 // trashed the PRE-EDIT file and dropped the buffer, with no prompt and no
 // recovery path.  The core's own data-loss tests cannot see it, because the

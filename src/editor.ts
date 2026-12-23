@@ -1501,8 +1501,8 @@ export function flushNow(reason: FlushReason): Promise<void> {
 /* ===========================================================================
  * 6a.  §7.3 case 3 — the dirty-delete guard (errata 3, Z5).
  *
- * `docs/DATA-LOSS-VERIFICATION.md` finding F1: steps 1-4 of Z5's table are
- * here, steps 5-6 in `entry-flows.ts`.
+ * F1 in `docs/DATA-LOSS-VERIFICATION.md`: steps 1-4 of Z5's table are here,
+ * steps 5-6 in `entry-flows.ts`.
  *
  * WHY THE DECISION LIVES HERE AND NOT IN THE CALLER.  A delete that misses
  * unsaved edits trashes the PRE-EDIT file and drops the buffer.  A caller that

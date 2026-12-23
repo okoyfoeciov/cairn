@@ -1,19 +1,14 @@
 /**
  * electron-shell/sync-client.test.mjs -- CONTRACT §7.3 case 9 against a REAL
- * sync client.  This is gap **G-d** in `docs/DATA-LOSS-VERIFICATION.md`.
+ * sync client.  Where `syncthing` is not installed it skips, and that is gap
+ * **G-i** in `docs/DATA-LOSS-VERIFICATION.md`.
  *
  * ===========================================================================
- * WHAT G-d SAID, AND WHAT CHANGED
+ * WHY SYNCTHING, AND NOT DROPBOX OR iCLOUD DRIVE
  * ===========================================================================
- * That row reads: *"a real cloud client was **not** installed or driven"*, and
- * gives two reasons -- installing or authenticating a sync client is out of
- * scope for a verification run, and **a synced folder cannot live inside a
- * temp fixture**.  Both were true of iCloud Drive and of Dropbox, which are
- * accounts before they are software and whose folder lives at a fixed path
- * under `$HOME`.
- *
- * Neither is true of **Syncthing**, which §7.3 case 9 names in the same breath
- * as the other two:
+ * Those are accounts before they are software, and their folder lives at a fixed
+ * path under `$HOME`, so it cannot be inside a temp fixture.  Neither is true of
+ * Syncthing:
  *   * it needs no account, no authentication and no network -- two instances
  *     on one machine sync to each other over `127.0.0.1`;
  *   * it syncs **any** directory, so the fixture stays inside `$TMPDIR` and
@@ -104,24 +99,15 @@ const SYNCTHING = process.env.SYNCTHING_BIN ?? which('syncthing')
 
 /* THE PORT-PROBING FLAG IS ASKED OF THE BINARY, NOT HARDCODED.
  *
- * This file spelled it `--no-port-probing`, and on the syncthing installed here
- * -- v1.29.5, the Debian package -- that flag exists on NEITHER `generate` NOR
- * `serve`: both spell it `--skip-port-probing`, and syncthing exits 1 with
- * `unknown flag`. The old single-dash CLI (pre-1.18, before kong) did carry
- * `-no-port-probing`, so the spelling was real once and is not now.
+ * Its spelling changed between versions: v1.29.5, the Debian package, takes only
+ * `--skip-port-probing`, others only `--no-port-probing`, and syncthing exits 1
+ * with `unknown flag` for the wrong one. A literal would turn all five tests red
+ * on whichever machine has the other version: a CLI rename that looks like a
+ * data-loss regression.
  *
- * WHAT THAT COST: `before()` threw, so the ONLY executable coverage of
- * DATA-LOSS gap G-d was RED on Debian and did not skip -- five failures that
- * look like a data-loss regression and are a CLI rename. That is the inverse of
- * CONTRACT §0.22.2 E40's trap: not a skip wearing a pass, but a version
- * mismatch wearing a defect.
- *
- * PROBING IS THE FIX RATHER THAN A NEW LITERAL, because a literal would only
- * move the failure to whichever machine has the other one -- and `sync-client 5
- * pass` in CLAUDE.md's macOS block is a real run, on a syncthing this repo has
- * never named. `--help` is the binary's own answer about itself; without the
- * flag the daemon rewrites the ports it was told to use, which the fence in
- * `fenceConfig` then does not cover, so proceeding without it is not an option.
+ * `--help` is the binary's own answer about itself. Without the flag the daemon
+ * rewrites the ports it was told to use, which the fence in `fenceConfig` then
+ * does not cover, so proceeding without it is not an option.
  */
 function probeFlag() {
   if (!SYNCTHING) return null
@@ -144,7 +130,7 @@ const VERSION = SYNCTHING
 const SKIP =
   !SYNCTHING
     ? 'syncthing is not on PATH. This test drives a REAL sync client (CONTRACT §7.3 case 9, ' +
-      'DATA-LOSS gap G-d); with no client there is nothing to drive, and a simulated one would ' +
+      'DATA-LOSS gap G-i); with no client there is nothing to drive, and a simulated one would ' +
       'prove nothing this repo does not already prove in cases 1, 1b and 7. ' +
       'Install it (brew install syncthing) or set SYNCTHING_BIN.'
     : !PORT_PROBE_FLAG

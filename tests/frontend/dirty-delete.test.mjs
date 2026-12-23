@@ -2,7 +2,7 @@
 //
 // Spec: CONTRACT.md §7.3 case 3 (the dirty-delete path, errata 3 Z5), §7.2 (the
 // autosave contract's unconditional blur / visibilitychange flushes), §9.5 (the
-// four note states), and docs/DATA-LOSS-VERIFICATION.md finding F3.
+// four note states), and F3 in docs/DATA-LOSS-VERIFICATION.md.
 //
 // ===========================================================================
 // THIS FILE IS THE REMAINDER, AND THE SPLIT IS DELIBERATE

@@ -61,6 +61,8 @@ Comments in the code cite some of these tests by a short id:
 
 | Id | Test |
 |---|---|
+| `F1` | case 3: a delete of the open note asks about unsaved text first. `modal`: `§7.3 case 3 — the prompt is §7.3's, verbatim, and only when DIRTY` |
+| `F3` | case 3: a write that is under way when the delete is asked for. `modal`: `F3 — the guard does not return while a write is IN FLIGHT (settleWrites)` |
 | `dl_03` | `text saved on quit is on the disk when the app is gone` |
 | `dl_04` | `a save that cannot reach the disk is refused, and leaves everything as it was` |
 | `dl_05` | `a late autosave never brings a deleted note back` |

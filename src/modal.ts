@@ -7,8 +7,8 @@
  *
  *   §1.6   the flush-on-quit handshake's "This note could not be saved."
  *   §7.3 case 3   the dirty-delete prompt (Cancel / Save and delete /
- *                 Delete without saving), which is where the LIVE DATA-LOSS
- *                 BUG (docs/DATA-LOSS-VERIFICATION.md finding F1) was: the
+ *                 Delete without saving), which is where a LIVE DATA-LOSS
+ *                 BUG was (F1 in docs/DATA-LOSS-VERIFICATION.md): the
  *                 dialog that shipped never consulted `isDirty()` at all.
  *   §7.3 case 5/6   the delete confirm, transcribed from Obsidian 1.13.7
  *                 (2026-09-14): "Delete file", two paragraphs, Cancel +
@@ -35,7 +35,7 @@
  *   - `createElement` / `textContent` with inline `style` attributes.  NEVER
  *     `innerHTML` (§6.1): `detail` carries user-controlled note names, and a
  *     note called `<img src=x onerror=…>.md` is a legal filename on APFS
- *     (measured — docs/DATA-LOSS-VERIFICATION.md M-c).
+ *     (measured).
  *   - NO stylesheet.  §6.3's CSS gate is 20,000 bytes and this dialog spends
  *     none of it.  Sizes and colours are `tokens.css` custom properties
  *     (§5.1 is the only declaration site), so the dialog cannot drift from the
@@ -334,8 +334,7 @@ export function openModal(spec: ModalSpec): Promise<string> {
     const p = doc.createElement('p')
     p.textContent = text
     // textContent, never innerHTML (§6.1): detail carries note names, and a
-    // note called `<img src=x onerror=…>.md` is legal on APFS (measured —
-    // docs/DATA-LOSS-VERIFICATION.md M-c).
+    // note called `<img src=x onerror=…>.md` is legal on APFS (measured).
     p.setAttribute('style', i === 0 ? DETAIL_FIRST_STYLE : DETAIL_STYLE)
     contentEl.appendChild(p)
   })

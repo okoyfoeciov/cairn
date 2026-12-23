@@ -188,13 +188,8 @@ test('§0.5 E7: the ✕ closes the window THROUGH the §1.6 handshake', { skip: 
   const { closed } = await probeOnce()
   assert.ok(closed, 'no WINCTL_CLOSED line -- the close arm never reported')
 
-  /* THIS ASSERTION GOT STRONGER AT §8.2 STEP 7, and it closed the last sliver
-     of data-loss gap G-b. It used to read `closed.destroyed === true`: a window
-     object went away. That was all it could read, because the handshake was
-     skipped under CAIRN_HEADLESS so this probe could isolate the click.
-
-     `viaHandshake` is reported from the QUIT CALLBACK, so it means the whole
-     path ran: ✕ -> win.close() -> beginClose -> nc://flush-and-close ->
+  /* `viaHandshake` is reported from the QUIT CALLBACK, so it means the whole
+     path ran and not merely that a window object went away: ✕ -> win.close() -> beginClose -> nc://flush-and-close ->
      the REAL frontend's flushAndClose() -> confirm_close(true) -> state.json
      -> the quit callback -> app.exit(0). A window destroyed by any other route
      reports `false` and fails here, which is exactly the `destroy()` regression

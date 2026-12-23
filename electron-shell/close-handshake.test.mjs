@@ -1,10 +1,11 @@
 /**
- * electron-shell/close-handshake.test.mjs -- gap G-b, closed.
+ * electron-shell/close-handshake.test.mjs -- CONTRACT §7.3 case 2: quit or close
+ * with a dirty buffer. docs/DATA-LOSS-VERIFICATION.md cites the tests by their
+ * ids, G-b/1 to G-b/5.
  *
- * It is case 2 of §7.3: quit or close with a dirty buffer. The core exports
- * `beginClose()` and `confirmClose()`, and the quit is a callback that this file
- * can watch, so the whole handshake runs in a child process in about two
- * seconds, without a window.
+ * The core exports `beginClose()` and `confirmClose()`, and the quit is a callback
+ * that this file can watch, so the whole handshake runs in a child process in
+ * about two seconds, without a window.
  *
  * WHAT IS BEING PROVED:
  *   - the deadline is a real TIMER, not a constant in a source file: this
