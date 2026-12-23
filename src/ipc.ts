@@ -224,8 +224,8 @@ export function setSort(sort: SortMode | number): Promise<number> {
 }
 
 /** §1.3 command 25 (user feature, 2026-09-16): the secret notes' rels, in
- *  snapshot order.  Feeds the tree's row mark via `tree.setSecrets`, called
- *  from the same `refreshTree` that applies the snapshot. */
+ *  snapshot order.  Feeds the tree's row mark via `tree.setSecrets`: asked for
+ *  after each tree that is drawn, and at a vault's opening behind its last note. */
 export function secretNotes(): Promise<string[]> {
   return call<string[]>('secret_notes')
 }
