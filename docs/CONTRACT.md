@@ -4848,12 +4848,15 @@ and its widgets, **04** the tree, **05** search, **06** the measurement tools, *
 build and packaging.
 
 ```
+src/main.ts              01  entry: boot sequence, wires modules, owns nothing else
 src/ipc.ts               02  the ONLY module that talks to the core (§1.1)
+src/ipc-types.ts         02  the wire types of §1.5, one copy for the page and the core
 src/note_frame.js        02  §2's decoder — THE ONLY JS COPY OF THE FRAME
 src/modal.ts             01  openModal() — THE ONLY MODAL IN THE APP (§1.6.1)
 src/chrome.ts            01  the title bar, the vault bar, all three banners, the probe kick-off
 src/tabstrip.ts          03  the two fixed tabs (§7.4)
 src/tree.ts              04  the virtualiser
+src/treeblob.ts          04  §3's decoder of the tree
 src/editor.ts            03  CM6, autosave, the flush paths
 src/livepreview.ts       03  the construct scanner and its decorations (§5.4.4)
 src/properties.ts        03  the Properties block (§5.4.5)
