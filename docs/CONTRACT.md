@@ -2164,7 +2164,7 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   the word, the sentences, the passage); `src/reader.ts` (03, picking and the close rules; it
   imports the panel's types only); `src/main.ts` (01, binds `mountExplain` to the base, the height
   and `open_external`); `src/styles/explain.css` and `src/styles/fonts/Lora{,-Italic}[wght].ttf`
-  (03); `core/src/prefs.rs` (02, `explain_h`); `src/state.ts`, `src/ipc.d.ts` and `src/globals.d.ts`
+  (03); `core/src/prefs.rs` (02, `explain_h`); `src/state.ts`, `src/ipc-types.ts` and `src/globals.d.ts`
   (`explainH` and the two page globals); `electron-shell/app-main.mjs`, `preload.cjs` and
   `build-app.mjs` (07). There is no new IPC command (the table stays at 29), no new npm dependency,
   and no vault write (G8).
@@ -3444,7 +3444,7 @@ frontend and consumed by the shell under a harness only, and it is not a command
 
 Search never uses the global event bus; it uses the per-call subscription (§1.3 command 14).
 
-### 1.5 Shared types — `src/ipc.d.ts` (normative, owner 02, must match Rust exactly)
+### 1.5 Shared types — `src/ipc-types.ts` (normative, owner 02, must match Rust exactly)
 
 ```ts
 /** Vault-relative, '/'-separated, no leading slash. "" is the vault root. Notes keep ".md". */
@@ -3452,7 +3452,7 @@ export type VaultPath = string;
 
 /** Wire value is the u8. The named members exist for readability only; sorting is pinned to
     file name A-Z in the UI (§0.12 E14) and the frontend only ever sends 0. */
-export const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc = 3 }
+export declare const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc = 3 }
 
 /* CASING: every type in this file is camelCase on the wire (§1.1). The Rust mirrors all carry
    #[serde(rename_all = "camelCase")]. There is no snake_case field anywhere below. */
@@ -5433,7 +5433,7 @@ on the boot path, and a second chance for the two answers to disagree.
 - `core/src/prefs.rs`: one reader, so the three call sites do not re-derive it —
   `PrefsStore::view_state(root) -> (Vec<String>, f64)`, returning `(vec![], 0.0)` for an unknown
   vault, already sanitised.
-- `src/ipc.d.ts` and `src/main.ts`: the fields, and `applyVault()` passes them to
+- `src/ipc-types.ts` and `src/main.ts`: the fields, and `applyVault()` passes them to
   `setExpanded` / `setScrollTop` instead of the empty defaults.
 
 **The key must be one spelling.** `view_state`'s `root` is the same string as `VaultInfo.root` and

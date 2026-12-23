@@ -725,7 +725,7 @@ test('§7.6.1 — nothing is re-validated on the frontend: Rust already truncate
 })
 
 test('the two Z2 fields are on the VaultInfo the frontend is typed against (§1.5)', () => {
-  const ipc = read('src/ipc.d.ts')
+  const ipc = read('src/ipc-types.ts')
   const decl = ipc.slice(ipc.indexOf('export interface VaultInfo'))
   const body = decl.slice(0, decl.indexOf('}'))
   assert.match(body, /\n\s*expanded: VaultPath\[\];/)

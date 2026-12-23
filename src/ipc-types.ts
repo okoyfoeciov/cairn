@@ -1,5 +1,5 @@
 /**
- * src/ipc.d.ts
+ * src/ipc-types.ts
  * Owner: 02.  Spec: CONTRACT.md §1.5 — NORMATIVE, and it MUST MATCH RUST
  * EXACTLY.  The block below is TRANSCRIBED from §1.5, not paraphrased.
  *
@@ -21,12 +21,10 @@
  * The frontend switches on `VaultError.kind` and MUST NOT parse `message`,
  * which is OS-localised.
  *
- * NOTE ON `SortMode`.  §1.5 declares it `const enum` and it is transcribed as
- * one.  Under this repo's `isolatedModules` an ambient const enum may be
- * DECLARED but its members may not be READ at runtime, so nothing in the app
- * writes `SortMode.NameAsc`; the wire value is the `u8`.  §0.12 E14 deleted the
- * sort MENU (and `SORT_LABELS` with it) — the four orders still exist on the
- * wire and command 7 is still live, but the frontend only ever sends 0.
+ * Types only, so nothing here reaches the bundle.  That is why `SortMode` is
+ * `declare`d: it exists for its names, and its members cannot be READ at runtime
+ * (`isolatedModules`).  The wire value is the `u8`, and the frontend only ever
+ * sends 0 (§0.12 E14 pinned the order).
  */
 
 /** Vault-relative, '/'-separated, no leading slash. "" is the vault root. Notes keep ".md". */
@@ -34,7 +32,7 @@ export type VaultPath = string;
 
 /** Wire value is the u8. The named members exist for readability only; since
     §0.12 E14 pinned sorting to file name A-Z, `NameAsc` is the only one sent. */
-export const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc = 3 }
+export declare const enum SortMode { NameAsc = 0, NameDesc = 1, MtimeDesc = 2, MtimeAsc = 3 }
 
 /* CASING: every type in this file is camelCase on the wire (§1.1). The Rust mirrors all carry
    #[serde(rename_all = "camelCase")]. There is no snake_case field anywhere below. */
