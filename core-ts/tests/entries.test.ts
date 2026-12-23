@@ -282,6 +282,32 @@ test('a destination that is the source itself is a rename, not a collision', (t)
   assert.ok(matchesOnDisk(sw, join(dir, 'link/n.md')))
 })
 
+/* Between the two renames the note has a hidden name, which no tree shows. */
+test('a case-only rename that fails halfway gives the old name back', (t) => {
+  const dir = tempDir(t)
+  mkdirSync(join(dir, 'real'))
+  symlinkSync(join(dir, 'real'), join(dir, 'link'))
+  const note = join(dir, 'real/n.md')
+  const dst = join(dir, 'link/n.md')
+  write(note, 'important\n')
+  const { renameSync } = fs
+  let refusals = 0
+  patchBuiltin(t, fs, {
+    renameSync: (from, to) => {
+      if (to !== dst) return renameSync(from, to)
+      refusals += 1
+      assert.deepEqual([existsSync(note), basename(String(from)).startsWith('.n.md.rn-')], [false, true])
+      throw Object.assign(new Error('refused'), { code: 'EACCES', errno: -13 })
+    },
+  })
+  const sw = new SelfWrites()
+  const e = refused(() => renameEntry(note, dst, sw))
+  assert.deepEqual([e.kind, refusals], ['io', 1])
+  assert.deepEqual(entries(join(dir, 'real')), ['n.md'])
+  assert.equal(read(note), 'important\n')
+  assert.equal(sw.size, 0, 'a rename that did not happen is not one of ours')
+})
+
 /* A rename between two hard links of one file does nothing and reports success. */
 test('a rename onto another hard link of the note leaves one name', (t) => {
   const dir = tempDir(t)
