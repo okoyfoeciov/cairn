@@ -63,8 +63,8 @@ function run(scenario) {
    Not for speed (though three children in parallel cost 2.6 s instead of 7.3):
    it is what lets G-b/4 compare the reject run against the watchdog run as a
    MUTATION of it, which is the only way to show G-b/2's central assertion can
-   fail. `dataloss.rs`'s M-b standard: a test that has never been made to fail
-   has not been shown to test anything. */
+   fail: a test that has never been made to fail has not been shown to test
+   anything. */
 const [accept, reject, watchdog] = await Promise.all([
   run('accept'),
   run('reject'),

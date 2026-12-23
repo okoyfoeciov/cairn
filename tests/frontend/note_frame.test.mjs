@@ -168,10 +168,9 @@ test('the magic bytes are themselves valid UTF-8, so only the explicit check gua
     assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(b))
   })
 
-/* CONTRACT §2.4 T2.3, and spike B §6 `[M]`: after ONE malformed JSON response
- * tauri's module-level `customProtocolIpcFailed` latches with no reset path and
- * `read_note` starts returning a JS Array of numbers.  `new Uint8Array(thatArray)`
- * WORKS, so a decoder without this guard keeps going, silently, ~4x slower. */
+/* CONTRACT §2.4 T2.3.  `new Uint8Array(anArrayOfNumbers)` WORKS, so a decoder
+ * without this guard would go on over a transport that has fallen back to JSON,
+ * silently, ~4x slower. */
 test('T2.3: a JS Array of numbers is rejected as a degraded transport, not decoded',
   () => {
     assert.throws(() => mod.decodeNote([78, 79, 84, 69, 1, 0, 0, 0]), /did not return an ArrayBuffer/)

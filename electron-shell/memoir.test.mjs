@@ -17,7 +17,7 @@
  *
  *   · the lazy create reaching DISK (`createNote` through the real core);
  *   · the switch reaching the real page (vault read/create through the real
- *     addon, the `#ed` HOST hidden, the page's textarea mounted —
+ *     core, the `#ed` HOST hidden, the page's textarea mounted —
  *     flush-first with abort on rejection — `main.ts`'s half);
  *   · the tree hiding the file once it EXISTS in a real snapshot cycle;
  *   · coming back to the note via the note tab's background click.

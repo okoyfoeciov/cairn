@@ -986,8 +986,7 @@ function sidebarFixture(doc) {
 const banners = (sidebar) => sidebar.querySelectorAll('.cap-banner')
 const kids = (sidebar) => sidebar.children.map((e) => e.className.split(' ')[0])
 
-/** chrome.ts and tabstrip.ts bundled the same way.  Nothing under `src/`
- *  imports `@tauri-apps/api` any more, so no stub is needed. */
+/** chrome.ts and tabstrip.ts, bundled the same way. */
 async function loadChrome() {
   const out = await esbuild.build({
     stdin: {

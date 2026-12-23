@@ -7,7 +7,7 @@ import { reportAfter } from './page.mjs'
     the pane takeover and the painted tree rows at each stop.  What the DOM
     shim cannot prove and this can: the lazy create reaching disk, the
     switch reaching the real page (vault read/create through the real
-    addon, the #ed HOST hidden, the page's textarea mounted), the tree
+    core, the #ed HOST hidden, the page's textarea mounted), the tree
     hiding the file in the REAL virtualiser, and coming back to the note.
     NO BACKTICKS IN HERE (S0.24.10). */
 export function beforeLoad({ win }) {

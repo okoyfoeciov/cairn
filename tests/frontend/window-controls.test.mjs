@@ -60,8 +60,7 @@ const stripComments = (s) =>
   s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
 
 /** `src/icons.ts` and `src/chrome.ts`, compiled by the same esbuild the app is
- *  built with.  Nothing under `src/` imports `@tauri-apps/api` any more, so
- *  the bundle needs no stub for it. */
+ *  built with. */
 async function load() {
   const out = await esbuild.build({
     stdin: {
@@ -335,10 +334,9 @@ test('E7 — the ✕ goes through §1.6 and cannot become a shortcut past it', (
 })
 
 test('E7 — the maximize glyph follows the WINDOW, not the click', () => {
-  // drag.js's double-click-to-maximize invokes internal_toggle_maximize through
-  // __TAURI_INTERNALS__ and calls stopImmediatePropagation(), so the app never
-  // sees it — nor a WM keybinding, nor a tiling manager.  An icon driven from
-  // the button's own handler is wrong within one double-click.
+  // The app does not see a double-click on the title bar, a WM keybinding or a
+  // tiling manager.  An icon driven from the button's own handler is wrong within
+  // one double-click.
   /* `resize` is the catch-all for a WM that changes the state without the other
      two, and `emitWindowState` drops the repeats, so a drag emits nothing. The
      SHELL owns the state. */
@@ -351,15 +349,13 @@ test('E7 — the maximize glyph follows the WINDOW, not the click', () => {
 })
 
 test('E7 — the window is frameless, and the OS reaches the page from the shell', () => {
-  /* `decorations(false)` was tao's spelling; Electron's is `frame: false`, and
-     it is read off Obsidian's own `main.js` rather than derived (§0.17 E21).
-     CROSS-PLATFORM here, unlike the Tauri arm: Electron takes `frame:false` +
-     `titleBarStyle:'hidden'` on macOS too, which is what Obsidian ships. */
+  /* Read off Obsidian's own `main.js` rather than derived (§0.17 E21), on macOS
+     too. */
   assert.match(appMain, /frame: false/,
     'the native frame is back, so the app wears two title bars again')
   assert.match(appMain, /titleBarStyle: 'hidden'/)
-  /* `__CAIRN_OS__` moved from an `initialization_script` to the preload, which
-     is the only seam a sandboxed renderer has. Without it the page cannot know
+  /* `__CAIRN_OS__` comes from the preload, which is the only seam a sandboxed
+     renderer has. Without it the page cannot know
      it is on Linux -- and a frameless window whose page draws no controls
      cannot be closed at all. */
   assert.match(preload, /exposeInMainWorld\('__CAIRN_OS__', 'linux'\)/,

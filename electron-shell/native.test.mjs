@@ -102,7 +102,7 @@ test('the core opens a real vault and walks it', async () => {
   const info = await cmd.open_vault({ path: VAULT })
   assert.equal(info.nNotes, 3)
   assert.equal(info.nDirs, 1)
-  assert.equal(info.watching, true, 'watcher.rs started; the JS backend never had one')
+  assert.equal(info.watching, true, 'the watcher did not start')
   assert.equal(info.truncated, false)
 })
 

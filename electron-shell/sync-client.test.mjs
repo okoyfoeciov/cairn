@@ -17,7 +17,7 @@
  *   * it needs no account, no authentication and no network -- two instances
  *     on one machine sync to each other over `127.0.0.1`;
  *   * it syncs **any** directory, so the fixture stays inside `$TMPDIR` and
- *     the containment rule is kept exactly as `dataloss.rs` keeps it.
+ *     the containment rule of the other data-loss suites is kept.
  *
  * So this drives a real sync client over a real vault: a real daemon, real
  * scanning, real block transfer, real conflict resolution.  It is not a
