@@ -4,8 +4,9 @@
 import { lstatSync } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 
-/** How many are held; the oldest goes first. */
-export const SELF_WRITE_CAP = 8
+/** How many are held; the oldest goes first. Events are only read between
+ *  commands, so this must hold everything a burst of commands records. */
+export const SELF_WRITE_CAP = 64
 export const SELF_WRITE_TTL_MS = 5_000
 
 /** Nanoseconds, so a genuine edit in the same second as our own write is still
