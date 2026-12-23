@@ -36,6 +36,9 @@ const SHIFT = 8
 
 const PNG_1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGNkYPjPgA0wYRUdtBIAO/8BD2l8wJgAAAAASUVORK5CYII=', 'base64')
 
+// The well-known example seed, nobody's credential.
+const SEED = 'JBSWY3DPEHPK3PXP'
+
 const NOTE = `---
 tags: [river, stone]
 status: open
@@ -73,7 +76,8 @@ const FILES = {
   'Note.md': NOTE,
   'Second note.md': 'The river again.\nAnd once more, the river.\n',
   'Memoir.md': 'Today I walked along the river.\n',
-  'Keys.md': '---\ncairn-type: secrets\n---\n\n# Mail\n\nuser: someone\npass: not-a-real-one\n',
+  'Codes.md': `Codes.\n\n\`\`\`totp\n# Example\n${SEED}\n# On call\n# comment: the shared phone\n${SEED}\n# Broken\n!!!not-base32!!!\n\`\`\`\n\nThe end.\n`,
+  'Keys.md': `---\ncairn-type: secrets\n---\n\n\`\`\`totp\n# Example\n# comment: for work\n${SEED}\n\`\`\`\n\n\`\`\`secret\n# Mail\n# comment: billing\nnot-a-real-one\n# Two lines\nalpha\nbeta\n\`\`\`\n`,
   'Book.epub': Buffer.from(fixture()),
   'Picture.png': PNG_1,
   'Plain.txt': 'A plain text file.\nWith two lines.\n',
@@ -193,9 +197,26 @@ const SCENES = [
     await d.esc()
     await d.waitFor('the title at rest', `!document.querySelector('.nc-title-edit')`)
   }],
+  ['codes', async (d) => {
+    await d.clickRow('Codes')
+    await d.waitFor('the codes', `document.querySelectorAll('.nc-totp-row').length === 3`)
+  }],
+  ['codes-form', async (d, app) => {
+    await d.click(`document.querySelector('.nc-totp-add')`)
+    await d.waitFor('the form', `!!document.querySelector('.nc-totp-form:not([hidden])')`)
+    await app.evaluate(`(document.querySelector('.nc-totp-seed').value = 'not!base32!', 1)`)
+    await d.click(`document.querySelector('.nc-totp-save')`)
+    await d.waitFor('the refusal', `!!document.querySelector('.nc-totp-msg:not(:empty)')`)
+  }],
   ['secret-note', async (d) => {
     await d.clickRow('Keys')
-    await d.waitFor('the secret view', `!!document.querySelector('.is-secret')`)
+    await d.waitFor('the secret view', `document.querySelectorAll('.is-secret .nc-secrets-row').length === 3`)
+  }],
+  ['secret-form', async (d) => {
+    await d.click(`document.querySelector('.nc-secrets-show')`)
+    await d.waitFor('the value', `!!document.querySelector('.nc-secrets-value.is-shown')`)
+    for (const i of [0, 1]) await d.click(`document.querySelectorAll('.nc-secrets-section')[${i}].querySelector('.nc-secrets-add')`)
+    await d.waitFor('both forms', `document.querySelectorAll('.nc-secrets-form:not([hidden])').length === 2`)
   }],
   ['journal', async (d) => {
     await d.click(`[...document.querySelectorAll('.tab')].find((t) => /Memoir/.test(t.textContent))`)
