@@ -635,9 +635,9 @@ function replaceMarkdownLinks(s: string, stash: Stash): string {
   return out
 }
 
-type RenderBadge = (attrs: PronAttrs) => Node
-
-function inline(src: string, renderBadge: RenderBadge): DocumentFragment {
+/** One line of answer text → inline DOM (bold, italic, code, http(s) links,
+ *  `[[PRON]]` badges, `[[SENSE]]` chips). */
+export function renderInline(src: string, st: PronState): DocumentFragment {
   const badges: (Node | string)[] = []
   const code: (Node | string)[] = []
   const links: (Node | string)[] = []
@@ -650,7 +650,7 @@ function inline(src: string, renderBadge: RenderBadge): DocumentFragment {
   const stash = into(badges, '\u0001')
   s = s.replace(PRON_BRACKET_RE, (_m, body: string) => {
     const attrs = parsePronAttrs(body)
-    return attrs ? stash(renderBadge(attrs)) : ' '
+    return attrs ? stash(badgeFor(attrs, st)) : ' '
   })
   s = s.replace(SENSE_BRACKET_RE, (_m, body: string) => {
     const m = ATTR_P.exec(body)
@@ -714,12 +714,6 @@ function assemble(s: string, badges: (Node | string)[], code: (Node | string)[],
   return frag
 }
 
-/** One line of answer text → inline DOM (bold, italic, code, http(s) links,
- *  `[[PRON]]` badges, `[[SENSE]]` chips). */
-export function renderInline(src: string, st: PronState): DocumentFragment {
-  return inline(src, (attrs) => badgeFor(attrs, st))
-}
-
 /* ------------------------------------------------------------------ *
  * Block markdown (comart panel.js:1418-1600)
  * ------------------------------------------------------------------ */
@@ -757,13 +751,13 @@ interface MdItem { text: string; children: MdList[] }
 interface MdList { tag: 'ol' | 'ul'; indent: number; start: number; items: MdItem[] }
 
 /* A list item owns its nested lists; an `ol` keeps the model's first number. */
-function listEl(list: MdList, rb: RenderBadge): HTMLElement {
+function listEl(list: MdList, st: PronState): HTMLElement {
   const node = el(list.tag)
   if (list.tag === 'ol' && list.start > 1) node.setAttribute('start', String(list.start))
   for (const it of list.items) {
     const li = el('li')
-    li.append(inline(it.text, rb))
-    for (const c of it.children) li.append(listEl(c, rb))
+    li.append(renderInline(it.text, st))
+    for (const c of it.children) li.append(listEl(c, st))
     node.append(li)
   }
   return node
@@ -779,7 +773,6 @@ function indentWidth(ws: string): number {
  *  paragraphs, `> ` blockquotes (a blank line separates quote boxes), nested
  *  ordered/unordered lists, fenced code (`pre.ex-code > code`, no Copy). */
 export function renderMarkdown(src: string, st: PronState): DocumentFragment {
-  const rb: RenderBadge = (attrs) => badgeFor(attrs, st)
   const out = document.createDocumentFragment()
   // Paragraphs and quotes buffer per block and a blank line ends either.
   // Lists close only when a different block arrives: a blank line between
@@ -793,7 +786,7 @@ export function renderMarkdown(src: string, st: PronState): DocumentFragment {
   const flushP = (): void => {
     if (!bufP.length) return
     const p = el('p')
-    p.append(inline(bufP.join(' '), rb))
+    p.append(renderInline(bufP.join(' '), st))
     out.append(p)
     bufP = []
   }
@@ -802,13 +795,13 @@ export function renderMarkdown(src: string, st: PronState): DocumentFragment {
     const q = el('blockquote')
     bufQ.forEach((line, i) => {
       if (i) q.append(el('br'))
-      q.append(inline(line, rb))
+      q.append(renderInline(line, st))
     })
     out.append(q)
     bufQ = []
   }
   const flushLists = (): void => {
-    for (const list of roots) out.append(listEl(list, rb))
+    for (const list of roots) out.append(listEl(list, st))
     roots = []
     stack = []
   }
@@ -881,13 +874,13 @@ export function renderMarkdown(src: string, st: PronState): DocumentFragment {
       flushP(); flushQ(); flushLists()
       if (inlineList.intro) {
         const p = el('p')
-        p.append(inline(inlineList.intro, rb))
+        p.append(renderInline(inlineList.intro, st))
         out.append(p)
       }
       const ol = el('ol')
       for (const it of inlineList.items) {
         const li = el('li')
-        li.append(inline(it, rb))
+        li.append(renderInline(it, st))
         ol.append(li)
       }
       out.append(ol)
