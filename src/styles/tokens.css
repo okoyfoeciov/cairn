@@ -19,48 +19,12 @@
  * ======================================================================== */
 
 :root {
-  /* ══════════════════════════════════════════════════════════════════════
-   * THE GROUNDS.  EVERY ONE OF THESE WAS `[M]` AND EVERY ONE OF THEM WAS A
-   * FRAMEBUFFER BYTE, NOT A COLOUR.  §0.14.1 recorded this as a "palette
-   * conflict" between two Obsidian builds.  It was never a conflict; it was one
-   * measurement, read wrong, for eighteen errata passes.
-   *
-   * `docs/reference/obsidian-macos-window.png` carries an **iCCP chunk**: a
-   * 516-byte ICC profile whose `desc` is `S27E390` — a Samsung panel — with a
-   * `para` transfer curve of gamma **1.96099853515625** and primaries narrower
-   * than sRGB.  A colour-managed macOS screenshot stores what the PANEL was
-   * driven with, not what the CSS said.  Decode it and every ground lands on
-   * Obsidian 1.12.7's declared palette with no residual:
-   *
-   *     raw  ->  sRGB      1.12.7 declares
-   *      28      #1e1e1e   --color-base-00   editor
-   *      33      #242424   --color-base-10   code block
-   *      34      #262626   --color-base-20   sidebar
-   *      47      #363636   --color-base-30   strip AND every 1px rule
-   *     170      #b3b3b3   --color-base-70   --text-muted
-   *     213      #dadada   --color-base-100  --text-normal
-   *
-   * Two composite checks land on the nose as well: the hovered titlebar button
-   * reads 59, which is `rgba(255,255,255,.067)` over `#363636` (`.075` gives
-   * 60), and the indent guides read 56, which is 12% white over `#262626`
-   * (Cairn's `.10` over `#222222` predicts 49 — seven levels out).
-   *
-   * THE REPO HAD ALREADY SEEN THIS CURVE TWICE AND EXPLAINED IT AWAY BOTH TIMES:
-   * VISUAL-MEASUREMENTS.md's "`#d5d5d5` peak -> spec `#dadada`" is the profile,
-   * not glyph coverage, and CONTRACT §5.11's "`cacheDisplayInRect` reads #2f2f2f
-   * back as (41,41,41)" is the same curve run forwards.
-   *
-   * SO THESE NOW TARGET 1.13.7, resolved from its own variable chains — the
-   * build on the user's machine, and the only one for which a profile-free
-   * measurement exists here: their screenshot has NO iCCP chunk and reads
-   * #282828 / #1c1c1c / #333333 / #666666, four for four.  The three INKS never
-   * moved (they are the same in both builds and were decoded correctly by
-   * accident, being near the top of the curve where it flattens).
-   *
-   * A MEASUREMENT OVERTURNING THE CONTRACT, FOR THE NINTH TIME.  §5.1's `[M]`
-   * rows and docs/VISUAL-MEASUREMENTS.md's table are now wrong about every
-   * ground and are REPORTED, not quietly edited.
-   * ══════════════════════════════════════════════════════════════════════ */
+  /* THE GROUNDS.  A colour-managed macOS screenshot carries an ICC profile: it
+   * stores what the panel was driven with, not what the CSS said.  Decode it
+   * before taking a colour from it: docs/reference/obsidian-macos-window.png
+   * (gamma 1.961) holds 28 for the editor, which is 1.12.7's declared #1e1e1e and
+   * not 1.13.7's #1c1c1c.  The Obsidian value beside each line is 1.13.7's,
+   * resolved from its own variable chains. */
   --bg-primary:         #182028;  /* [C] Oceanic #16. Was [S] --color-base-00 #1c1c1c */
   --bg-primary-alt:     #212a34;  /* [C] Oceanic. Was [S] --color-base-10 #232323 */
   --bg-secondary:       #252f3a;  /* [C] Oceanic. Was [S] --color-base-20 #282828 */
@@ -81,35 +45,12 @@
      the ink colour.  Y3 ruled hover .075 and active .15 (67 vs 51 on the #222
      ground; spec-04's .09 is 3 levels and invisible).  Ink also goes to
      --text-normal, which tree.css:152 and search.css:163/211 already do. */
-  /* ══ Y3 IS OVERTURNED. OBSIDIAN DOES NOT DISTINGUISH THESE. ══════════════
-   * Read out of Obsidian 1.13.7's own stylesheet on 2026-09-09, §0.17's method
-   * applied to the live renderer rather than to a derivation:
-   *
+  /* [S] Y3 IS OVERTURNED.  Obsidian 1.13.7 declares the active row as the hover:
    *     --nav-item-background-active = var(--background-modifier-hover)
-   *     --background-modifier-hover  = color-mix(in oklch, var(--mono-100) 6.7%, transparent)   [dark]
-   *     --background-modifier-hover  = color-mix(in oklch, var(--mono-100) 15%, transparent)    [light]
-   *
-   * The active nav item IS the hover value, by definition and not by
-   * coincidence -- one is declared as `var()` of the other. And note where
-   * Y3's .15 comes from: it is Obsidian's LIGHT-theme hover. The ruling took a
-   * number that exists, from the wrong theme, and made it a distinction
-   * Obsidian has never drawn.
-   *
-   * Measured on the pixels too, before the change: Obsidian's active row is
-   * #363636 = 40 + 0.067x215 over the #282828 sidebar; Cairn's was #484848 =
-   * 40 + 0.15x215. Both apps matched their own tokens exactly, so the tokens
-   * were the whole disagreement.
-   *
-   * Y3's stated worry -- "the SELECTED tree row was pixel-identical to a
-   * merely hovered one and the only difference between them was the ink
-   * colour" -- describes Obsidian ACCURATELY. That is the design: the active
-   * row is told apart by `--nav-item-color-active` (ink) and weight 500, not
-   * by its ground. Cairn already moves the ink to --text-normal; tree.css
-   * keeps weight 400 deliberately and that ruling is untouched here.
-   *
-   * CONTRACT §5.1 Y3 AND THIS LINE NOW DISAGREE, loudly and on purpose:
-   * CLAUDE.md §1 says a measurement beats the contract and that the conflict
-   * must be reported rather than quietly worked around. Reported. */
+   *     --background-modifier-hover  = 6.7% of --mono-100 [dark], 15% [light]
+   * so Y3's .15 is the LIGHT theme's hover.  Do not make the two grounds differ:
+   * Obsidian tells the active row apart by its ink and weight 500.  Cairn takes
+   * the ink; tree.css keeps weight 400 [C]. */
   --bg-modifier-active: rgba(170,205,240,.08);  /* [C] Oceanic. Was [M] 6.7% white */
   --bg-form-field:      #303a47;  /* [C] Oceanic. Was [S] --color-base-25 #2e2e2e */
   --bg-menu:            #252f3a;  /* [C] Oceanic. Was [S] --color-base-20 #282828 */
@@ -370,9 +311,7 @@
      not be re-derived at render time and drift sub-pixel; the number is measured,
      so it is written as a number.  Any surviving `--lh-code: 1.5` is STRUCK. */
   --lh-code:  21px;
-  /* `--lh-tight: 1.2` is STRUCK (spike Q).  It was a single flat value across
-     all six levels; Obsidian's line-heights are per level.  It had no consumer
-     outside the ladder and the inline title, so it is replaced, not kept. */
+  /* No flat heading line-height: Obsidian's are per level (`--hN-lh` below). */
   --lh-ui:    1;                  /* rows are centred by line-height, not leading */
   /* [S] §0.40 E87 — Obsidian's own `--line-height-tight` (app.css:2422) = 1.3,
      measured as 20.8px on a 16px table cell.  Declared here rather than
@@ -418,16 +357,9 @@
    * exactly two ink targets, and two free parameters fitted to two observations
    * constrain nothing.  Full evidence: `docs/spike-Q-type-spine.md`.
    *
-   * ~~`--hN-space-after` IS NOT OBSIDIAN'S MODEL and is deliberately left alone
-   * here.~~  **THE RULING WAS TAKEN, §0.30 E74.**  That paragraph was right
-   * about the model and wrong to stop: Obsidian's live preview gives every
-   * heading `padding-top: var(--p-spacing)` and NO padding-bottom, and its base
-   * `.cm-line` is `padding: 0` (app.css:3888), so the space BELOW a heading is
-   * zero.  `--h1-space-after` … `--h6-space-after` (10/9/8/7/6/6) are DELETED
-   * with the six rules that consumed them.  Measured both ways in the pinned
-   * engine on the same DOM: `padding-bottom` 0px against Cairn's 10px, every
-   * other number identical.  `--heading-space-before` below is the other half
-   * and is the one Obsidian actually declares. */
+   * §0.30 E74: there is no space BELOW a heading.  Obsidian's live preview gives
+   * one `padding-top: var(--p-spacing)` and no padding-bottom, over a `.cm-line`
+   * that is `padding: 0` (app.css:3888); measured, `padding-bottom` is 0px. */
   /* [S] §0.30 E73 — OBSIDIAN'S `--p-spacing`, VERBATIM (app.css:2577), and it is
      the space ABOVE every heading line in live preview:
      `.cm-s-obsidian .cm-line.HyperMD-header { padding-top: var(--p-spacing) }`
@@ -449,31 +381,10 @@
   --p-spacing: 1rem;
   --heading-space-before: var(--p-spacing);
   --h1-size: 1.618em; --h1-weight: 700; --h1-lh: 1.2; --h1-ls: -0.015em; /* [M] 25.888px */
-  /* THE INLINE TITLE'S OWN GAP, and it is a SEPARATE token on purpose.  It read
-   * `--h1-space-after` (10px) until 2026-09-09, which conflated two things
-   * Obsidian keeps apart: `--inline-title-margin-bottom` on `.inline-title`,
-   * and the padding model the block above refuses to adopt for body headings.
-   * MEASURED on the live app, not derived -- Obsidian 1.13.7 driven onto a
-   * fixture vault over CDP and asked for its own computed style:
-   *
-   *     .inline-title  fontSize 25.888px  fontWeight 700
-   *                    lineHeight 31.0656px  marginBottom 12.944px
-   *
-   * The first three confirm spike Q's ladder exactly, which is what makes the
-   * fourth trustworthy: the same read that reproduces three known-good values
-   * is not going to be wrong about the one that was open.  §0.19's "ALSO OPEN:
-   * `--h1-space-after` is 10px against Obsidian's `--inline-title-margin-bottom:
-   * 0.5em` = 12.944px" is CLOSED by this line, and closed by measurement rather
-   * than by resolving 0.5em on paper.
-   *
-   * CORROBORATED INDEPENDENTLY, 2026-09-10 (§0.24): a second pass reached the
-   * same 12.944px from the other direction — `app.css:2373`'s
-   * `--inline-title-margin-bottom: 0.5em` consumed by `.inline-title`'s
-   * `margin-block-end` (:4306), resolved against the title's own 25.888px —
-   * and measured a 4px error off two same-scale screenshots (Cairn's
-   * "Properties" ink at 201 against Obsidian's 205) before finding this line
-   * already here.  A value read off the running app and a value derived from
-   * the stylesheet agreeing is worth more than either alone. */
+  /* THE INLINE TITLE'S OWN GAP, a separate token because Obsidian keeps it apart
+   * from the space around headings: `--inline-title-margin-bottom: 0.5em`
+   * (app.css:2373), spent by `.inline-title`'s `margin-block-end` (:4306).
+   * 12.944px, measured on 1.13.7; 0.5em of 25.888px. */
   --inline-title-space-after: 12.944px;   /* [M] Obsidian 1.13.7, computed */
   --h2-size: 1.462em; --h2-weight: 680; --h2-lh: 1.2; --h2-ls: -0.011em; /* [M] 23.392px */
   --h3-size: 1.318em; --h3-weight: 660; --h3-lh: 1.3; --h3-ls: -0.008em; /* [M] 21.088px */
@@ -670,23 +581,14 @@
   --icon-vault:         16px;     /* [D] vault-switcher chevron                 */
 
   /* ---- file-tree box model — CONTRACT §5.2 (spike D verbatim, B9) ------- */
-  /* [D] 27px WAS a round number, assumed since spike D and never re-derived.
-     2026-09-15 — Obsidian's real row pitch is `.tree-item-self`'s content
-     height (font-size 13px * line-height 1.3 + 4px top/bottom padding,
-     app.css:10353-10364) PLUS its `margin-bottom` (--size-2-1 = 2px) — the
-     SAME split Cairn's own box model already uses (the fill is `top:0;
-     bottom:2px`, so `rowH − 2` is the item and `2` is the gap).  MEASURED as
-     26.890625 on this Mac, not derived: `1.3 * 13 = 16.9` exactly, but a
-     browser's line-box height for a unitless line-height is the font's own
-     metrics rounded to its hinting grid, and spike Q's history (§0.17) is
-     explicit that this project does not GUESS that rounding from one
-     screenshot.  `chrome.ts`'s `applyRowH` measures it from a probe carrying
-     Obsidian's own font-size/line-height/padding, on THIS engine, and
-     overwrites this literal as an inline style before first paint — which is
-     also what makes it correct on Debian's different font, unlike a second
-     hardcoded number would be.  27px is the FALLBACK for wherever the probe
-     cannot run (a DOM-shim test) — `tree.ts`'s own `ROW_H_FALLBACK` is the
-     same number for the same reason. */
+  /* [D] Obsidian's row pitch is `.tree-item-self`'s height (13px * 1.3 line-height
+     + 4px top and bottom padding, app.css:10353-10364) plus its 2px
+     `margin-bottom`; Cairn's fill is `rowH − 2` for the same 2px gap.  A line box
+     is rounded to the font's own metrics, so the pitch is MEASURED, never
+     computed: `chrome.ts`'s `applyRowH` reads it off a probe on this engine
+     (26.890625 on macOS) and writes it inline before first paint.  27px is the
+     fallback where the probe cannot run, and `tree.ts`'s `ROW_H_FALLBACK` is the
+     same number. */
   --row-h:      27px;             /* [M] row pitch (fallback; see chrome.ts)    */
   /* §0.49 E97 — 16 + A SNAPPED 1px BORDER, which is 17 at dpr 1 and 2 and 16.8
      at dpr 1.25.  It was a flat `17px`.
@@ -697,26 +599,11 @@
      spells the three terms out.  `--ind` does not exist anywhere in the app (X1). */
   --row-indent: calc(16px + var(--hairline));   /* [M] indent step, the ONE name */
   --chev-w:     16px;             /* [C] free parameter; 16 matches every §8.1 icon */
-  /* §0.48 E96 — THESE THREE MOVED +1px ON 2026-09-12, AND THE OLD VALUES ARE
-     WRITTEN BESIDE THEM BECAUSE THE REASON THEY WERE WRONG IS REUSABLE.
-
-     Each carried a "− 1px frame" correction against the reference PNG's screen
-     columns: `--tx0` says so in as many words ("sx 37 − 1px bearing − 1px
-     frame") and `--gx0` said "guides at sx 24/41/58" → content 23/40/57.
-     **SPIKE O STRUCK THAT FRAME.** The reference PNG's edge is a 20% white wash
-     OVER content, not a chrome border, which is the same finding that took the
-     window from 1918×958 to 1920×964 (§0.22 E41). The tree box model was never
-     re-derived after it, so the whole tree sat one pixel left of Obsidian's.
-
-     MEASURED IN THE LIVE OBSIDIAN 1.13.7 (Debian, dpr 1.25, the user's own
-     settings and default theme), four independent ways, all agreeing:
-       guides   device 30 / 51 / 72   where Cairn drew 29 / 50 / 71
-       chevron  ink from device 24    where Cairn drew from 23
-       text     device 67 / 88 / 108  where Cairn drew 66 / 87 / 108
-       and Obsidian's own DOM puts `.tree-item-inner` at exactly 36.000 at
-       depth 0, against `--tx0: 35`.
-     A measurement of the LIVE APP beats a derivation from the reference PNG —
-     this is the twelfth time in this project (§1's authority table). */
+  /* [M] §0.48 E96 — measured in the live Obsidian 1.13.7 at dpr 1.25: guides at
+     device 30 / 51 / 72, chevron ink from device 24, text at device 67 / 88 / 108,
+     and its `.tree-item-inner` at exactly 36.000 at depth 0.  Do not take a 1px
+     window frame off the reference PNG's columns: its edge is a 20% white wash
+     OVER content, not a border. */
   --cx0:        16px;             /* [D] = --gx0 - --chev-w/2. WAS 15 (§0.48 E96) */
   --tx0:        36px;             /* [M] Obsidian's own `.tree-item-inner` left
                                      at depth 0, read from its live DOM.
@@ -748,17 +635,12 @@
   --tree-fs:    13px;             /* [M] 13px glyph band; named separately because
                                      the search panel must consume it (§4.5)    */
 
-  /* ~~[C] §5.1 X2 — the tree chevron is a TOKEN, not an icon~~ — STRUCK BY
-     §0.50 E98.  `--chev` was a data: URL SVG consumed as a `-webkit-mask`, and
-     an SVG loaded as a CSS IMAGE is laid out by Chromium in an isolated page
-     whose screen info reads scale 1.0; on Linux that page's `LayoutRoot`
-     overwrites Blink's process-wide font-strike scale, and the next text strike
-     populated before a main-document layout lost one device pixel of ascent
-     (LP-10, the 0.8px line).  The glyph now lives in icons.ts as `chevron()` —
-     a real `<svg>` element, Obsidian's own construction — and no stylesheet in
-     this app may load an SVG through a data: URL as a CSS image again:
-     tests/frontend/no-svg-images.test.mjs pins it (the task tick, Obsidian's
-     own snapped raster, is its one recorded exception). */
+  /* [C] §0.50 E98 — NO STYLESHEET MAY LOAD AN SVG AS A CSS IMAGE.  Chromium lays
+     one out in an isolated page at scale 1.0, and on Linux that overwrites Blink's
+     process-wide font-strike scale, so the next text can lose one device pixel of
+     ascent (LP-10).  The tree chevron is therefore a real `<svg>`, icons.ts's
+     `chevron()`.  tests/frontend/no-svg-images.test.mjs pins this; the task tick
+     is its one exception. */
 
   /* ---- structural constants (all [M] or [D]) --------------------------- */
   /* [M+S] §0.6 E8 — THE STRIP IS 40, NOT 39, and the old 39 was not so much
