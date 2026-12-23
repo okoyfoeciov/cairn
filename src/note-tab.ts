@@ -186,7 +186,10 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     }
   }
 
-  /** `path` is no longer in the tree, and nobody here removed it. */
+  /** The tree's active row, `path`, is gone: removed outside the app, or deleted
+   *  here while its note was open again with new text.  F54: a clicked row becomes
+   *  the active one before its open is known to succeed, so only the document that
+   *  is really open may be marked. */
   function vanished(path: string): void {
     const book = reader?.path() ?? null
     const file = preview?.path() ?? null

@@ -127,7 +127,7 @@ function eqAsciiIgnoreCase(a: string, b: string): boolean {
   return true
 }
 
-/* ── vault-path helpers: the only copies in the app ────────────────────────── */
+/* ── vault-path helpers ────────────────────────────────────────────────────── */
 
 /** The final component of a vault-relative path.  `""` (the vault root) has no
  *  basename and returns `""`. */

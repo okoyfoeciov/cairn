@@ -563,7 +563,6 @@ async function flushForReload(): Promise<void> {
 function boot(): void {
   mountChrome()
 
-
   // §7.4 row 3: with no note open the tab is NOT RENDERED.  `mountChrome()`
   // above has already hidden the one `index.html` ships.
 
@@ -667,9 +666,6 @@ function boot(): void {
   tree = createTree({
     scroller,
     openNote: (path) => { void openNoteAt(path) },
-    // F54: only the disappearance of the note that is actually open detaches
-    // it. The clicked row takes the active highlight before its open is known
-    // to succeed, so any OTHER row's disappearance must not touch the buffer.
     onActiveVanished: (p) => noteTab.vanished(p),
     onExpandedChanged: (expanded) => patchUi({ expanded }),
     onScrollTopChanged: (scrollTop) => patchUi({ scrollTop }),

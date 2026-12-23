@@ -354,7 +354,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * a moved folder); expansion rekeys like a rename; a failure is reported and
    * the rest continue (there is no cancel on a drop, unlike `deleteTargets`).
    */
-  function moveFlow(sources: { path: string; isDir: boolean }[], destParent: string): void {
+  function moveFlow(sources: Entry[], destParent: string): void {
     if (isLost()) return
     if (sources.length === 0) return
     void (async () => {
@@ -602,7 +602,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * that is already gone would read as a bug, and its `notFound` report would send
    * the user hunting for a file that does not exist.
    */
-  async function deleteTargets(entries: { path: string; isDir: boolean }[]): Promise<void> {
+  async function deleteTargets(entries: Entry[]): Promise<void> {
     const roots = entries.filter(
       (e) => !entries.some((o) => o.isDir && o.path !== e.path && e.path.startsWith(o.path + '/'))
     )
@@ -732,7 +732,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * path leans on the same rule — a live selection wins over the cursor row,
    * which is Obsidian's `getSelectedItems` (selection, else focused item).
    */
-  function deleteSubject(path: string, isDir: boolean): { path: string; isDir: boolean }[] {
+  function deleteSubject(path: string, isDir: boolean): Entry[] {
     const sel = tree()?.getSelection() ?? []
     if (sel.some((s) => s.path === path)) return sel
     return [{ path, isDir }]
