@@ -544,16 +544,12 @@
 .tr.is-drop         { color: var(--text-accent); }
 .tr.is-drag::before { background-color: var(--accent); }
 .tr.is-drag         { color: var(--text-on-accent); }
-/* While dragging, the hover fill must not fight the drag fills for the pointer:
- * Obsidian's `body.is-grabbing` forces `cursor: grabbing` everywhere and its
- * `:not(.is-grabbing)` guards keep `.is-being-dragged:hover` at the dragged
- * colours. Cairn's `:hover` is one rule above; the guard below keeps a hovered
- * source row at the dragged colours for the same reason. */
+/* The hand cursor everywhere during a drag.  A hovered source row needs no
+ * guard: `.tr.is-drag::before` comes after `.tr:hover::before` at equal
+ * specificity, and no rule sets a text colour on a hovered row. */
 body.is-grabbing, body.is-grabbing *:not(.workspace-leaf-resize-handle) {
   cursor: grabbing !important;
 }
-body.is-grabbing .tr.is-drag:hover::before { background-color: var(--accent); }
-body.is-grabbing .tr.is-drag:hover { color: var(--text-on-accent); }
 
 /* ---- the extension tag (E112) ----------------------------------------------
  * Obsidian's `.nav-file-tag`, app.css:15832-15855 (1.13.7), every token spelled

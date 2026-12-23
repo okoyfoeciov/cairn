@@ -710,6 +710,10 @@ test('E112 — an attachment row has its own neutral-grey ink, placed like the b
     if (later.startsWith('.tr.is-dr')) assert.ok(i > mine, `${later} must come after .tr.is-attachment`)
     else assert.ok(i < mine, `${later} must come before .tr.is-attachment`)
   }
+  // A dragged row under the pointer keeps the drag fill by source order alone:
+  // both selectors are (0,2,1).
+  assert.ok(at('.tr.is-drag::before') > at('.tr:hover::before'), '.tr.is-drag::before must come after .tr:hover::before')
+  assert.equal(/\.tr:hover\s*\{[^}]*color:/.test(tree), false, 'a hovered row must not set its own ink, or a dragged one loses its own')
   // The tag keeps Obsidian's own ink.
   assert.match(tree, /\.tr-tag\s*\{[^}]*color:\s*var\(--text-faint\);/)
   assert.match(tree, /\.tr:hover > \.tr-tag\s*\{\s*color:\s*var\(--text-muted\);/)
