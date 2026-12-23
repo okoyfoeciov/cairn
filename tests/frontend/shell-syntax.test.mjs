@@ -26,6 +26,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { braceBlock } from './_source.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const SHELL = join(ROOT, 'electron-shell')
@@ -139,6 +140,16 @@ test('F60: the totp/secrets probes give the clipboard back', () => {
     (APP_MAIN.match(/savedClipboard/g) ?? []).length >= 4, true,
     'expected snapshot+restore in both probes',
   )
+})
+
+test('the page\'s console is kept only for the boot probe that reads it', () => {
+  const guard = "if (process.env.CAIRN_BOOT_PROBE === '1')"
+  let rest = APP_MAIN
+  for (let at = rest.indexOf(guard); at >= 0; at = rest.indexOf(guard)) {
+    rest = rest.slice(0, at) + rest.slice(at + braceBlock(rest, at, guard).length)
+  }
+  assert.ok(APP_MAIN.includes("'console-message'"), 'the boot probe has no console lines to report')
+  assert.ok(!rest.includes('console-message'), 'a normal launch keeps every console line until it quits')
 })
 
 test('F64: scroll-bench kills only the child it spawned', () => {

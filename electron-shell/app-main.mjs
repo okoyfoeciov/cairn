@@ -1089,12 +1089,15 @@ app.whenReady().then(async () => {
   }
 
   const consoleLines = []
-  win.webContents.on('console-message', (...a) => {
-    // Electron 39 passes (event, level, message, ...) or an event object;
-    // normalise so a harness run records whichever shape arrives.
-    const msg = typeof a[2] === 'string' ? a[2] : (a[0] && a[0].message) || String(a[2])
-    consoleLines.push(msg)
-  })
+  // Only for the probe that reads them: an app open for days would keep every line.
+  if (process.env.CAIRN_BOOT_PROBE === '1') {
+    win.webContents.on('console-message', (...a) => {
+      // Electron 39 passes (event, level, message, ...) or an event object;
+      // normalise so a harness run records whichever shape arrives.
+      const msg = typeof a[2] === 'string' ? a[2] : (a[0] && a[0].message) || String(a[2])
+      consoleLines.push(msg)
+    })
+  }
 
   // F27, belt and braces: the reload roles are gone from the menu, and the
   // keystroke never reaches the page even if a future rebuild re-adds them.
