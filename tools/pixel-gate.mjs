@@ -492,9 +492,12 @@ const SCENES = [
     await d.dragSidebar(640)
   }],
   ['edges-middle', async (d) => d.dragSidebar(412)],
-  ['reaching', async (d) => {
+  ['reaching', async (d, app) => {
     await d.clickRow('Reaching')
     await d.waitFor('the tall letters', `document.querySelectorAll('.cm-line .nc-img').length === 1 && !!document.querySelector('.nc-totp-row')`)
+    // Where a note opens is not a matter of drawing (`reading-place.test.mjs`):
+    // some builds open it where the note before was.
+    await app.evaluate(SCROLL(0))
   }],
   ['reaching-find', async (d) => {
     await d.caret('A first line.', 0)
