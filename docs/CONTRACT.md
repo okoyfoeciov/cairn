@@ -1898,7 +1898,7 @@ button — the shortcut is the entry point.
 - **A note takes the pane back from the reader, whatever it shows.** `cancelOpen()`, which every
   other surface calls first, gives the pane back at once when an open has taken it with nothing on
   it yet: a first open's blank page, or a replacement between dropping the old book and rendering
-  the new one. A rendered book and a finished open's error page stay until `main.ts`'s
+  the new one. A rendered book and a finished open's error page stay until `note-tab.ts`'s
   `openNoteAt` has read the note, then close: a reader that holds a book always (the note has been
   applied and holds the tab), and one up with no path (a broken book's error page) unless a newer
   surface was asked for meanwhile and owns it (a book still loading). Measured by
@@ -2480,7 +2480,7 @@ reader are untouched.
   `invalidPath` "not a note" — after resolve, so a missing path or a folder keeps its old error (a
   `.epub` sent to command 8 is now `invalidPath`, not `notUtf8`); command 9 refuses on both the
   write and the create branch. The overflow backstop reloads only an open path that `is_md`.
-  `main.ts`'s `openNoteAt` routes every non-`.md`, non-`.epub` path to the preview, never the
+  `note-tab.ts`'s `openNoteAt` routes every non-`.md`, non-`.epub` path to the preview, never the
   editor. G8 holds.
 - **Read.** Command 30 `read_file` (§1.3) returns a 24-byte `CRF1` frame — size, mtime and the first
   `max_bytes` bytes — built in Rust. It resolves through the arena like command 28; a note is
@@ -2493,7 +2493,7 @@ reader are untouched.
   because napi's `u32` wraps any other number (without it, `2**32+3` would read 3 bytes). A
   successful read claims `open_note` like a book. A read cannot be called back, so one the page
   abandons (a newer surface won, the whole read or the second flush failed) has claimed all the
-  same: `main.ts`'s `reassertOpenDocument` then re-sends the page's own `lastNote` and flushes it
+  same: `note-tab.ts`'s `reassertOpenDocument` then re-sends the page's own `lastNote` and flushes it
   at once, and `save_ui_state` makes that `open_note` again — for command 28 too. Not across a
   vault switch (the patch would be filed under the incoming vault); a read that outlives its 120 s
   IPC timeout still claims after the re-send (KNOWN-ISSUES X-16).
@@ -4907,6 +4907,7 @@ src/name-prompt.ts       01  the centred name dialog, for a name with no tree ro
 src/state.ts             02  the frontend's state.json mirror
 src/session.ts           01  which vault is open and whether it is lost; only main.ts writes it
 src/bookmarks.ts         01  the open vault's book positions, by path (E108)
+src/note-tab.ts          01  which document is open, and every switch between the editor, the reader, the preview and Memoir
 src/icons.ts             --  the inline SVG literals; the ONE innerHTML-adjacent sink (§6.1)
 src/styles/tokens.css    01  the only declaration site (§5.1)
 src/styles/tree.css      01  declares the grouped .tree-scroller/.search-scroller rule; search.css consumes it

@@ -814,7 +814,7 @@ recorded so nobody mistakes them for regressions:
   `#toolbar=0`; called directly it arrives as a `will-download` of the blob, which `app-main.mjs`
   refuses, and no dialog opens.
 - **A read that outlives its IPC timeout, or a vault switch, still claims `open_note`.** Commands
-  28 and 30 claim when their read lands, and a read cannot be called back; `main.ts`
+  28 and 30 claim when their read lands, and a read cannot be called back; `note-tab.ts`
   (`reassertOpenDocument`) re-sends `lastNote` when it abandons an open, which takes the claim
   back. Two cases land AFTER that re-send: a read slower than its 120 s timeout (the page gave up,
   the core did not), and a read still running across a vault switch (`AppState.open_note` is

@@ -55,13 +55,11 @@ import {
   isDirty,
   keepMine,
   lastNoteError,
-  markDetached,
   markVaultLost,
   mountEditor,
   noteExternalChange,
   onFindDocChanged,
   onFlushAndClose as editorFlushAndClose,
-  openNote,
   reloadFromDisk,
   restoreDraft,
   resumeAfterVaultRestored,
@@ -74,13 +72,7 @@ import {
   flushNow as editorFlush,
   type FlushReason,
 } from './editor'
-import {
-  bookmarkOf,
-  forgetBookmarks,
-  loadBookmarks,
-  rekeyBookmarks,
-  rememberBookmark,
-} from './bookmarks'
+import { forgetBookmarks, loadBookmarks, rekeyBookmarks, rememberBookmark } from './bookmarks'
 import {
   absolutePath,
   basename,
@@ -157,10 +149,11 @@ import {
   vaultRoot,
 } from './session'
 import { configurePersist, discardPendingUi, flushUi, patchUi } from './state'
-import { createTabStrip, type TabId, type TabStrip } from './tabstrip'
-import { mountMemoir, type MemoirView } from './memoir'
-import { mountReader, type ReaderView } from './reader'
-import { mountPreview, type PreviewView } from './preview'
+import { createTabStrip, type TabStrip } from './tabstrip'
+import { mountMemoir } from './memoir'
+import { createNoteTab } from './note-tab'
+import { mountReader } from './reader'
+import { mountPreview } from './preview'
 import { mountExplain } from './explain'
 import { createTree, MEMOIR_PATH, type TreeController } from './tree'
 import { registerLinkHost } from './livepreview'
@@ -170,7 +163,7 @@ import { createVaultBar, type VaultBar } from './vaultbar'
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * 1.  The parts `boot()` puts together, and what the page last told the core.
- *     Which vault is open is `session.ts`'s.
+ *     Which vault is open is `session.ts`'s; which document, `note-tab.ts`'s.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /** §5.11: the probe runs ONCE, on the first frame after the fixture is up. */
@@ -182,22 +175,9 @@ let find: FindPanel | null = null
 let tabs: TabStrip
 let bar: VaultBar
 let chromeHandle: ChromeHandle
-/** The Memoir page (owner 03's `memoir.ts`) and the pane it takes over.
- *  Null until the boot path mounts it beside `#ed`. */
-let memoir: MemoirView | null = null
-let memoirPane: HTMLElement | null = null
-/** §0.55 E108 — the EPUB reader. */
-let reader: ReaderView | null = null
-/** E112 — the preview of a file that is neither a note nor a book.  It lives
- *  in the note tab like a book, and like the reader it is dereferenced with
- *  `?.`: the harnesses that boot this file without a pane never mount it. */
-let preview: PreviewView | null = null
-/** Bumped by every surface change; an in-flight book open may not apply stale. */
-let surfaceSeq = 0
-/** The last `lastNote` this page sent for the open vault; at the open it is
- *  `info.lastNote`, which Rust has already made `open_note`.  `undefined`
- *  while no vault is applied. */
-let lastNoteSent: string | null | undefined
+/** Which document is open, and every way to another one. */
+const noteTab = createNoteTab({ tree: () => tree, tabs: () => tabs, find: () => find })
+const { adoptReaderPath, hideFind, nameNoteTab, noteTabPath, openMemoir, openNoteAt, switchTab, toggleFind } = noteTab
 
 /**
  * §0.55 E108 — `Import EPUB`, on a folder row or the empty space at the root.
@@ -254,63 +234,6 @@ async function refreshTree(): Promise<void> {
     tree.setSecrets(secrets)
   } catch (err) {
     reportError(err, 'tree-snapshot')
-  }
-}
-
-/** What the note tab currently holds, whichever surface owns it.  The editor's
- *  `currentPath()` is null while a book or a preview is up, and several
- *  cross-module flows (delete, restore, tab switching) need one answer. */
-function openDocumentPath(): string | null {
-  if (reader?.visible()) return reader.path()
-  if (preview?.visible()) return preview.path()
-  return currentPath()
-}
-
-/** What the note tab holds, shown or not: a book or a file stepped aside
- *  for Memoir keeps its path, which `openDocumentPath` does not count. */
-function noteTabPath(): string | null {
-  return reader?.path() ?? preview?.path() ?? currentPath()
-}
-
-/** Every `lastNote` goes through here, so the page knows what it last told
- *  Rust (`save_ui_state` makes it `AppState.open_note`). */
-function patchLastNote(path: string | null): void {
-  lastNoteSent = path
-  patchUi({ lastNote: path })
-}
-
-/** The note tab now holds `path`: its label, the tree's active row and
- *  `lastNote`, always all three.  Which tab is lit is the caller's. */
-function nameNoteTab(path: string | null): void {
-  tabs.setNote(path)
-  tree.setActivePath(path)
-  patchLastNote(path)
-}
-
-/** Commands 28 and 30 claim `AppState.open_note` when their read lands, and a
- *  read already sent cannot be called back.  An open the page then abandons
- *  (a newer surface won, or a later step failed) re-sends the page's own
- *  `lastNote` at once, so the note left in the editor keeps its §1.4
- *  external changes.  Never across a vault switch: the callers check. */
-function reassertOpenDocument(): void {
-  if (lastNoteSent === undefined) return
-  patchUi({ lastNote: lastNoteSent })
-  void flushUi()
-}
-
-/** Follow a renamed/moved book or attachment, or one inside a renamed/moved
- *  folder: the reader and the preview hold the note tab's document the same
- *  way, and only one of them holds it at a time. */
-function adoptReaderPath(oldPath: string, newPath: string): void {
-  for (const view of [reader, preview]) {
-    if (!view) continue
-    const current = view.path()
-    if (current === null || !isUnderPath(current, oldPath)) continue
-    const next = rebasePath(current, oldPath, newPath)
-    view.adoptPath(next)
-    tabs.setNote(next)
-    patchLastNote(next)
-    if (view.visible()) tree.setActivePath(next)
   }
 }
 
@@ -758,14 +681,7 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
   // The new vault may have a file of the same name; nothing of it is forgotten.
   if (!same()) return 'cancelled'
   forgetCursor(path)
-  for (const view of [reader, preview]) {
-    const shown = view?.path() ?? null
-    if (!view || shown === null || !isUnderPath(shown, path)) continue
-    view.close()
-    // The note tab's document is gone: what `showEmpty`'s `onEmpty` does for
-    // a note, so the tab does not go on naming a deleted file.
-    nameNoteTab(null)
-  }
+  noteTab.closeDeleted(path)
   // Nothing holds the tab, or the deleted note was opened again meanwhile.  New
   // text in it stays: the refresh below marks the note detached, and its bar
   // offers to save it elsewhere.
@@ -774,7 +690,7 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
     showEmpty()
     hideFind()
   }
-  // `reader.close()` saves the position before the file is gone; drop every
+  // `closeDeleted` saved the position in a book before it closed it; drop every
   // exact/descendant key after that save so no bookmark outlives its book.
   forgetBookmarks(path)
   await refreshTree()
@@ -928,292 +844,6 @@ function deleteSubject(path: string, isDir: boolean): { path: string; isDir: boo
   return [{ path, isDir }]
 }
 
-function hideFind(): void {
-  find?.hide()
-}
-
-/**
- * In-note find is NOTE VIEWER ONLY (user clarification on X-13): Mod-F opens
- * the overlay bar over the CodeMirror note and never over the Memoir page,
- * which is a plain textarea outside the editor.  The toggle is refused while
- * the page is visible, and every route to the page hides the bar.
- *
- * SHOW-OR-FOCUS, never a close: with the bar open and the caret in the note,
- * a second Mod-F hands the focus back to the field (the query selected) rather
- * than dismissing the bar it just opened.  Esc and × are the closes.
- */
-function toggleFind(): void {
-  if (isLost()) return
-  if (reader !== null && reader.visible()) {
-    reader.toggleSearch()
-    return
-  }
-  // E112: a preview has no find; its text is the engine's to select.
-  if (preview?.visible()) return
-  if (memoir !== null && memoir.visible()) return
-  if (currentPath() === null) return
-  if (findDocText() === null) return
-  find?.toggle()
-}
-
-/** The one route into the editor.  `openNote` FLUSHES FIRST and ABORTS on a
- *  rejection (§9.2), so the buffer is never dropped to open something else, and
- *  what is left to do here is to report the failure.
- *
- *  `Memoir.md` never reaches the editor: it opens as the Memoir page.  From
- *  inside Memoir every route here (tree click, search hit, link, restore) steps
- *  the page aside first, not a click on the note tab alone. */
-async function openNoteAt(path: string): Promise<boolean> {
-  if (isLost()) return false
-  if (path === MEMOIR_PATH) return openMemoir()
-  if (isBookPath(path)) return openBookAt(path)
-  // E112: the one gate in front of the editor.  A path that is not a note
-  // never reaches `openNote`, whose autosave would otherwise own the file.
-  if (!isNotePath(path)) return openPreviewAt(path)
-  const seq = ++surfaceSeq
-  // A note replaces any book or preview, including one still being read;
-  // cancel the in-flight read first so it cannot paint over the note later.
-  reader?.cancelOpen()
-  preview?.cancelOpen()
-  hideFind()
-  if (memoir?.visible()) await closeMemoir()
-  // A book is only stepped aside AFTER the note read succeeds, so a failed
-  // open leaves the reader exactly where it was.
-  const r = await openNote(path)
-  if (!r.ok) {
-    reportError(r.err, 'open-note')
-    // F54: the tree already moved its active row to the clicked note —
-    // put it back on the note that is actually open, or a later
-    // disappearance of the clicked row detaches a healthy note.
-    tree.setActivePath(noteTabPath())
-    return false
-  }
-  // Step aside a reader that holds a book: this note has been applied and has
-  // the tab, even when a newer click came while it was read.  And one that is
-  // up with no path: a book that failed to open shows its error page with
-  // none.  A path-less reader that a newer surface put up (a book still
-  // loading) is that surface's, so only a current call closes one.  A first
-  // open this note cancelled has given the pane back already (cancelOpen).
-  if (reader !== null && (reader.path() !== null || (seq === surfaceSeq && reader.visible()))) reader.close()
-  // The preview never shows without a path, so one that holds a file is the
-  // only one to step aside — the same late-note rule as the reader's.
-  if (preview && preview.path() !== null) preview.close()
-  return true
-}
-
-/** Write the note on screen before a book or a file takes its place.  FALSE, with
- *  the reason reported, when it is not written: the note must stay up.  A flush
- *  that resolves is no proof of a write, so the dirty flag is asked too. */
-async function noteIsWritten(context: string): Promise<boolean> {
-  try {
-    await editorFlush('switch')
-  } catch (err) {
-    reportError(err, context + '-flush')
-    return false
-  }
-  if (!isDirty()) return true
-  reportError(lastNoteError() ?? { kind: 'conflict', message: 'the note was not saved' }, context)
-  return false
-}
-
-/**
- * §0.55 E108 — the note tab's OTHER document type.  The same flush-first rule
- * as `openNote`: a dirty buffer is written before the book replaces it, and a
- * refused write aborts with the buffer still on screen.
- *
- * The reader itself has no dirty buffer — its position is written through
- * `patchUi`, which is persisted by `state.json` — so the only data-loss edge is
- * the editor's.
- */
-async function openBookAt(path: string): Promise<boolean> {
-  if (isLost() || reader === null) return false
-  const seq = ++surfaceSeq
-  const here = stillIn()
-  preview?.cancelOpen()
-  hideFind()
-  if (memoir?.visible()) await closeMemoir()
-  if (!(await noteIsWritten('open-book'))) {
-    tree.setActivePath(openDocumentPath())
-    return false
-  }
-  let ok = false
-  try {
-    ok = await reader.open(path, bookmarkOf(path))
-  } catch (err) {
-    reportError(err, 'open-book')
-  }
-  if (seq !== surfaceSeq || !here()) {
-    // A note, another book, a vault switch or a close won the race while the
-    // book was being read.  The surface that won owns the reader slot now;
-    // this request must not close whatever it put there.  Its read may have
-    // landed and claimed `open_note` all the same.
-    if (here()) reassertOpenDocument()
-    return false
-  }
-  if (!ok) {
-    reassertOpenDocument()
-    tree.setActivePath(openDocumentPath())
-    return false
-  }
-  // The note was still on screen during the read.  Text typed since the first
-  // flush must be written before `showEmpty()` drops the buffer.
-  if (!(await noteIsWritten('open-book'))) {
-    if (reader.path() === path) reader.close()
-    reassertOpenDocument()
-    tree.setActivePath(openDocumentPath())
-    return false
-  }
-  // The book replaces the editor in the ONE fixed note tab.  `showEmpty()`
-  // clears the editor's open-note state (it is already flushed) and its
-  // `onEmpty` hook clears the tab/active row; the lines after give
-  // the tab to the book.
-  showEmpty()
-  preview?.close()
-  nameNoteTab(path)
-  tabs.setActive('note')
-  return true
-}
-
-/**
- * E112 — the note tab's THIRD document type: a file that is neither a note
- * nor a book, shown by the preview.  `openBookAt`'s shape, with no bookmark:
- * a dirty note is written before the preview replaces it and a refused write
- * aborts with the buffer still on screen.  The preview itself writes nothing.
- */
-async function openPreviewAt(path: string): Promise<boolean> {
-  if (isLost() || !preview) return false
-  const seq = ++surfaceSeq
-  const here = stillIn()
-  reader?.cancelOpen()
-  hideFind()
-  if (memoir?.visible()) await closeMemoir()
-  if (!(await noteIsWritten('open-file'))) {
-    tree.setActivePath(openDocumentPath())
-    return false
-  }
-  let ok = false
-  try {
-    ok = await preview.open(path)
-  } catch (err) {
-    reportError(err, 'open-file')
-  }
-  if (seq !== surfaceSeq || !here()) {
-    // Another surface or a vault switch won the race; it owns the pane now.
-    // The read may have landed and claimed `open_note` all the same.
-    if (here()) reassertOpenDocument()
-    return false
-  }
-  if (!ok) {
-    if (preview.path() === path && !preview.visible() && openDocumentPath() === null) {
-      // The file the note tab kept behind Memoir cannot be read again (it is
-      // gone): nothing is left to show, so the tab empties as for a delete
-      // rather than leaving a blank pane under a lit Memoir tab.
-      preview.close()
-      tabs.setNote(null)
-      tabs.setActive('note')
-      patchLastNote(null)
-    } else reassertOpenDocument()
-    tree.setActivePath(openDocumentPath())
-    return false
-  }
-  // Text typed into the note during the read is written before `showEmpty()`
-  // drops the buffer.
-  if (!(await noteIsWritten('open-file'))) {
-    if (preview.path() === path) preview.close()
-    reassertOpenDocument()
-    tree.setActivePath(openDocumentPath())
-    return false
-  }
-  showEmpty()
-  if (reader !== null && (reader.path() !== null || reader.visible())) reader.close()
-  nameNoteTab(path)
-  tabs.setActive('note')
-  return true
-}
-
-/**
- * THE MEMOIR PAGE.  Vault-root `Memoir.md` is shown ONLY in the fixed second tab,
- * and as the journal page — never as a CodeMirror note.  The sidebar never holds
- * its row (tree.ts's MEMOIR_PATH); search results and `[[Memoir]]` links resolve
- * through the intact blob and land here through `openNoteAt`'s intercept.
- *
- * LAZY, and that is load-bearing: nothing on the vault-open path writes, so a
- * fresh vault gains no file until the user first selects the tab.  The page
- * itself owns the create (exact-or-throw `createNote`, `alreadyExists` is the
- * lost race with a watcher refresh).
- */
-async function openMemoir(): Promise<boolean> {
-  ++surfaceSeq
-  reader?.cancelOpen()
-  preview?.cancelOpen()
-  if (isLost() || vaultRoot() === null || memoir === null || memoirPane === null) return false
-  if (memoir.visible()) return true
-  hideFind()
-  // The book keeps its position and its rendered text; switching to the journal
-  // must not make it save or re-read.
-  if (reader !== null && reader.visible()) {
-    reader.flushProgress()
-    reader.hide()
-  }
-  // A preview steps aside and lets go of its media: a clip must not keep
-  // playing behind the journal.  The note tab keeps its path, and coming back
-  // reads the file again.
-  if (preview?.visible()) preview.hide()
-  try {
-    await editorFlush('switch')
-  } catch {
-    return false
-  }
-  if (isDirty()) return false
-  memoirPane.classList.add('is-memoir')
-  tabs.setActive('memoir')
-  tree.setActivePath(null)
-  memoir.show()
-  return true
-}
-
-/** Step the page aside for the note tab: every opener's first move, and half of
- *  a tab switch.  The page is flushed, and leaves even if the write is refused. */
-async function closeMemoir(): Promise<boolean> {
-  if (memoir === null || memoirPane === null) return false
-  if (!memoir.visible()) return true
-  // F47: a journal that will not save (an outside edit conflicted it) must not
-  // trap the user on the page with no visible reason.  The buffer stays in the
-  // page — nothing is discarded by leaving — and the quit handshake (F26) still
-  // refuses to exit over it.  `releaseVault` stays strict: its `reset()` would
-  // drop the buffer, so a vault switch still aborts.
-  try {
-    await memoir.flush()
-  } catch {
-    /* the buffer stays dirty in the hidden page; leaving is safe */
-  }
-  memoir.hide()
-  memoirPane.classList.remove('is-memoir')
-  return true
-}
-
-/**
- * A tab click, or Mod-1 / Mod-2.  Nothing waits for it: success moves the tab.
- * On the way INTO Memoir a note that cannot be written keeps the note tab; on the
- * way out the journal steps aside even when its write is refused (`closeMemoir`).
- * `tabs.path` is the note tab's document and survives a Memoir visit, so coming
- * back reopens it.
- */
-function switchTab(which: TabId): void {
-  void (async () => {
-    if (isLost() || vaultRoot() === null || memoir === null) return
-    const cur: TabId = memoir.visible() ? 'memoir' : 'note'
-    if (cur === which) return
-    if (which === 'memoir') {
-      await openMemoir()
-      return
-    }
-    if (!(await closeMemoir())) return
-    const p = tabs.path
-    if (p !== null) await openNoteAt(p)
-  })()
-}
-
 /** F66 (§7.3 case 5): Save as… for a detached note. The prompt opens on the
  *  old stem; committing an existing name throws, which keeps the field open
  *  with the reason instead of closing over the failure. When the old folder
@@ -1299,7 +929,7 @@ function linkHost(): void {
  *     1-5 are the FRONTEND's, run before Rust is asked for anything.
  * ═══════════════════════════════════════════════════════════════════════════ */
 async function releaseVault(reason: string): Promise<void> {
-  ++surfaceSeq
+  noteTab.cancelOpens()
   // 1. On REJECT, ABORT the switch and show the error.  Never discard.  This
   //    `await` is the abort: `pickAndSwitch` in vaultbar.ts leaves the current
   //    vault open and untouched when this promise rejects.  A RESOLVED flush
@@ -1309,26 +939,10 @@ async function releaseVault(reason: string): Promise<void> {
   if (isDirty()) {
     throw lastNoteError() ?? { kind: 'conflict', message: 'the note was not saved' }
   }
-  // The Memoir page holds its own dirty buffer outside the editor: flush it
-  // under the same abort rule, and drop its session once it is clean — it
-  // belongs to the outgoing vault and must not survive into the next one.
-  if (memoir !== null) {
-    await memoir.flush().catch((err) => {
-      reportError(err, 'flush-memoir')
-      throw lastNoteError() ?? { kind: 'conflict', message: 'the journal was not saved' }
-    })
-    if (memoir.isDirty()) {
-      throw { kind: 'conflict', message: 'the journal was not saved' }
-    }
-    memoir.reset()
-    memoirPane?.classList.remove('is-memoir')
-  }
-  // The reader has no unsaved text, only a position.  Queue it under the
-  // OUTGOING vault's key before `flushUi` below, then drop the parsed book and
-  // the bookmark map; both belong to the vault being closed.
-  reader?.flushProgress()
-  reader?.reset()
-  preview?.reset()
+  // The journal has its own buffer and may refuse for its own reason, so this can
+  // abort too.  It queues the position in an open book under the OUTGOING vault's
+  // key, so it runs before `flushUi` below and before the map is dropped.
+  await noteTab.releaseSurfaces()
   loadBookmarks({})
   // 2. Persist state.json for the OUTGOING vault, then stop accepting patches
   //    for it — anything steps 3-5 produce belongs to a vault that is closing
@@ -1362,7 +976,8 @@ async function releaseVault(reason: string): Promise<void> {
   // above all); they belong to the closing vault, which step 2 already wrote.
   discardPendingUi()
   vaultReleased()
-  lastNoteSent = undefined
+  // Last: `showEmpty` above has just made it `null` once more.
+  noteTab.seedLastNote(undefined)
   probeDone = true // never re-run the §5.11 probe across a switch
 }
 
@@ -1386,7 +1001,7 @@ function recoverDrafts(root: string): { any: boolean; note: boolean } {
   let any = false
   let note = false
   for (const d of drafts) {
-    const ok = d.root === root && (d.kind === 'note' ? restoreDraft(d) : memoir?.restoreDraft(d) ?? false)
+    const ok = d.root === root && (d.kind === 'note' ? restoreDraft(d) : noteTab.memoir()?.restoreDraft(d) ?? false)
     if (!ok) stuck.push(d)
     else {
       any = true
@@ -1419,7 +1034,7 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   // The vault whose loss this page is showing: its note may still be held here.
   const cameBack = lostRoot() === info.root
   vaultApplied(info)
-  if (switched) lastNoteSent = info.lastNote
+  if (switched) noteTab.seedLastNote(info.lastNote)
   // §0.55 E108's READ PATH.  `info.bookmarks` is already sanitised by Rust and
   // is per-vault keyed; the reader hands positions back through `patchUi`.
   if (switched) loadBookmarks(info.bookmarks)
@@ -1468,13 +1083,7 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   if (switched) tree.setScrollTop(info.scrollTop)
 
   // A recovered note IS the open one; `lastNote` may name an older one.
-  if (
-    !recovered &&
-    info.lastNote !== null &&
-    currentPath() !== info.lastNote &&
-    reader?.path() !== info.lastNote &&
-    preview?.path() !== info.lastNote
-  ) {
+  if (!recovered && info.lastNote !== null && !noteTab.holds(info.lastNote)) {
     await openNoteAt(info.lastNote)
     if (replaced()) return
   } else if ((recovered || cameBack || !switched) && currentNoteState() === 'vault-lost') {
@@ -1579,7 +1188,7 @@ async function flushAndClose(): Promise<void> {
     }
     // The reader has no buffer to refuse, only a position; queue it before the
     // one `flushUi` that the quit path waits on.
-    reader?.flushProgress()
+    noteTab.flushProgress()
     await flushUi()
     await confirmClose(true)
     return
@@ -1601,6 +1210,7 @@ async function flushAndClose(): Promise<void> {
  *  proof of a write — a refused one leaves the buffer dirty — so both the
  *  throw and the still-dirty report refusal, and the close is cancelled. */
 async function flushMemoirForClose(): Promise<{ ok: true } | { ok: false; kind: string }> {
+  const memoir = noteTab.memoir()
   if (memoir === null) return { ok: true }
   try {
     await memoir.flush()
@@ -1621,6 +1231,7 @@ async function flushForReload(): Promise<void> {
       emitReloadReady(false, 'the note was not saved')
       return
     }
+    const memoir = noteTab.memoir()
     if (memoir !== null) {
       await memoir.flush()
       if (memoir.isDirty()) {
@@ -1629,7 +1240,7 @@ async function flushForReload(): Promise<void> {
       }
     }
     tree.flushPersist()
-    reader?.flushProgress()
+    noteTab.flushProgress()
     await flushUi()
     emitReloadReady(true)
   } catch (err) {
@@ -1697,8 +1308,8 @@ function boot(): void {
   // the tab selects it.  Transport is `ipc.ts`'s own functions, handed down —
   // owner 03's module never imports them (§6.4).
   if (ed?.parentElement) {
-    memoirPane = ed.parentElement
-    memoir = mountMemoir(memoirPane, {
+    const pane = ed.parentElement
+    const memoir = mountMemoir(pane, {
       path: MEMOIR_PATH,
       transport: { readNote, writeNote, createNote },
       onDirtyChanged: (dirty) => tabs.setDirty(dirty),
@@ -1713,7 +1324,7 @@ function boot(): void {
     // §0.55 E108 — the EPUB reader, mounted beside the journal and the editor
     // in the same pane.  Its transport is `ipc.ts`'s own and never imported by
     // the module itself (§6.4).
-    reader = mountReader(memoirPane, {
+    const reader = mountReader(pane, {
       transport: { readEpub, openExternal },
       onProgress: rememberBookmark,
       onError: reportError,
@@ -1731,10 +1342,11 @@ function boot(): void {
     })
     // E112 — the preview, the third surface of the note tab.  Mounted last so
     // a preview over a reader that has not closed yet is the one on top.
-    preview = mountPreview(memoirPane, {
+    const preview = mountPreview(pane, {
       transport: { readFile },
       onError: reportError,
     })
+    noteTab.takeSurfaces({ pane, memoir, reader, preview })
   }
   // §0.38 E85.  AFTER `tree` exists?  No — the host reads `tree` lazily on each
   // click, so registering here is safe and keeps the editor's wiring together.
@@ -1750,19 +1362,7 @@ function boot(): void {
     // F54: only the disappearance of the note that is actually open detaches
     // it. The clicked row takes the active highlight before its open is known
     // to succeed, so any OTHER row's disappearance must not touch the buffer.
-    onActiveVanished: (p) => {
-      const book = reader?.path() ?? null
-      const file = preview?.path() ?? null
-      if (book !== null && isUnderPath(book, p)) {
-        reader?.lost()
-        patchLastNote(null)
-      } else if (file !== null && isUnderPath(file, p)) {
-        // E112: no external-change reload; what is shown stays, the next
-        // open reads again, and the vanished path is not restored at launch.
-        preview?.lost()
-        patchLastNote(null)
-      } else if (p === currentPath()) markDetached()
-    },
+    onActiveVanished: (p) => noteTab.vanished(p),
     onExpandedChanged: (expanded) => patchUi({ expanded }),
     onScrollTopChanged: (scrollTop) => patchUi({ scrollTop }),
     onContextMenu: rowMenu,
@@ -1878,6 +1478,7 @@ function boot(): void {
     onNoteExternalChange((p) => {
       // F47: the journal page owns its own buffer outside the editor, so the
       // editor's reload cannot cover it — route its path to the page.
+      const memoir = noteTab.memoir()
       if (p.path === MEMOIR_PATH && memoir !== null) {
         memoir.externalChange()
         return

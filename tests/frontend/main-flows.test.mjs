@@ -1208,3 +1208,143 @@ test('a rescan during the open, a refused release and a lost vault do not stop t
       'a lost vault lost the tree it still shows')
   }
 })
+
+/* ═══ §4.3 — what `releaseVault` lets go of, and when ═════════════════════ */
+
+/** `bootWithNote` with the release handed out, and the three surfaces' own part
+ *  of it recorded in the same log as every other call. */
+async function bootRelease(extra = {}, { preview = fakePreview(), memoir = {} } = {}) {
+  let release
+  let reload
+  let progress
+  let log = null
+  const note = (name) => (...args) => { log?.push({ mod: 'surface', name, args }) }
+  const surface = (impl) => new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : impl[p] ?? (() => undefined)) })
+  const booted = await bootWithNote({
+    './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return new Proxy({}, { get: () => () => undefined }) },
+    './memoir:mountMemoir': () => surface({
+      visible: () => false, isDirty: () => false,
+      flush: () => { note('memoir.flush')(); return Promise.resolve() }, reset: note('memoir.reset'), ...memoir,
+    }),
+    './reader:mountReader': (a) => {
+      progress = a[1].onProgress
+      return surface({
+        path: () => null, visible: () => false, reset: note('reader.reset'),
+        flushProgress: () => { note('reader.flushProgress')(); progress('B.epub', { chapter: 3 }) },
+      })
+    },
+    './ipc:onFlushForReload': (a) => { reload = a[0]; return Promise.resolve() },
+    ...extra,
+  }, preview)
+  log = booted.calls.log
+  return { ...booted, release: () => release('switch'), reload: () => reload(), progress: (...a) => progress(...a) }
+}
+
+test('releaseVault: a read still in flight is dropped from its first moment, not from the end of the flush', async () => {
+  let land
+  let hold = null
+  const { got, calls, release, tabs } = await bootRelease({
+    './editor:flushNow': () => { const p = hold ?? Promise.resolve(); hold = null; return p },
+  }, { preview: fakePreview(() => new Promise((r) => { land = r })) })
+  got.treeHost.openNote('clip.mp4')
+  await drain()
+  let written
+  hold = new Promise((r) => { written = r })
+  const released = release()
+  land(true)
+  await drain()
+  assert.equal(calls.countOf('showEmpty'), 0, 'the file took the pane from the note that is being written')
+  assert.equal(tabs.st.path, 'a.md')
+  written()
+  await released
+  assert.equal(tabs.st.path, null)
+})
+
+test('releaseVault: the note, the journal, the reading position, then state.json; the surfaces are empty before it is written', async () => {
+  const { calls, release, progress } = await bootRelease()
+  progress('A.epub', { chapter: 1 })
+  calls.clear()
+  await release()
+  const steps = ['flushNow', 'memoir.flush', 'memoir.reset', 'reader.flushProgress', 'patchUi', 'reader.reset', 'flushUi', 'showEmpty']
+  assert.deepEqual(calls.order(...steps).slice(0, steps.length), steps)
+  assert.deepEqual(calls.argsOf('patchUi')[0], [{ bookmarks: { 'A.epub': { chapter: 1 }, 'B.epub': { chapter: 3 } } }],
+    'the vault was closed without the position in its open book, or without those in its others')
+})
+
+test('a quit and a reload save the position in the open book with the state they wait for', async () => {
+  const { got, calls, reload } = await bootRelease({ './editor:onFlushAndClose': () => Promise.resolve({ ok: true }) })
+  got.flushAndClose()
+  await drain()
+  const steps = ['memoir.flush', 'reader.flushProgress', 'patchUi', 'flushUi']
+  assert.deepEqual(calls.order(...steps, 'confirmClose'), [...steps, 'confirmClose'])
+  calls.clear()
+  reload()
+  await drain()
+  assert.deepEqual(calls.order(...steps, 'emitReloadReady'), [...steps, 'emitReloadReady'])
+  assert.deepEqual(calls.argsOf('emitReloadReady'), [[true]])
+})
+
+test('releaseVault: a journal that cannot be written aborts, and the vault goes on working', async () => {
+  for (const [label, memoir] of [
+    ['refused', { flush: () => Promise.reject({ kind: 'conflict' }) }],
+    ['resolved but still dirty', { isDirty: () => true }],
+  ]) {
+    const { got, calls, release, tabs, preview } = await bootRelease({}, { memoir })
+    await quietly(() => assert.rejects(release, (e) => e.kind === 'conflict', label))
+    for (const gone of ['memoir.reset', 'reader.reset', 'flushUi', 'discardPendingUi', 'showEmpty', 'setExpanded']) {
+      assert.equal(calls.countOf(gone), 0, `${label}: ${gone} ran for a vault that stays open`)
+    }
+    assert.equal(preview.has('reset'), false, label)
+    assert.equal(tabs.st.path, 'a.md', label)
+    // Still the open vault: its note is watched, and another one opens.
+    calls.clear()
+    got.treeHost.openNote('b.md')
+    await drain()
+    assert.equal(tabs.st.path, 'b.md', label)
+    assert.deepEqual(reasserted(calls).lastNote, 'b.md', label)
+  }
+})
+
+test('releaseVault: no `lastNote` is left to re-send, and the next vault sends its own, even for the same path', async () => {
+  const { got, calls, apply, release } = await bootRelease({}, { preview: fakePreview(() => Promise.resolve(false)) })
+  await release()
+  calls.clear()
+  // Between the two vaults a file is clicked and cannot be read.
+  got.treeHost.openNote('pics/a.png')
+  await drain()
+  assert.equal(reasserted(calls).lastNote, 'none', 'the pane that was emptied was filed under the next vault')
+  await apply(vaultInfo({ root: '/tmp/B', name: 'B' }))
+  calls.clear()
+  got.treeHost.openNote('a.md')
+  await drain()
+  assert.equal(reasserted(calls).lastNote, 'a.md')
+  calls.clear()
+  got.treeHost.openNote('pics/a.png')
+  await drain()
+  assert.deepEqual(reasserted(calls), { lastNote: 'a.md', flushed: true })
+})
+
+test('before anything has opened, what an abandoned read re-sends is the vault\'s own `lastNote`', async () => {
+  const { got, calls, apply } = await bootPreview({
+    './editor:openNote': (a) => Promise.resolve({ ok: false, path: a[0], err: { kind: 'io' } }),
+  }, fakePreview(() => Promise.resolve(false)))
+  await quietly(() => apply(vaultInfo({ lastNote: 'locked.md' })))
+  calls.clear()
+  got.treeHost.openNote('pics/a.png')
+  await drain()
+  assert.deepEqual(reasserted(calls), { lastNote: 'locked.md', flushed: true })
+})
+
+test('a rescan does not open again the note, the book or the file that is already up', async () => {
+  for (const path of ['a.md', 'B.epub', 'pics/a.png']) {
+    const st = { path: null, visible: false }
+    const book = fakeReader(st, (p) => { st.path = p; st.visible = true; return Promise.resolve(true) })
+    const { got, calls, apply, preview } = await bootWithNote({}, undefined, book)
+    got.treeHost.openNote(path)
+    await drain()
+    calls.clear()
+    const before = [book.log.length, preview.log.length]
+    await apply(vaultInfo({ lastNote: path }))
+    assert.deepEqual([calls.countOf('openNote'), book.log.length, preview.log.length], [0, ...before], path)
+  }
+})

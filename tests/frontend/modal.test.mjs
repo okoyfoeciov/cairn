@@ -724,7 +724,7 @@ test('§7.3 case 3 — the guard is the ONLY caller of the unsaved-changes promp
 
   // And no module may draw its own dialog: `modal.ts` is the only file that
   // builds one (§1.6.1, §6.4).
-  for (const f of ['main.ts', 'name-prompt.ts', 'tabstrip.ts', 'editor.ts', 'chrome.ts', 'tree.ts', 'search.ts', 'vaultbar.ts']) {
+  for (const f of ['main.ts', 'note-tab.ts', 'name-prompt.ts', 'tabstrip.ts', 'editor.ts', 'chrome.ts', 'tree.ts', 'search.ts', 'vaultbar.ts']) {
     const text = read('src/' + f)
     assert.equal(
       /aria-modal/.test(text), false,
