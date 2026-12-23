@@ -5,8 +5,9 @@
  *
  * WHAT THIS FILE OWNS, AND WHAT IT DOES NOT.  It owns the ZIP container, the
  * OPF package, the spine, the TOC and raster image headers.  It does NOT create
- * reader chrome or touch the app's DOM: `src/reader.ts` owns that, and it
- * consumes `EpubChapter.body` through its own allow-list renderer.
+ * reader chrome or touch the app's DOM: `src/reader.ts` owns that, and
+ * `src/reader-render.ts` turns `EpubChapter.body` into DOM through an
+ * allow-list.
  *
  * WHY A HAND-WRITTEN XML PARSER.  The app has no `DOMParser` in its test
  * environment, and the whole point of the E108 decision is a reader that ships
