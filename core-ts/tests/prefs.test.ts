@@ -716,6 +716,49 @@ test('an unusable state file is kept aside before the first flush replaces it', 
   }
 })
 
+test('a state file that cannot be read is moved aside, not replaced', (t) => {
+  if (process.getuid?.() === 0) return t.skip('root reads anything')
+  const dir = tempDir(t)
+  const path = join(dir, 'state.json')
+  const original = '{"v":1,"vault":"/A","recents":["/A"]}'
+  writeFileSync(path, original)
+  chmodSync(path, 0o000)
+
+  const store = PrefsStore.load(path)
+  store.edit((s) => touchVault(s, '/New'))
+  store.flushNow()
+  assert.equal(load(path).vault, '/New')
+  const kept = badCopies(dir)
+  assert.equal(kept.length, 1)
+  const aside = join(dir, kept[0] as string)
+  chmodSync(aside, 0o600)
+  assert.equal(readFileSync(aside, 'utf8'), original)
+
+  store.flushNow()
+  assert.equal(badCopies(dir).length, 1, 'a second flush moved the new file')
+})
+
+test('what cannot be moved aside is not replaced, and leaves nothing behind', (t) => {
+  const dir = tempDir(t)
+  const path = join(dir, 'state.json')
+  mkdirSync(path)
+  const store = PrefsStore.load(path)
+  assert.throws(() => store.flushNow(), VaultError)
+  assert.deepEqual(names(dir), ['state.json'])
+})
+
+test('a state file that cannot be read and then goes away does not stop the next write', (t) => {
+  if (process.getuid?.() === 0) return t.skip('root reads anything')
+  const dir = tempDir(t)
+  const path = join(dir, 'state.json')
+  writeFileSync(path, 'x')
+  chmodSync(path, 0o000)
+  const store = PrefsStore.load(path)
+  rmSync(path)
+  store.flushNow()
+  assert.deepEqual(names(dir), ['state.json'])
+})
+
 test('an earlier copy is never overwritten', (t) => {
   const dir = tempDir(t)
   writeFileSync(join(dir, 'state.json'), '{"v":2}')

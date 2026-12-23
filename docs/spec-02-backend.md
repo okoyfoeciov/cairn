@@ -169,8 +169,8 @@ to speed up something that takes 30 ms (CONTRACT §4.4).
 
 `prefs.ts` holds the settings in memory, applies the limits of CONTRACT §7.6, and writes the file 1 s
 after the last change, and at once on quit and before a vault opens. One value that makes no sense
-costs only that value. A file that cannot be read at all is copied aside as `state.json.bad-…` before
-it is replaced. `state-json.ts` reads and prints it: `JSON.parse` would accept half-damaged files, and
+costs only that value. A file that makes no sense at all is copied aside as `state.json.bad-…` before
+it is replaced, and one that cannot be read is renamed to that. `state-json.ts` reads and prints it: `JSON.parse` would accept half-damaged files, and
 `JSON.stringify` would change bytes that nobody edited.
 
 A vault's key is the real path of its folder. Two spellings would be two vaults, and the second one

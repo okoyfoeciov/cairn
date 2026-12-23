@@ -14,11 +14,14 @@
 
 import {
   closeSync,
+  existsSync,
   fsyncSync,
   mkdirSync,
   openSync,
   readFileSync,
   realpathSync,
+  renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -165,14 +168,18 @@ function parseState(raw: Uint8Array): State | undefined {
   return state
 }
 
-/** Never throws: no lost window position is worth an error at startup.
- *  `unusable` is the content of a file that is there and cannot be used. */
-function readState(path: string): { state: State; unusable: Uint8Array | undefined } {
+/** A file that is there and gives no state: its content, when it has any that can
+ *  be read. */
+type Unusable = Uint8Array | 'unreadable'
+
+/** Never throws: no lost window position is worth an error at startup. */
+function readState(path: string): { state: State; unusable: Unusable | undefined } {
   let raw: Uint8Array
   try {
     raw = readFileSync(path)
-  } catch {
-    return { state: emptyState(), unusable: undefined }
+  } catch (e) {
+    const missing = errnoName(e) === 'ENOENT'
+    return { state: emptyState(), unusable: missing ? undefined : 'unreadable' }
   }
   const state = parseState(raw)
   if (state !== undefined) return { state, unusable: undefined }
@@ -367,7 +374,7 @@ export class PrefsStore {
   readonly #state: State
   readonly #debounceMs: number
   /** Still to be kept aside. */
-  #unusable: Uint8Array | undefined
+  #unusable: Unusable | undefined
   #timer: NodeJS.Timeout | undefined
 
   private constructor(path: string, debounceMs: number) {
@@ -440,7 +447,7 @@ export class PrefsStore {
       throw VaultError.io(dir, e)
     }
 
-    /* A file that could not be read is the only copy of that state. It goes aside
+    /* A file that could not be used is the only copy of that state. It goes aside
      * first, or the write does not happen. */
     if (this.#unusable !== undefined) {
       keepAside(this.path, this.#unusable)
@@ -465,8 +472,10 @@ export class PrefsStore {
   }
 }
 
-/** Copies `raw` to a new file beside `path`, on disk before this returns. */
-function keepAside(path: string, raw: Uint8Array): void {
+/** Keeps the file at `path` under a new name beside it: a copy that is on disk
+ *  before this returns, or the file itself when it cannot be read. */
+function keepAside(path: string, unusable: Unusable): void {
+  if (unusable === 'unreadable' && !existsSync(path)) return
   const stem = join(dirname(path), `${basename(path)}.bad-${Math.floor(Date.now() / 1000)}`)
   for (let n = 0; n < 100; n++) {
     const aside = n === 0 ? stem : `${stem}-${n}`
@@ -478,15 +487,20 @@ function keepAside(path: string, raw: Uint8Array): void {
       throw VaultError.io(aside, e)
     }
     try {
-      writeFileSync(fd, raw)
-      fsyncSync(fd)
+      if (unusable === 'unreadable') {
+        renameSync(path, aside)
+      } else {
+        writeFileSync(fd, unusable)
+        fsyncSync(fd)
+      }
     } catch (e) {
+      rmSync(aside, { force: true })
       throw VaultError.io(aside, e)
     } finally {
       closeSync(fd)
     }
-    log(`${path} could not be read; the original is kept as ${aside}`)
+    log(`${path} could not be used; the original is kept as ${aside}`)
     return
   }
-  throw VaultError.io(path, new Error('no free name to keep an unreadable state file aside'))
+  throw VaultError.io(path, new Error('no free name to keep an unusable state file aside'))
 }

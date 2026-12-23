@@ -104,7 +104,8 @@ such a vault picks up outside changes at its next open. That is a user decision,
 - **Importing a book** — `entries.test.ts`: the source is deleted only after the copy is on the disk,
   and an import that fails keeps the source and leaves nothing in the vault.
 - **The settings file** — `prefs.test.ts` `an unusable state file is kept aside before the first flush
-  replaces it`, `one wrong-typed value costs only that value`.
+  replaces it`, `a state file that cannot be read is moved aside, not replaced`, `one wrong-typed value
+  costs only that value`.
 - **A note's own rights and attributes** — `atomic-write.test.ts` `an extended attribute survives a
   save and the time still moves`, `a POSIX ACL survives a save`, `an overwrite keeps the mode and a
   new note gets 0644`.

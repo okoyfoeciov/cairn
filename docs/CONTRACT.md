@@ -5398,8 +5398,8 @@ Written with the same atomic routine as note writes (§7.1 rule 2, minus the con
 debounced 1,000 ms, and flushed unconditionally in the `confirm_close` path **after** the editor
 buffer. A file whose content cannot be used gives the defaults — never an error dialog,
 never a startup failure — **and is kept**: before the first write that would replace it, it is copied
-to `state.json.bad-<seconds>` beside it, and if that fails the write does not happen. One value of the
-wrong type costs that value only. The `vaults` map is pruned to the 8 entries in `recents`.
+to `state.json.bad-<seconds>` beside it (a file that cannot even be read is renamed to that), and if
+that fails the write does not happen. One value of the wrong type costs that value only. The `vaults` map is pruned to the 8 entries in `recents`.
 
 **The identifier is settled: `com.cairn.app`** (§9 E1), and it decides this path. It is **stable
 because churning it is pointless, not because change is dangerous**: there is no installed base to
