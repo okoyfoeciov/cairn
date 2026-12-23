@@ -690,6 +690,22 @@ test('journal menu: a selection that moved during the clipboard probe is the one
   j.v.reset()
 })
 
+test('journal menu: text selected during the clipboard probe is offered to Copy', async () => {
+  const slow = later()
+  const j = journalMenu({ probe: () => slow.p })
+  j.v.show()
+  await beats()
+  j.select(3, 3)
+  await j.rightClick()
+  j.select(4, 7)
+  slow.res('')
+  await beats()
+  assert.deepEqual(j.labels(), ['Copy'])
+  await j.pick('Copy')
+  assert.deepEqual(j.copied, ['two'])
+  j.v.reset()
+})
+
 test('journal menu: Paste replaces the selection, or goes in at the caret, and is saved', async () => {
   for (const [sel, want] of [[[4, 7], 'one NEW three'], [[3, 3], 'oneNEW two three']]) {
     const j = journalMenu({ clip: 'NEW' })
