@@ -261,6 +261,9 @@ async function releaseVault(reason: string): Promise<void> {
   if (isDirty()) {
     throw lastNoteError() ?? { kind: 'conflict', message: 'the note was not saved' }
   }
+  // The same for a click: a book, a file or the journal opened since they were
+  // let go above.  Nothing is awaited from here on, so no other can follow.
+  noteTab.dropSurfaces()
   // 3. `view.setState(EditorState.create({doc:'',extensions}))`, NOT
   //    `view.destroy()`: there is exactly ONE EditorView for the process
   //    lifetime (M70), and `showEmpty()` is that call.

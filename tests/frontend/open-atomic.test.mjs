@@ -150,3 +150,26 @@ test('a failed external reload keeps the old base so the next write conflicts in
   assert.ok(w, 'a write was attempted')
   assert.equal(w.baseMtimeMs, 1000)
 })
+
+/* The next vault may hold a note at the same path, and the text on screen would
+ * be saved into it. */
+test('a note still being read when its vault closes opens nothing, and the next open works', async () => {
+  const ipc = makeIpc({ 'a.md': 'alpha\n', 'b.md': 'beta\n' })
+  mount(ipc)
+  const read = ipc.readNote.bind(ipc)
+  let land
+  ipc.readNote = async (path) => { await new Promise((r) => { land = r }); return read(path) }
+  const opening = ED.openNote('a.md')
+  await settle()
+  ED.cancelOpen()
+  ED.showEmpty()
+  land()
+  const r = await opening
+  assert.equal(r.ok, false)
+  assert.equal(ED.currentPath(), null)
+  assert.equal(doc(), '')
+
+  ipc.readNote = read
+  assert.equal((await ED.openNote('b.md')).ok, true)
+  assert.equal(doc(), 'beta\n')
+})

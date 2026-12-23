@@ -28,6 +28,7 @@
 
 import { bookmarkOf } from './bookmarks'
 import {
+  cancelOpen as cancelNoteOpen,
   currentPath,
   findDocText,
   flushNow as editorFlush,
@@ -88,10 +89,11 @@ export interface NoteTab {
   /** Queue the reader's position for `state.json`. */
   flushProgress(): void
 
-  /* §4.3's three moments, in this order.  They are three calls because the steps
+  /* §4.3's four moments, in this order.  They are four calls because the steps
      of `releaseVault` between them can still abort. */
   cancelOpens(): void
   releaseSurfaces(): Promise<void>
+  dropSurfaces(): void
   seedLastNote(path: string | null | undefined): void
 }
 
@@ -240,19 +242,23 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
    *  inside Memoir every route here (tree click, search hit, link, restore) steps
    *  the page aside first, not a click on the note tab alone. */
   async function openNoteAt(path: string): Promise<boolean> {
-    if (isLost()) return false
+    // The tree of a released vault stays up until the next one has its own: a
+    // click there names nothing that is open.
+    if (isLost() || vaultRoot() === null) return false
     if (path === MEMOIR_PATH) return openMemoir()
     if (isBookPath(path)) return openBookAt(path)
     // E112: the one gate in front of the editor.  A path that is not a note
     // never reaches `openNote`, whose autosave would otherwise own the file.
     if (!isNotePath(path)) return openPreviewAt(path)
     const seq = ++surfaceSeq
+    const here = stillIn()
     // A note replaces any book or preview, including one still being read;
     // cancel the in-flight read first so it cannot paint over the note later.
     reader?.cancelOpen()
     preview?.cancelOpen()
     hideFind()
     if (memoir?.visible()) await closeMemoir()
+    if (!here()) return false
     // A book is only stepped aside AFTER the note read succeeds, so a failed
     // open leaves the reader exactly where it was.
     const r = await openNote(path)
@@ -312,6 +318,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
       tree().setActivePath(openDocumentPath())
       return false
     }
+    if (!here()) return false
     let ok = false
     try {
       ok = await reader.open(path, bookmarkOf(path))
@@ -367,6 +374,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
       tree().setActivePath(openDocumentPath())
       return false
     }
+    if (!here()) return false
     let ok = false
     try {
       ok = await preview.open(path)
@@ -424,6 +432,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     preview?.cancelOpen()
     if (isLost() || vaultRoot() === null || memoir === null || pane === null) return false
     if (memoir.visible()) return true
+    const here = stillIn()
     hideFind()
     // The book keeps its position and its rendered text; switching to the journal
     // must not make it save or re-read.
@@ -440,7 +449,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     } catch {
       return false
     }
-    if (isDirty()) return false
+    if (isDirty() || !here()) return false
     pane.classList.add('is-memoir')
     tabs().setActive('memoir')
     tree().setActivePath(null)
@@ -504,16 +513,29 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
    *  journal cannot be written, and then nothing here has been dropped. */
   async function releaseSurfaces(): Promise<void> {
     // The Memoir page holds its own dirty buffer outside the editor: flush it
-    // under the same abort rule, and drop its session once it is clean — it
-    // belongs to the outgoing vault and must not survive into the next one.
+    // under the same abort rule.
+    await memoir?.flush().catch((err) => {
+      reportError(err, 'flush-memoir')
+      throw lastNoteError() ?? { kind: 'conflict', message: 'the journal was not saved' }
+    })
+    dropSurfaces()
+  }
+
+  /**
+   * The three surfaces, empty, and nothing on its way into one.  THROWS, with
+   * nothing dropped, while the journal holds text that is not written.
+   *
+   * TWICE IN A RELEASE.  Before `state.json` is written, so that the position in an
+   * open book is in it; and after that wait, with nothing left to wait for, because
+   * a click during it opened another document of the vault that is closing.
+   */
+  function dropSurfaces(): void {
     if (memoir !== null) {
-      await memoir.flush().catch((err) => {
-        reportError(err, 'flush-memoir')
-        throw lastNoteError() ?? { kind: 'conflict', message: 'the journal was not saved' }
-      })
       if (memoir.isDirty()) {
         throw { kind: 'conflict', message: 'the journal was not saved' }
       }
+      // Its session belongs to the outgoing vault and must not survive into the
+      // next one.
       memoir.reset()
       pane?.classList.remove('is-memoir')
     }
@@ -522,6 +544,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     reader?.flushProgress()
     reader?.reset()
     preview?.reset()
+    cancelNoteOpen()
   }
 
   /** What the core has as `lastNote` for the vault being applied; `undefined`
@@ -547,6 +570,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     flushProgress,
     cancelOpens,
     releaseSurfaces,
+    dropSurfaces,
     seedLastNote,
   }
 }

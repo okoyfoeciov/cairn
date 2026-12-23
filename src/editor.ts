@@ -1058,6 +1058,15 @@ function applyDoc(v: EditorView, path: string, next: EditorState): void {
   }
 }
 
+/** Raised by `cancelOpen`: an open that began before it may not apply. */
+let openSeq = 0
+
+/** The vault is closing: a note still being read must not open in the next one,
+ *  which may have a note at the same path. */
+export function cancelOpen(): void {
+  ++openSeq
+}
+
 /**
  * spec-03 §3's public API.  A note switch flushes FIRST and is ABORTED on a
  * rejection (§9.2) — the buffer is never dropped to open something else.
@@ -1071,6 +1080,7 @@ export async function openNote(path: string): Promise<OpenResult> {
   if (!v) return { ok: false, path, err: fail('io', 'editor not mounted') }
   if (!t) return { ok: false, path, err: fail('io', 'editor transport not configured') }
 
+  const seq = openSeq
   cancelTimers()
   rememberCursor()
   // F83: a Properties field being typed is not in the doc — commit it into
@@ -1105,6 +1115,8 @@ export async function openNote(path: string): Promise<OpenResult> {
       return { ok: false, path, err: lastError ?? fail('conflict', 'the note was not saved') }
     }
   }
+
+  if (seq !== openSeq) return { ok: false, path, err: fail('io', 'the vault of ' + path + ' was closed') }
 
   let next: EditorState
   try {

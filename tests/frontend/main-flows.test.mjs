@@ -99,10 +99,11 @@ test('a vanished row detaches the open note only when it IS the open note', asyn
 })
 
 test('a refused open puts the tree\'s active row back on the note that is open', async () => {
-  const { calls, got } = await bootMain({
+  const { calls, got, apply } = await bootMain({
     './editor:currentPath': () => 'X.md',
     './editor:openNote': (a) => Promise.resolve({ ok: false, path: a[0], err: { kind: 'notUtf8', path: a[0] } }),
   })
+  await apply(vaultInfo())
   await quietly(async () => { got.treeHost.openNote('P.md'); await drain() })
   assert.deepEqual(calls.argsOf('openNote'), [['P.md']])
   assert.deepEqual(calls.argsOf('setActivePath').at(-1), ['X.md'], 'nothing resynced the tree after the refused open')
@@ -456,11 +457,12 @@ test('a note replaces a reader that is up without a path: a book still loading, 
     ['hidden, no path', { path: null, visible: false }],
   ]) {
     const f = fakeReader({ ...st })
-    const { got: g } = await bootMain({
+    const { got: g, apply } = await bootMain({
       './reader:mountReader': () => f.reader,
       './memoir:mountMemoir': () => new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : () => false) }),
       './editor:openNote': (a) => Promise.resolve({ ok: true, path: a[0] }),
     }, { pane: true })
+    await apply(vaultInfo())
     g.treeHost.openNote('N.md')
     await drain()
     got[label] = f.closes()
@@ -482,11 +484,12 @@ test('a note whose read ends after a book was clicked: a book still loading keep
       return Promise.resolve(true)
     })
     let release
-    const { got: g } = await bootMain({
+    const { got: g, apply } = await bootMain({
       './reader:mountReader': () => f.reader,
       './memoir:mountMemoir': () => new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : () => false) }),
       './editor:openNote': (a) => new Promise((r) => { release = () => r({ ok: true, path: a[0] }) }),
     }, { pane: true })
+    await apply(vaultInfo())
     g.treeHost.openNote('N.md')
     await drain()
     g.treeHost.openNote('B.epub')
@@ -589,7 +592,8 @@ async function bootPreview(extra = {}, preview = fakePreview()) {
 
 test('E112 — a path that is neither a note nor a book opens in the preview and never reaches the editor', async () => {
   for (const path of ['pics/photo.png', 'LICENSE', 'a/notes.txt', 'Doc.mdx', 'x.md.bak', 'Shout.PDF']) {
-    const { calls, got, preview, tabs } = await bootPreview()
+    const { calls, got, preview, tabs, apply } = await bootPreview()
+    await apply(vaultInfo())
     got.treeHost.openNote(path)
     await drain()
     assert.equal(calls.countOf('openNote'), 0, `${path} reached the editor`)
@@ -601,7 +605,8 @@ test('E112 — a path that is neither a note nor a book opens in the preview and
   }
   // A note, in either case, still goes to the editor and never to the preview.
   for (const path of ['N.md', 'Shout.MD']) {
-    const { calls, got, preview } = await bootPreview()
+    const { calls, got, preview, apply } = await bootPreview()
+    await apply(vaultInfo())
     got.treeHost.openNote(path)
     await drain()
     assert.deepEqual(calls.argsOf('openNote'), [[path]])
@@ -623,10 +628,11 @@ test('E112 — a search hit or a restore routes through the same gate', async ()
 })
 
 test('E112 — a preview whose read fails keeps the current note and its row', async () => {
-  const { calls, got, preview } = await bootPreview(
+  const { calls, got, preview, apply } = await bootPreview(
     { './editor:currentPath': () => 'X.md' },
     fakePreview(() => Promise.resolve(false)),
   )
+  await apply(vaultInfo())
   got.treeHost.openNote('pics/a.png')
   await drain()
   assert.ok(preview.has('open pics/a.png'))
@@ -636,7 +642,8 @@ test('E112 — a preview whose read fails keeps the current note and its row', a
 
 test('E112 — a note, a book and Memoir each take the pane back from the preview', async () => {
   {
-    const { got, preview } = await bootPreview()
+    const { got, preview, apply } = await bootPreview()
+    await apply(vaultInfo())
     got.treeHost.openNote('pics/a.png')
     await drain()
     got.treeHost.openNote('N.md')
@@ -645,7 +652,8 @@ test('E112 — a note, a book and Memoir each take the pane back from the previe
     assert.equal(preview.log.at(-1), 'close', 'the note opened under a preview that stayed up')
   }
   {
-    const { got, preview, reader } = await bootPreview()
+    const { got, preview, reader, apply } = await bootPreview()
+    await apply(vaultInfo())
     got.treeHost.openNote('pics/a.png')
     await drain()
     got.treeHost.openNote('B.epub')
@@ -714,11 +722,12 @@ test('E112 — with no row to host it, an attachment\'s rename falls back to a "
 })
 
 test('E112 — a renamed or moved attachment, or its folder, keeps the preview on it', async () => {
-  const { got, preview, tabs, calls } = await bootPreview({
+  const { got, preview, tabs, calls, apply } = await bootPreview({
     './ipc:renameEntry': (a) => Promise.resolve({ path: a[0].replace(/[^/]*$/, a[1]), epoch: 2 }),
     './ipc:moveEntry': (a) => Promise.resolve({ path: a[1] + '/' + baseOf(a[0]), epoch: 2 }),
     'tree:beginRename': () => ({ closed: false }),
   })
+  await apply(vaultInfo())
   got.treeHost.openNote('pics/a.png')
   await drain()
 
@@ -742,10 +751,11 @@ test('E112 — a renamed or moved attachment, or its folder, keeps the preview o
 
 test('E112 — deleting the previewed file, or its folder, closes the preview and empties the tab', async () => {
   for (const [target, isDir] of [['pics/a.png', false], ['pics', true]]) {
-    const { got, preview, tabs, calls } = await bootPreview({
+    const { got, preview, tabs, calls, apply } = await bootPreview({
       './modal:openModal': () => Promise.resolve('delete'),
       './ipc:deleteEntry': () => Promise.resolve({ epoch: 2 }),
     })
+    await apply(vaultInfo())
     got.treeHost.openNote('pics/a.png')
     await drain()
     calls.clear()
@@ -757,10 +767,11 @@ test('E112 — deleting the previewed file, or its folder, closes the preview an
     assert.deepEqual(calls.argsOf('patchUi').filter((a) => 'lastNote' in a[0]).at(-1), [{ lastNote: null }])
   }
   // Another file's delete leaves it alone.
-  const { got, preview } = await bootPreview({
+  const { got, preview, apply } = await bootPreview({
     './modal:openModal': () => Promise.resolve('delete'),
     './ipc:deleteEntry': () => Promise.resolve({ epoch: 2 }),
   })
+  await apply(vaultInfo())
   got.treeHost.openNote('pics/a.png')
   await drain()
   got.treeHost.onDeleteRequest('pics/ab.png', false)
@@ -801,7 +812,8 @@ test('E108 — deleting the open book, or its folder, closes the reader, empties
 })
 
 test('E112 — the previewed file vanishing from the tree marks it lost, and nothing else does', async () => {
-  const { got, preview, calls } = await bootPreview()
+  const { got, preview, calls, apply } = await bootPreview()
+  await apply(vaultInfo())
   got.treeHost.openNote('pics/a.png')
   await drain()
   calls.clear()
@@ -815,9 +827,10 @@ test('E112 — the previewed file vanishing from the tree marks it lost, and not
 
 test('E112 — a vault switch resets the preview', async () => {
   let barDeps = null
-  const { preview, got } = await bootPreview({
+  const { preview, got, apply } = await bootPreview({
     './vaultbar:createVaultBar': (a) => { barDeps = a[0]; return new Proxy({}, { get: () => () => undefined }) },
   })
+  await apply(vaultInfo())
   got.treeHost.openNote('pics/a.png')
   await drain()
   await barDeps.releaseVault('switch')
@@ -1470,10 +1483,118 @@ test('releaseVault: the note, the journal, the reading position, then state.json
   progress('A.epub', { chapter: 1 })
   calls.clear()
   await release()
-  const steps = ['flushNow', 'memoir.flush', 'memoir.reset', 'reader.flushProgress', 'patchUi', 'reader.reset', 'flushUi', 'showEmpty']
+  const drop = ['memoir.reset', 'reader.flushProgress', 'patchUi', 'reader.reset']
+  const steps = ['flushNow', 'memoir.flush', ...drop, 'flushUi', ...drop, 'showEmpty']
   assert.deepEqual(calls.order(...steps).slice(0, steps.length), steps)
   assert.deepEqual(calls.argsOf('patchUi')[0], [{ bookmarks: { 'A.epub': { chapter: 1 }, 'B.epub': { chapter: 3 } } }],
     'the vault was closed without the position in its open book, or without those in its others')
+})
+
+/** Vault A with every surface of the pane held by `st`.  Each drops a read that was
+ *  cancelled or reset under it, as the real ones do; a read lands when the test
+ *  calls the function it left in `reads`. */
+async function bootDocuments() {
+  const st = { note: null, book: null, file: null, journal: false }
+  const reads = []
+  const read = () => new Promise((r) => { reads.push(r) })
+  let release
+  let progress
+  let wait = null
+  let flush = null
+  const slot = (key) => {
+    let seq = 0
+    const drop = () => {
+      ++seq
+      if (key === 'book' && st.book !== null) progress(st.book, { chapter: 9 })
+      st[key] = null
+    }
+    return {
+      path: () => st[key], visible: () => st[key] !== null, close: drop, reset: drop, cancelOpen: () => { ++seq },
+      open: async (path) => {
+        const mine = ++seq
+        await read()
+        if (mine !== seq) return false
+        st[key] = path
+        return true
+      },
+    }
+  }
+  const surface = (impl) => new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : impl[p] ?? (() => undefined)) })
+  const [note, book, file] = ['note', 'book', 'file'].map(slot)
+  const booted = await bootPreview({
+    './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return surface({}) },
+    './reader:mountReader': (a) => { progress = a[1].onProgress; return surface(book) },
+    './memoir:mountMemoir': () => surface({
+      visible: () => st.journal, show: () => { st.journal = true }, hide: () => { st.journal = false },
+      reset: () => { st.journal = false }, flush: () => flush ?? Promise.resolve(), isDirty: () => false,
+    }),
+    './editor:currentPath': () => st.note,
+    './editor:cancelOpen': note.cancelOpen,
+    './editor:showEmpty': () => { st.note = null; booted.got.hooks.onEmpty() },
+    './editor:openNote': async (a) => {
+      if (!await note.open(a[0])) return { ok: false, path: a[0], err: { kind: 'io' } }
+      booted.got.hooks.onPathChanged(a[0])
+      return { ok: true, path: a[0] }
+    },
+    './editor:flushNow': () => flush ?? Promise.resolve(),
+    './state:flushUi': () => wait ?? Promise.resolve(),
+  }, { preview: surface(file) })
+  await booted.apply(vaultInfo({ root: '/tmp/A' }))
+  return {
+    ...booted, st, reads,
+    release: () => release('switch'),
+    holdStateWrite: () => { let go; wait = new Promise((r) => { go = r }); return () => { wait = null; go() } },
+    /** The note's writes and the journal's. */
+    holdWrites: () => { let go; flush = new Promise((r) => { go = r }); return () => { flush = null; go() } },
+  }
+}
+
+test('releaseVault: a document clicked at any moment of a switch never opens in the next vault', async () => {
+  const MOMENTS = ['before the switch', 'while state.json is written', 'then, behind a slow write', 'before the next vault is open']
+  const DOCS = [['a note', 'X.md'], ['a book', 'Book.epub'], ['a file', 'pic.png'], ['the journal', null], ['a note, from the journal', 'X.md']]
+  for (const [doc, path] of DOCS) {
+    for (const moment of MOMENTS) {
+      for (const lands of ['at once', 'after the switch']) {
+        const leg = `${doc}, clicked ${moment}, read ${lands}`
+        const { calls, got, apply, st, reads, tabs, release, holdStateWrite, holdWrites } = await bootDocuments()
+        const readAll = async () => { reads.splice(0).forEach((r) => r()); await drain() }
+        const journal = async () => { got.chromeDeps.selectTab('memoir'); await drain() }
+        let textWritten = () => {}
+        const click = async () => {
+          if (doc === 'a note, from the journal') await journal()
+          if (moment === MOMENTS[2]) textWritten = holdWrites()
+          if (path === null) await journal()
+          else got.treeHost.openNote(path)
+          await drain()
+          if (lands === 'at once') await readAll()
+        }
+        await quietly(async () => {
+          const stateWritten = holdStateWrite()
+          if (moment === MOMENTS[0]) await click()
+          const released = release()
+          await drain()
+          if (moment === MOMENTS[1] || moment === MOMENTS[2]) await click()
+          stateWritten()
+          await released
+          if (moment === MOMENTS[3]) await click()
+          calls.clear()
+          await apply(vaultInfo({ root: '/tmp/B', name: 'B' }))
+          textWritten()
+          await drain()
+          await readAll()
+          assert.deepEqual(st, { note: null, book: null, file: null, journal: false }, leg)
+          assert.equal(tabs.st.path, null, leg)
+
+          got.treeHost.openNote('b.md')
+          await drain()
+          await readAll()
+          assert.equal(st.note, 'b.md', `${leg}: the new vault opens nothing any more`)
+        })
+        assert.deepEqual(calls.argsOf('patchUi').filter((a) => 'bookmarks' in a[0]), [],
+          `${leg}: the position in a book of A was saved in B`)
+      }
+    }
+  }
 })
 
 test('a quit and a reload save the position in the open book with the state they wait for', async () => {
