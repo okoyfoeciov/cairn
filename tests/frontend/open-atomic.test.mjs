@@ -14,13 +14,8 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
+import { join } from 'node:path'
+import { ROOT, buildBundle } from './_bundle.mjs'
 
 /** @type {any} */ let ED
 
@@ -84,13 +79,6 @@ const TOTP_SHIM = `
 `
 
 before(async () => {
-  const esbuild = await import(
-    pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href
-  )
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-oa-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-
   const shimPlugin = {
     name: 'open-atomic-shims',
     setup(build) {
@@ -121,24 +109,7 @@ before(async () => {
     },
   }
 
-  await esbuild.build({
-    stdin: {
-      contents: 'export * from ' + JSON.stringify(join(ROOT, 'src', 'editor.ts')) + '\n',
-      resolveDir: ROOT,
-      sourcefile: 'open-atomic-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['import', 'default'],
-    target: 'es2021',
-    absWorkingDir: ROOT,
-    plugins: [shimPlugin],
-    logLevel: 'silent',
-  })
+  const bundle = await buildBundle("export * from './src/editor.ts'", { plugins: [shimPlugin] })
 
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
@@ -164,7 +135,7 @@ before(async () => {
     fire: (t) => listeners.get('doc:' + t)?.(),
   }
 
-  ED = await import(pathToFileURL(out).href)
+  ED = await import(bundle)
 })
 
 function makeIpc(files) {

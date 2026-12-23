@@ -18,48 +18,16 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
+import { importBundle } from './_bundle.mjs'
 
 /** @type {any} */ let LP
 /** @type {any} */ let CM
 
 before(async () => {
-  const esbuild = await import(pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href)
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-lp-'))
-  // Same guard tree.test.mjs and search.test.mjs use: registered on the
-  // dir the moment it exists, BEFORE the bundle step, so a throw out of
-  // esbuild or a failing assertion still takes the fixture with it.
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-  await esbuild.build({
-    // stdin with `resolveDir: ROOT`, not a temp entry file: bare specifiers
-    // like '@codemirror/state' must resolve against the REPO's node_modules,
-    // and a file under os.tmpdir() has no node_modules above it.
-    stdin: {
-      contents:
-        "export * from " + JSON.stringify(join(ROOT, 'src', 'livepreview.ts')) + "\n" +
-        "export { EditorState, EditorSelection, Text } from '@codemirror/state'\n",
-      resolveDir: ROOT,
-      sourcefile: 'livepreview-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['import', 'default'],
-    target: 'es2021',
-    absWorkingDir: ROOT,
-    logLevel: 'silent',
-  })
-  LP = await import(pathToFileURL(out).href)
+  LP = await importBundle(`
+    export * from './src/livepreview.ts'
+    export { EditorState, EditorSelection, Text } from '@codemirror/state'
+  `)
   CM = LP
 })
 

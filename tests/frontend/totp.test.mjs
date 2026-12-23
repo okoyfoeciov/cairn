@@ -16,36 +16,12 @@
 
 import { strict as assert } from 'node:assert'
 import { test, before } from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
+import { importBundle } from './_bundle.mjs'
 
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
-
-/* The module is TypeScript, so it is bundled with the SAME esbuild the app
-   ships with (CONTRACT §6.3 pins the version) and imported from tmp — the
-   established harness in `tables.test.mjs` and `livepreview.test.mjs`. */
 /** @type {any} */ let M
 
 before(async () => {
-  const esbuild = await import(pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href)
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-totp-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-  await esbuild.build({
-    stdin: {
-      contents: 'export * from ' + JSON.stringify(join(ROOT, 'src', 'totp.ts')) + '\n',
-      resolveDir: ROOT,
-      sourcefile: 'totp-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out, bundle: true, format: 'esm', platform: 'neutral',
-    mainFields: ['module', 'main'], conditions: ['import', 'default'],
-    target: 'es2021', absWorkingDir: ROOT, logLevel: 'silent',
-  })
-  M = await import(pathToFileURL(out).href)
+  M = await importBundle("export * from './src/totp.ts'")
 })
 
 /** RFC 6238 Appendix B: the seed is the ASCII "12345678901234567890". */

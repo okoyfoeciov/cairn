@@ -41,14 +41,11 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ROOT, buildBundle } from './_bundle.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
 
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
 const read = (p) => readFileSync(join(ROOT, p), 'utf8')
 /** Source with comments removed.  Every grep-shaped row below runs on this:
  *  these files DOCUMENT the rules they obey ("Never `innerHTML`", "no overflow
@@ -158,16 +155,6 @@ const VIEW_SHIM = `
 `
 
 before(async () => {
-  const esbuild = await import(
-    pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href
-  )
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-modal-'))
-  // Same guard tree.test.mjs and search.test.mjs use: registered on the
-  // dir the moment it exists, BEFORE the bundle step, so a throw out of
-  // esbuild or a failing assertion still takes the fixture with it.
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-
   const shimPlugin = {
     name: 'view-shim',
     setup(build) {
@@ -183,26 +170,10 @@ before(async () => {
     },
   }
 
-  await esbuild.build({
-    stdin: {
-      contents:
-        'export * from ' + JSON.stringify(join(ROOT, 'src', 'modal.ts')) + '\n' +
-        'export * as ED from ' + JSON.stringify(join(ROOT, 'src', 'editor.ts')) + '\n',
-      resolveDir: ROOT,
-      sourcefile: 'modal-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['import', 'default'],
-    target: 'es2021',
-    absWorkingDir: ROOT,
-    plugins: [shimPlugin],
-    logLevel: 'silent',
-  })
+  const bundle = await buildBundle(`
+    export * from './src/modal.ts'
+    export * as ED from './src/editor.ts'
+  `, { plugins: [shimPlugin] })
 
   // `@codemirror/view` sniffs the browser at MODULE SCOPE, before any of our
   // code runs, so these must exist before the import rather than before the
@@ -223,7 +194,7 @@ before(async () => {
   }
   globalThis.document = makeDocument()
 
-  M = await import(pathToFileURL(out).href)
+  M = await import(bundle)
 })
 
 /** A fresh document for a row that inspects the body, keeping the ONE modal

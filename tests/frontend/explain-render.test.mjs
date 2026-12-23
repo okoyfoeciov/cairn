@@ -19,35 +19,17 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-import * as esbuild from 'esbuild'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ROOT, importBundle } from './_bundle.mjs'
 import { installGlobals, AElement, AText, ADocument } from './_minidom.mjs'
 
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
 const SRC = join(ROOT, 'src', 'explain-render.ts')
 
 /** @type {any} */ let X
 
 before(async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-exr-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-  await esbuild.build({
-    stdin: {
-      contents: 'export * as X from ' + JSON.stringify(SRC) + '\n',
-      resolveDir: ROOT,
-      sourcefile: 'explain-render-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out, bundle: true, format: 'esm', platform: 'neutral',
-    mainFields: ['module', 'main'], conditions: ['import', 'default'],
-    target: 'es2021', absWorkingDir: ROOT, logLevel: 'silent',
-  })
-  X = (await import(pathToFileURL(out).href)).X
+  X = await importBundle("export * from './src/explain-render.ts'")
 
   installGlobals()
   Object.defineProperty(AElement.prototype, 'className', {

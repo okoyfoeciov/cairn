@@ -13,34 +13,18 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { mock } from 'node:test'
-import * as esbuild from 'esbuild'
+import { ROOT, importBundle } from './_bundle.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
 import { zip } from './_epub-fixture.mjs'
 
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
 const read = (p) => readFileSync(join(ROOT, p), 'utf8')
 
 /** @type {any} */ let P
 /** @type {any} */ let IPC
-
-async function bundle(entry, name) {
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-preview-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, name + '.mjs')
-  await esbuild.build({
-    stdin: { contents: 'export * from ' + JSON.stringify(join(ROOT, 'src', entry)) + '\n', resolveDir: ROOT, sourcefile: name + '-entry.ts', loader: 'ts' },
-    outfile: out, bundle: true, format: 'esm', platform: 'neutral',
-    mainFields: ['module', 'main'], conditions: ['import', 'default'],
-    target: 'es2021', absWorkingDir: ROOT, logLevel: 'silent',
-  })
-  return import(pathToFileURL(out).href)
-}
 
 /** Every createObjectURL/revokeObjectURL, and the Blob each URL was made of. */
 const urls = { made: [], revoked: [], blobs: new Map() }
@@ -50,8 +34,8 @@ const mediaLog = []
 let decodeImpl = () => Promise.resolve()
 
 before(async () => {
-  P = await bundle('preview.ts', 'preview')
-  IPC = await bundle('ipc.ts', 'ipc')
+  P = await importBundle("export * from './src/preview.ts'")
+  IPC = await importBundle("export * from './src/ipc.ts'")
 
   installGlobals()
   AElement.prototype.removeAttribute ??= function removeAttribute(k) { this.attrs.delete(k) }

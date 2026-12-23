@@ -34,13 +34,9 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
+import { ROOT, buildBundle } from './_bundle.mjs'
 
 const IDLE_MS = 800    // §7.2
 const MAX_MS = 5000    // §7.2
@@ -93,16 +89,6 @@ const VIEW_SHIM = `
 `
 
 before(async () => {
-  const esbuild = await import(
-    pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href
-  )
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-ed-'))
-  // Same guard tree.test.mjs and search.test.mjs use: registered on the
-  // dir the moment it exists, BEFORE the bundle step, so a throw out of
-  // esbuild or a failing assertion still takes the fixture with it.
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-
   const shimPlugin = {
     name: 'view-shim',
     setup(build) {
@@ -122,34 +108,19 @@ before(async () => {
     },
   }
 
-  await esbuild.build({
-    stdin: {
-      /* Plus ONE re-export from the same bundle: §7.1's Tab bindings are reached
-         through CM6's own public `runScopeHandlers`, which resolves a key event
-         against the `keymap` FACET. A facet is identified by object identity, so
-         it has to be the bundle's copy of `@codemirror/view` and not a second
-         import in this file — that one would carry a different `keymap` facet
-         and find no bindings at all. This is a harness re-export, not a
-         test-only door in `src/editor.ts`: nothing is added to the shipped
-         module and the commands are still reached only through the real
-         keymap. */
-      contents: 'export * from ' + JSON.stringify(join(ROOT, 'src', 'editor.ts')) + '\n'
-        + "export { runScopeHandlers } from '@codemirror/view'\n",
-      resolveDir: ROOT,
-      sourcefile: 'editor-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['import', 'default'],
-    target: 'es2021',
-    absWorkingDir: ROOT,
-    plugins: [shimPlugin],
-    logLevel: 'silent',
-  })
+  /* Plus ONE re-export from the same bundle: §7.1's Tab bindings are reached
+     through CM6's own public `runScopeHandlers`, which resolves a key event
+     against the `keymap` FACET. A facet is identified by object identity, so
+     it has to be the bundle's copy of `@codemirror/view` and not a second
+     import in this file — that one would carry a different `keymap` facet
+     and find no bindings at all. This is a harness re-export, not a
+     test-only door in `src/editor.ts`: nothing is added to the shipped
+     module and the commands are still reached only through the real
+     keymap. */
+  const bundle = await buildBundle(`
+    export * from './src/editor.ts'
+    export { runScopeHandlers } from '@codemirror/view'
+  `, { plugins: [shimPlugin] })
 
   // `mountEditor` touches `window` and `document` and nothing further into either.
   const listeners = new Map()
@@ -165,7 +136,7 @@ before(async () => {
     fire: (t) => listeners.get('doc:' + t)?.(),
   }
 
-  ED = await import(pathToFileURL(out).href)
+  ED = await import(bundle)
 })
 
 /* =========================================================================

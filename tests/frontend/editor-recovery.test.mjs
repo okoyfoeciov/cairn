@@ -19,14 +19,10 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { ROOT, buildBundle } from './_bundle.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
 
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
 const IDLE_MS = 800
 
 /** @type {any} */ let M
@@ -84,12 +80,6 @@ const VIEW_SHIM = `
 `
 
 before(async () => {
-  const esbuild = await import(
-    pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href
-  )
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-recovery-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
   const shimPlugin = {
     name: 'view-shim',
     setup(build) {
@@ -102,17 +92,10 @@ before(async () => {
       }))
     },
   }
-  await esbuild.build({
-    stdin: {
-      contents:
-        'export * from ' + JSON.stringify(join(ROOT, 'src', 'modal.ts')) + '\n' +
-        'export * as ED from ' + JSON.stringify(join(ROOT, 'src', 'editor.ts')) + '\n',
-      resolveDir: ROOT, sourcefile: 'recovery-test-entry.ts', loader: 'ts',
-    },
-    outfile: out, bundle: true, format: 'esm', platform: 'neutral',
-    mainFields: ['module', 'main'], conditions: ['import', 'default'], target: 'es2021',
-    absWorkingDir: ROOT, plugins: [shimPlugin], logLevel: 'silent',
-  })
+  const bundle = await buildBundle(`
+    export * from './src/modal.ts'
+    export * as ED from './src/editor.ts'
+  `, { plugins: [shimPlugin] })
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
     value: {
@@ -123,7 +106,7 @@ before(async () => {
   })
   globalThis.window = { __PIXELTEST__: true, addEventListener() {} }
   globalThis.document = makeDocument()
-  M = await import(pathToFileURL(out).href)
+  M = await import(bundle)
   ED = M.ED
 })
 

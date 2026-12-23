@@ -25,15 +25,8 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-
+import { importBundle } from './_bundle.mjs'
 import { ADocument, AElement } from './_minidom.mjs'
-
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
 
 /** @type {any} */ let S
 /** @type {any} */ let LP
@@ -45,33 +38,13 @@ const unhandled = []
 process.on('unhandledRejection', (reason) => { unhandled.push(reason) })
 
 before(async () => {
-  const esbuild = await import(pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href)
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-secrets-writers-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-  await esbuild.build({
-    stdin: {
-      contents:
-        "export * as S from " + JSON.stringify(join(ROOT, 'src', 'secrets.ts')) + "\n" +
-        "export * as LP from " + JSON.stringify(join(ROOT, 'src', 'livepreview.ts')) + "\n" +
-        "export { EditorState } from '@codemirror/state'\n",
-      resolveDir: ROOT,
-      sourcefile: 'secrets-writers-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['import', 'default'],
-    target: 'es2021',
-    absWorkingDir: ROOT,
-    logLevel: 'silent',
-  })
   // Import BEFORE the DOM globals exist: CM6's browser sniffing runs at module
   // evaluation and expects a real `document` when one is defined.
-  const mod = await import(pathToFileURL(out).href)
+  const mod = await importBundle(`
+    export * as S from './src/secrets.ts'
+    export * as LP from './src/livepreview.ts'
+    export { EditorState } from '@codemirror/state'
+  `)
   S = mod.S
   LP = mod.LP
   CM = mod

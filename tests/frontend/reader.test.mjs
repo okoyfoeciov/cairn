@@ -11,41 +11,14 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-import * as esbuild from 'esbuild'
+import { importBundle } from './_bundle.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
 import { fixture, zip, CONTAINER } from './_epub-fixture.mjs'
-
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
 
 /** @type {any} */ let R
 
 before(async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-reader-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-  await esbuild.build({
-    stdin: {
-      contents: 'export * as R from ' + JSON.stringify(join(ROOT, 'src', 'reader.ts')) + '\n',
-      resolveDir: ROOT,
-      sourcefile: 'reader-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['import', 'default'],
-    target: 'es2021',
-    absWorkingDir: ROOT,
-    logLevel: 'silent',
-  })
-  R = (await import(pathToFileURL(out).href)).R
+  R = await importBundle("export * from './src/reader.ts'")
 
   installGlobals()
   // `_minidom.mjs` covers tree/search; the reader uses the browser spellings

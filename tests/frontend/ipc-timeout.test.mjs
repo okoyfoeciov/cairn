@@ -11,33 +11,12 @@
 
 import { test, before, mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
+import { importBundle } from './_bundle.mjs'
 
 /** @type {any} */ let IPC
 
 before(async () => {
-  const esbuild = await import(pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href)
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-ipc-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-  await esbuild.build({
-    stdin: {
-      contents: 'export * from ' + JSON.stringify(join(ROOT, 'src', 'ipc.ts')) + '\n',
-      resolveDir: ROOT,
-      sourcefile: 'ipc-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out, bundle: true, format: 'esm', platform: 'neutral',
-    mainFields: ['module', 'main'], conditions: ['import', 'default'],
-    target: 'es2021', absWorkingDir: ROOT, logLevel: 'silent',
-  })
-  IPC = await import(pathToFileURL(out).href)
+  IPC = await importBundle("export * from './src/ipc.ts'")
 })
 
 test('F91: write_note waits past the 30 s timeout; other commands reject', async () => {

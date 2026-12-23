@@ -11,34 +11,16 @@
 
 import { strict as assert } from 'node:assert'
 import { test, before } from 'node:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { ROOT, importBundle } from './_bundle.mjs'
 
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
 const SRC = join(ROOT, 'src', 'bookpick.ts')
 
 /** @type {any} */ let M
 
 before(async () => {
-  const esbuild = await import(pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href)
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-bookpick-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-  await esbuild.build({
-    stdin: {
-      contents: 'export * from ' + JSON.stringify(SRC) + '\n',
-      resolveDir: ROOT,
-      sourcefile: 'bookpick-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out, bundle: true, format: 'esm', platform: 'neutral',
-    mainFields: ['module', 'main'], conditions: ['import', 'default'],
-    target: 'es2021', absWorkingDir: ROOT, logLevel: 'silent',
-  })
-  M = await import(pathToFileURL(out).href)
+  M = await importBundle("export * from './src/bookpick.ts'")
 })
 
 /** comart content.js:100, verbatim. */

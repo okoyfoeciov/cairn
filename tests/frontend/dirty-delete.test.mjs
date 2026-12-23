@@ -46,15 +46,9 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-
+import { join } from 'node:path'
+import { ROOT, importBundle } from './_bundle.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
-
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
 
 /** @type {any} */ let M   // src/modal.ts
 /** @type {any} */ let ED  // src/editor.ts
@@ -162,16 +156,6 @@ const VIEW_SHIM = `
 
 before(async () => {
   installDom()
-  const esbuild = await import(
-    pathToFileURL(join(ROOT, 'node_modules', 'esbuild', 'lib', 'main.js')).href
-  )
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-dd-'))
-  // Same guard tree.test.mjs and search.test.mjs use: registered on the
-  // dir the moment it exists, BEFORE the bundle step, so a throw out of
-  // esbuild or a failing assertion still takes the fixture with it.
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-
   const shimPlugin = {
     name: 'view-shim',
     setup(build) {
@@ -192,28 +176,10 @@ before(async () => {
   // bundles would give the guard a different `openSpec` than the one the
   // one-modal-at-a-time assertions read, and every such assertion would pass
   // for the wrong reason.
-  await esbuild.build({
-    stdin: {
-      contents:
-        'export * as ED from ' + JSON.stringify(join(ROOT, 'src', 'editor.ts')) + '\n' +
-        'export * as M from ' + JSON.stringify(join(ROOT, 'src', 'modal.ts')) + '\n',
-      resolveDir: ROOT,
-      sourcefile: 'dirty-delete-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['import', 'default'],
-    target: 'es2021',
-    absWorkingDir: ROOT,
-    plugins: [shimPlugin],
-    logLevel: 'silent',
-  })
-
-  const mod = await import(pathToFileURL(out).href)
+  const mod = await importBundle(`
+    export * as ED from './src/editor.ts'
+    export * as M from './src/modal.ts'
+  `, { plugins: [shimPlugin] })
   ED = mod.ED
   M = mod.M
 })

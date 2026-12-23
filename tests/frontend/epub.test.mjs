@@ -10,40 +10,13 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
-import * as esbuild from 'esbuild'
+import { importBundle } from './_bundle.mjs'
 import { CONTAINER, CH1, CH2, NAV, OPF, fixture, zip } from './_epub-fixture.mjs'
-
-const HERE = fileURLToPath(new URL('.', import.meta.url))
-const ROOT = resolve(HERE, '..', '..')
 
 /** @type {any} */ let E
 
 before(async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cairn-epub-'))
-  process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch {} })
-  const out = join(dir, 'bundle.mjs')
-  await esbuild.build({
-    stdin: {
-      contents: 'export * as E from ' + JSON.stringify(join(ROOT, 'src', 'epub.ts')) + '\n',
-      resolveDir: ROOT,
-      sourcefile: 'epub-test-entry.ts',
-      loader: 'ts',
-    },
-    outfile: out,
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    mainFields: ['module', 'main'],
-    conditions: ['import', 'default'],
-    target: 'es2021',
-    absWorkingDir: ROOT,
-    logLevel: 'silent',
-  })
-  E = (await import(pathToFileURL(out).href)).E
+  E = await importBundle("export * from './src/epub.ts'")
 })
 
 test('openEpub: metadata, spine order and EPUB3 nav', async () => {
