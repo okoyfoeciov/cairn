@@ -22,7 +22,9 @@
  *   2. The vault is applied from `nc://vault-opened` and from NOWHERE ELSE,
  *      even though `open_vault` and `rescan_all` also RETURN the `VaultInfo`.
  *      Both emit the event on success, so one application point means a startup
- *      open, a user switch and a refresh all land on the same code.
+ *      open, a user switch and a refresh all land on the same code.  The answer to
+ *      `current_vault` at boot stands in for an event sent before this page
+ *      listened, and only for that one.
  *   3. §4.3's six steps run in `releaseVault` in the printed order, and step 1
  *      REJECTING ABORTS THE SWITCH.  Never resolve on a failed flush: the
  *      buffer is the user's text and the outgoing vault is where it belongs.
@@ -114,6 +116,7 @@ import type { DraftBody, DraftKind, HeldDraft } from './draft'
 import { mountSearch, type SearchPanel } from './search'
 import {
   isLost,
+  isSwitching,
   lostRoot,
   reportError,
   sameVault,
@@ -165,24 +168,40 @@ const { rowMenu, newNoteIn, renameFlow, moveFlow, deleteTargets, deleteSubject, 
 /** §3.5: FULL REBUILD, ALWAYS.  There is no delta path and there must not be
  *  one — the blob crosses the IPC once and the frontend re-flattens.
  *
- *  A reply that lands after a vault switch belongs to the closed vault and is
- *  dropped. */
-async function refreshTree(): Promise<void> {
+ *  FALSE when no tree was drawn: it could not be read, or the vault was switched
+ *  meanwhile and the reply belongs to the closed one. */
+async function drawTree(): Promise<boolean> {
   const same = sameVault()
   try {
     const snapshot = await treeSnapshot()
-    if (!same()) return
+    if (!same()) return false
+    // With no vault open yet, this is one more tree of the closed one.
+    const ofOpenVault = vaultRoot() !== null
+    // The next vault may have a row of the same name as a secret note of the last.
+    if (ofOpenVault && isSwitching()) tree.setSecrets([])
     tree.applySnapshot(snapshot)
-    // With no vault open yet, that was one more tree of the closed one.
-    if (vaultRoot() !== null) switchEnded()
-    // Command 25, same refresh: the secret rows' mark.  A rel the blob does
-    // not hold falls out in `setSecrets` and reconciles on the next refresh.
-    const secrets = await secretNotes()
-    if (!same()) return
-    tree.setSecrets(secrets)
+    if (ofOpenVault) switchEnded()
+    return true
   } catch (err) {
     reportError(err, 'tree-snapshot')
+    return false
   }
+}
+
+/** Command 25: the secret rows' mark, for a tree that is drawn.  A rel the blob
+ *  does not hold falls out in `setSecrets` and reconciles on the next refresh. */
+async function markSecrets(): Promise<void> {
+  const same = sameVault()
+  try {
+    const secrets = await secretNotes()
+    if (same()) tree.setSecrets(secrets)
+  } catch (err) {
+    reportError(err, 'secret-notes')
+  }
+}
+
+async function refreshTree(): Promise<void> {
+  if (await drawTree()) await markSecrets()
 }
 
 /* §0.38 E85 — WHAT A CLICKED LINK DOES.  `livepreview.ts` decides WHETHER a
@@ -420,15 +439,22 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   // check of the open note marks one whose file has gone (§7.3 case 5).
   const recovered = recoverDrafts(info.root).note
   if (switched) tree.setExpanded(info.expanded)
-  await refreshTree()
+  const drawn = await drawTree()
   if (replaced()) return
   // Also for a tree that could not be read: the vault is open all the same.
   switchEnded()
   if (switched) tree.setScrollTop(info.scrollTop)
 
   // A recovered note IS the open one; `lastNote` may name an older one.
-  if (!recovered && info.lastNote !== null && !noteTab.holds(info.lastNote)) {
-    await openNoteAt(info.lastNote)
+  const opening = !recovered && info.lastNote !== null && !noteTab.holds(info.lastNote)
+    ? openNoteAt(info.lastNote)
+    : null
+  // The core answers one call at a time, and the marks open every note once, so
+  // they are asked for BEHIND the last note.  Nothing waits for them, and they
+  // wait for nothing: a note that cannot be read must not cost the marks.
+  if (drawn) void markSecrets()
+  if (opening !== null) {
+    await opening
     if (replaced()) return
   } else if ((recovered || cameBack || !switched) && currentNoteState() === 'vault-lost') {
     // F66: the vault is back on the same root and the note is still marked
@@ -844,7 +870,8 @@ function boot(): void {
         // while it was dead.  The text waits, read-only, behind the same bar.
         const lost = heldDrafts[0]?.root ?? null
         if (lost !== null && recoverDrafts(lost).any) chromeHandle.vaultLost(lost)
-      } else if (st.state === 'open') {
+      } else if (st.state === 'open' && vaultRoot() === null) {
+        // Else the event of this same open was faster than the answer.
         void applyVaultInfo(st.info)
       }
       // 'loading': the walk is in flight on its own thread; the shell is

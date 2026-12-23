@@ -36,6 +36,7 @@ import {
   lastNoteError,
   markDetached,
   openNote,
+  rememberCursor,
   showEmpty,
 } from './editor'
 import type { FindPanel } from './find'
@@ -322,6 +323,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
       return false
     }
     if (!here()) return false
+    rememberCursor()
     let ok = false
     try {
       ok = await reader.open(path, bookmarkOf(path))
@@ -378,6 +380,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
       return false
     }
     if (!here()) return false
+    rememberCursor()
     let ok = false
     try {
       ok = await preview.open(path)
@@ -453,6 +456,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
       return false
     }
     if (isDirty() || !here()) return false
+    rememberCursor()
     pane.classList.add('is-memoir')
     tabs().setActive('memoir')
     tree().setActivePath(null)

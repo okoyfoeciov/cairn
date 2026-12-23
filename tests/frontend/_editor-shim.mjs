@@ -19,6 +19,11 @@ import { ROOT } from './_bundle.mjs'
 const VIEW_SHIM = `
   export * from '@codemirror/view__real'
   import { EditorView as RealEditorView } from '@codemirror/view__real'
+  import { StateEffect } from '@codemirror/state'
+
+  // Going to a place needs heights.  Here it only says that it was asked for.
+  const goTo = StateEffect.define()
+  globalThis.requestAnimationFrame ??= (fn) => setTimeout(fn, 0)
 
   export class EditorView {
     constructor(config) {
@@ -26,14 +31,18 @@ const VIEW_SHIM = `
       // A test that needs the view's own DOM listeners mounts with one.
       this.dom = config.parent?.viewDom ?? { classList: { add() {}, remove() {} } }
       this.contentDOM = this.dom
-      this.scrollDOM = { scrollTop: 0, addEventListener() {} }
+      this.scrollDOM = { scrollTop: 0, clientHeight: 600, addEventListener() {} }
       this.hasFocus = false
     }
     setState(state) { this.state = state }
+    scrollSnapshot() { return goTo.of(this.scrollDOM.scrollTop) }
+    lineBlockAtHeight() { return { from: 0, top: 0 } }
+    lineBlockAt() { return { from: 0, top: 0 } }
     dispatch(...specs) {
       const startState = this.state
       const tr = startState.update(...(specs.length ? specs : [{}]))
       this.state = tr.state
+      for (const e of tr.effects) if (e.is(goTo)) this.scrollDOM.scrollTop = e.value
       const update = {
         view: this,
         state: tr.state,

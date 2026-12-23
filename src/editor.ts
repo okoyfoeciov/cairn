@@ -57,6 +57,7 @@ import { totp } from './totp'
 import { findMatches } from './find'
 import { displayName, flashBad, parentOf, sanitizeNameInput, utf8Length } from './inline-edit'
 import { isSecretText, renderSecrets } from './secrets'
+import { vaultRoot } from './session'
 /* §5.4.5.  It is TWO extensions behind one name — a `StateField` that replaces
    the frontmatter range with the Properties block, and a `transactionFilter`
    that keeps the selection out of it.  Both have to be here rather than inside
@@ -192,6 +193,20 @@ interface CursorMemo {
   anchor: number
   head: number
   scrollTop: number
+  /** The text, and CodeMirror's record of the place in it: a line, and how far it
+   *  is from the top of the pane.  `scrollTop` alone is another line each time,
+   *  because the height of what was never drawn is a guess, and every open
+   *  guesses again.  Null for a credentials note: its text is not kept, and its
+   *  viewer draws all of it, so there the number is exact. */
+  text: { doc: EditorState['doc']; place: Place } | null
+}
+
+interface Place {
+  effect: StateEffect<unknown>
+  /** The same place in numbers that can be read back: the first line in the pane,
+   *  and how much of it is above the pane. */
+  line: number
+  above: number
 }
 
 let view: EditorView | null = null
@@ -222,6 +237,10 @@ let scrollingUntil = 0
 let chain: Promise<unknown> = Promise.resolve()
 
 const cursors = new Map<string, CursorMemo>()
+/** Two vaults can have a note at the same path. */
+const cursorKey = (path: string): string => vaultRoot() + '\n' + path
+/** The place at the top of any note. */
+let top: Place | null = null
 const editable = new Compartment()
 
 /* In-note find (src/find.ts, KNOWN-ISSUES.md X-13).  The panel lives outside
@@ -853,6 +872,7 @@ export function mountEditor(host: HTMLElement): void {
     parent: host,
     state: EditorState.create({ doc: '', extensions: EXTENSIONS }),
   })
+  top = placeOf(view)
   // The secrets viewer lives beside `#ed`, not inside it: hiding the CM6
   // view must not hide the viewer with it.
   const parent = host.parentElement ?? null
@@ -1008,11 +1028,28 @@ export function lastNoteError(): VaultErrorLike | null {
  * 5.  Opening, switching and the empty state.
  * ========================================================================= */
 
-function rememberCursor(): void {
-  if (!view || !open || secretMode) return
-  const sel = view.state.selection.main
-  cursors.delete(open.path)
-  cursors.set(open.path, { anchor: sel.anchor, head: sel.head, scrollTop: view.scrollDOM.scrollTop })
+function placeOf(v: EditorView): Place {
+  const { scrollTop } = v.scrollDOM
+  const line = v.lineBlockAtHeight(scrollTop)
+  return { effect: v.scrollSnapshot(), line: line.from, above: scrollTop - line.top }
+}
+
+/** The caret and the reading place of the open note, for when it is opened again.
+ *
+ *  `note-tab.ts` calls this before another surface takes the pane: a hidden
+ *  scroller answers 0, and then what was read before it was hidden must stay. */
+export function rememberCursor(): void {
+  const scroller = secretMode ? secretsRoot : view?.scrollDOM
+  if (!view || !open || !scroller || scroller.clientHeight === 0) return
+  const { anchor, head } = view.state.selection.main
+  const key = cursorKey(open.path)
+  cursors.delete(key)
+  cursors.set(key, {
+    anchor,
+    head,
+    scrollTop: scroller.scrollTop,
+    text: secretMode ? null : { doc: view.state.doc, place: placeOf(view) },
+  })
   while (cursors.size > CURSOR_LRU_MAX) {
     const oldest = cursors.keys().next()
     if (oldest.done) break
@@ -1022,14 +1059,14 @@ function rememberCursor(): void {
 
 /** §7.3 case 4 / §5.4.2: re-key the caret memo in the same step as the path. */
 function rekeyCursor(from: string, to: string): void {
-  const memo = cursors.get(from)
-  cursors.delete(from)
-  if (memo) cursors.set(to, memo)
+  const memo = cursors.get(cursorKey(from))
+  cursors.delete(cursorKey(from))
+  if (memo) cursors.set(cursorKey(to), memo)
 }
 
 /** §9.6: on delete, evict.  A recreated path is a different note. */
 export function forgetCursor(path: string): void {
-  cursors.delete(path)
+  cursors.delete(cursorKey(path))
 }
 
 function buildDoc(path: string, text: string): EditorState {
@@ -1043,19 +1080,83 @@ function buildDoc(path: string, text: string): EditorState {
   return EditorState.create({ doc: text, extensions: EXTENSIONS })
 }
 
-/** Assign `open` first: whether the pane is a secrets viewer is read from it. */
-function applyDoc(v: EditorView, path: string, next: EditorState): void {
+/** Assign `open` first: whether the pane is a secrets viewer is read from it.
+ *  FALSE when no place in this note is known: the pane then still has the scroll
+ *  position of whatever was in it before. */
+function applyDoc(v: EditorView, path: string, next: EditorState): boolean {
+  settlePlace = null
   v.setState(next)
   syncSecretMode()
-  if (secretMode) return
-  const memo = cursors.get(path)
+  const memo = cursors.get(cursorKey(path))
+  if (!memo) return false
+  if ((memo.text === null) !== secretMode) {
+    // It has become a credentials note, or stopped being one.
+    forgetCursor(path)
+    return false
+  }
+  if (memo.text === null) {
+    scrollSecrets(memo.scrollTop)
+    return true
+  }
   const len = v.state.doc.length
-  if (memo) {
-    const anchor = Math.min(memo.anchor, len)
-    const head = Math.min(memo.head, len)
-    v.dispatch({ selection: EditorSelection.range(anchor, head) })
+  const selection = EditorSelection.range(Math.min(memo.anchor, len), Math.min(memo.head, len))
+  if (memo.text.doc.eq(v.state.doc)) {
+    v.dispatch({ selection })
+    goTo(v, memo.text.place)
+  } else {
+    // Another program changed it: the place in the old text is no place in this.
+    v.dispatch({ selection })
     v.scrollDOM.scrollTop = memo.scrollTop
   }
+  return true
+}
+
+/** No line above the top can still turn out taller, so going there once is enough,
+ *  and `goTo` draws a table twice.  But a hidden editor does not scroll. */
+function startAtTop(v: EditorView): void {
+  if (secretMode) scrollSecrets(0)
+  else if (v.scrollDOM.clientHeight > 0) v.scrollDOM.scrollTop = 0
+  else if (top !== null) goTo(v, top)
+}
+
+/** Ends a `goTo` that still waits for its frame. */
+let settlePlace: (() => void) | null = null
+
+/** Twice, because a file that is still shown hides the viewer until this open is
+ *  done, and a hidden element does not scroll. */
+function scrollSecrets(to: number): void {
+  const scroll = (): void => { if (secretsRoot) secretsRoot.scrollTop = to }
+  const settle = (): void => {
+    if (settlePlace !== settle) return
+    settlePlace = null
+    scroll()
+  }
+  scroll()
+  settlePlace = settle
+  requestAnimationFrame(settle)
+}
+
+/** CodeMirror goes to a place when it next measures, so this also works while a
+ *  book or a file still hides the editor.  It then draws the lines there, learns
+ *  how tall they are, and can move by the difference from the place it LEFT.  So
+ *  the place is looked at when they are known, before anything is painted, and
+ *  asked for again if it is not the right one. */
+function goTo(v: EditorView, place: Place): void {
+  v.dispatch({ effects: place.effect })
+  const { doc, selection } = v.state
+  const settle = (): void => {
+    if (settlePlace !== settle) return
+    settlePlace = null
+    // A key was faster than the frame: the place is where the caret is now.
+    if (v.state.doc !== doc || !v.state.selection.eq(selection)) return
+    v.lineBlockAtHeight(0) // any question about a height makes it measure
+    const should = v.lineBlockAt(place.line).top + place.above
+    if (Math.abs(v.scrollDOM.scrollTop - should) < 1) return
+    v.dispatch({ effects: place.effect })
+    v.lineBlockAtHeight(0)
+  }
+  settlePlace = settle
+  requestAnimationFrame(settle)
 }
 
 /** Raised by `cancelOpen`: an open that began before it may not apply. */
@@ -1082,7 +1183,6 @@ export async function openNote(path: string): Promise<OpenResult> {
 
   const seq = openSeq
   cancelTimers()
-  rememberCursor()
   // F83: a Properties field being typed is not in the doc — commit it into
   // the old buffer before the switch flush below can miss it.
   commitFocusedWidgetEditor()
@@ -1127,6 +1227,8 @@ export async function openNote(path: string): Promise<OpenResult> {
     // writing A to A and the failed open reports instead of clobbering.
     return { ok: false, path, err: fail('io', 'could not open ' + path + ': ' + String(e)) }
   }
+  // Not sooner: the caret, the text and the scroll can change until here.
+  rememberCursor()
   open = {
     path,
     baseMtimeMs: read.mtimeMs,
@@ -1134,7 +1236,7 @@ export async function openNote(path: string): Promise<OpenResult> {
     bytes: read.bytes ?? utf8Length(read.text),
   }
   docGen++
-  applyDoc(v, path, next)
+  if (!applyDoc(v, path, next)) startAtTop(v)
   setDirty(false)
   setNoteState('live', null)
   hooks.onPathChanged?.(path)
@@ -1207,6 +1309,9 @@ export function selectRange(line: number, col: number, len: number): void {
   const l = doc.line(n)
   const from = Math.min(l.from + Math.max(0, col), l.to)
   const to = Math.min(from + Math.max(0, len), l.to)
+  // The note may have been opened a moment ago: the match is looked for from its
+  // place, and the place must not come back after it.
+  settlePlace?.()
   v.dispatch({
     selection: EditorSelection.range(from, to),
     scrollIntoView: true,
@@ -1772,7 +1877,7 @@ export async function reloadFromDisk(): Promise<void> {
   open.flags = read.flags
   open.bytes = read.bytes ?? utf8Length(read.text)
   docGen++
-  cursors.delete(path)
+  forgetCursor(path)
   applyDoc(view, path, next)
   setDirty(false)
   setNoteState('live', null)
