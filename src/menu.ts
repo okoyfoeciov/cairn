@@ -53,18 +53,15 @@
  *
  * `Copy absolute path` needs NO command and crosses no IPC: `VaultInfo.root` is
  * already the absolute vault root in the frontend, and the write is
- * `navigator.clipboard.writeText`.  The webview is a secure context on both
- * platforms — Tauri serves `tauri://localhost` (a loopback host) and wry
- * registers the scheme as secure on WebKitGTK — so the API is exposed; WebKit
- * requires TRANSIENT ACTIVATION for it, which is why `activate()` below calls
- * `onSelect()` synchronously inside the click task and why no handler on this
- * path may `await` before the write.
+ * `navigator.clipboard.writeText`.  The write must start inside the user's own
+ * gesture, which is why `activate()` below calls `onSelect()` synchronously
+ * inside the click task and why no handler on this path may `await` before it.
  *
  * §5.12.4.3: A MENU MUST FIT OR CLIP.  It may NOT become the document's third
  * scrollable box — a viewport-sized scroller is ~23.5 MB at 2x and fails both
  * the probe's `layers.scrollers` row and gate G5d.  So: no `overflow: auto`
  * anywhere below, no `max-height` paired with scrolling, and placement is
- * arithmetic (`clampPopup`, which flips above the anchor before it clips).
+ * arithmetic (`placeMenu`, which flips above the anchor before it clips).
  * THE TALLEST MENU IN THE APP IS THE VAULT BAR'S RECENTS POPOVER, not a row
  * menu: §7.6 caps `recents` at 8, and vaultbar.ts appends a separator and
  * `Open folder as vault…`, so its worst case is 9 rows plus 1 separator.
@@ -106,12 +103,6 @@
  * gone.  Adding one back is a divergence, not a hardening: a menu that vanishes
  * because the window lost focus loses the user's place for a reason they cannot
  * see.
- *
- * §0.13 E15's account of the WebKitGTK menu is a DATED RECORD, not a dependency:
- * it explains that taking a GTK popup blurred the webview and this handler ate
- * Cairn's menu inside one event.  The fix for E15 was `tree.ts`'s missing
- * `ev.preventDefault()`, which is still there, and the engine that drew that
- * popup was deleted with Tauri (§0.20.6 E35).
  */
 
 import { type IconName, paintIcons } from './icons'
@@ -537,11 +528,10 @@ export function openMenu(entries: MenuEntry[], opts: MenuOptions): MenuHandle {
 /* ── the menus themselves, as data ─────────────────────────────────────────── */
 
 /**
- * The six actions a tree row's menu can perform (§0.12 E14).  There is no
- * settings UI and, since E14 deleted the nav toolbar, THE CONTEXT MENU IS THE
- * ONLY ROUTE to New folder, Rename, Copy absolute path, Copy file content and
- * Delete — New note alone has three others (Mod-N, the tab strip's `+`, and this
- * menu).  That is why nothing here may be dropped for want of an owner.
+ * What a tree row's menu can do (§0.12 E14).  With no nav toolbar and no
+ * settings UI, THE CONTEXT MENU IS THE ONLY ROUTE to New folder, New secret
+ * file, Import EPUB and the two copies; New note, Rename and Delete also have a
+ * key.  That is why nothing here may be dropped for want of an owner.
  */
 export interface RowMenuActions {
   newNote(): void
