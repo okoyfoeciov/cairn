@@ -1107,8 +1107,8 @@ test('a vault switch while a note, a secret file or a book is being made opens n
 /* ═══ a delete still running — what is on screen when it lands is asked again ═ */
 
 /** `X.md` is open and its delete is confirmed and still running: `land(err)`
- *  ends it.  The guard drops the editor's note, as the real one does: whichever
- *  is open when it ends, so after `guarded` if a test holds it. */
+ *  ends it.  The guard ends after `guarded`, if a test holds it, and drops the
+ *  note it was called for, as the real one does: never one opened meanwhile. */
 async function deletingOpenNote(extra = {}, guarded = null) {
   const st = { cur: null, dirty: false, land: null, switchTo: null }
   let hooks
@@ -1118,7 +1118,11 @@ async function deletingOpenNote(extra = {}, guarded = null) {
     './editor:isDirty': () => st.dirty,
     './editor:openNote': (a) => { st.cur = a[0]; hooks.onPathChanged(a[0]); return Promise.resolve({ ok: true, path: a[0] }) },
     './editor:showEmpty': () => { st.cur = null; st.dirty = false; hooks.onEmpty() },
-    './editor:guardDeleteOfOpenNote': async () => { await guarded; st.cur = null; st.dirty = false; return 'proceed' },
+    './editor:guardDeleteOfOpenNote': async () => {
+      await guarded
+      if (st.cur === 'X.md') { st.cur = null; st.dirty = false }
+      return 'proceed'
+    },
     './modal:openModal': (a) => Promise.resolve(a[0].title.startsWith('Delete ') ? 'delete' : 'keep'),
     './ipc:deleteEntry': () => new Promise((res, rej) => { st.land = (err) => (err ? rej(err) : res({})) }),
     './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return new Proxy({}, { get: () => () => undefined }) },
@@ -1230,9 +1234,8 @@ test('a vault switch while the guard still writes the open note deletes nothing 
   await drain()
   assert.equal(calls.countOf('deleteEntry'), 0, 'X.md of the new vault was deleted')
   assert.equal(calls.countOf('openModal'), 0, 'Y.md of the new vault was asked about')
-  // The guard let go of the note that is open now, so its text must not stay up.
-  assert.equal(calls.countOf('showEmpty'), 1, 'text the editor can no longer save stayed on screen')
-  assert.equal(tabs.st.path, null)
+  assert.equal(calls.countOf('showEmpty'), 0, 'the note of the new vault was closed')
+  assert.equal(tabs.st.path, 'N.md')
 })
 
 test('a vault lost while the guard still writes the open note has its pane emptied', async () => {

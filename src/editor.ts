@@ -1551,9 +1551,14 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
   // that is already landing — if it is, `dirty` goes false and there is nothing
   // to prompt about.
   cancelTimers()
+  const note = open
   await settleWrites()
 
-  if (open === null) return 'proceed'
+  // Another note can take the pane during any wait here: a slow open ends, or
+  // the vault is switched.  Either wrote this note before it replaced it, so
+  // there is nothing left to ask or to drop, and what is open now, its text and
+  // its dirty flag, is not this guard's.
+  if (note === null || open !== note) return 'proceed'
 
   // Step 2.
   if (dirty) {
@@ -1568,7 +1573,11 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
       defaultId: 'cancel',
     })
 
-    if (pick === 'cancel') return 'abort'
+    // Cancel.  F52: and anything else that is not one of the two deletes —
+    // including a refusal answered with another dialog's default.  Reading an
+    // unknown id as 'delete' discarded the buffer and deleted the note.
+    if (pick !== 'save' && pick !== 'delete') return 'abort'
+    if (open !== note) return 'proceed'
 
     if (pick === 'save') {
       // Step 3.  ON REJECT, ABORT THE DELETE AND SHOW THE ERROR.  The file on
@@ -1592,16 +1601,11 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
         hooks.onFlushError?.('delete', lastError ?? fail('conflict', 'the note was not saved'))
         return 'abort'
       }
-    } else if (pick === 'delete') {
+    } else {
       // 'delete' — the explicitly labelled destructive choice.  Clearing dirty
       // is step 4's first half and is what stops every later flush point:
       // `write()` returns on `!dirty && !create`.
       setDirty(false)
-    } else {
-      // F52: anything else — including a refusal answered with another
-      // dialog's default — aborts. Reading an unknown id as 'delete' discarded
-      // the buffer and deleted the note.
-      return 'abort'
     }
   }
 
@@ -1610,6 +1614,7 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
   // can blur the window while the modal above is open — so a write can have
   // been issued between the first settle and here.
   await settleWrites()
+  if (open !== note) return 'proceed'
 
   // "Clear the frontend's activePath."  Dropping the handle is what makes a
   // further write IMPOSSIBLE rather than merely unlikely: `scheduleAutosave()`
@@ -1622,8 +1627,8 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
   // clean branch too, which is strictly safer and never loses anything —
   // `dirty` is false on every path that reaches this line.
   //
-  // THE CALLER'S OBLIGATION, and `entry-flows.ts` honours it: once this returns
-  // `'proceed'` the editor has no open note, so `showEmpty()` MUST run on every
+  // THE CALLER'S OBLIGATION, and `entry-flows.ts` honours it: when this returns
+  // `'proceed'` and the editor has no open note, `showEmpty()` MUST run on every
   // exit path afterwards — including the one where `delete_entry` itself fails
   // — or the pane is left showing text it can no longer save.
   rememberCursor()

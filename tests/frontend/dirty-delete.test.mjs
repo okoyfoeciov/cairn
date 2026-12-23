@@ -301,3 +301,52 @@ test('§7.3 case 3 — Escape on the prompt is CANCEL, never a discard', async (
   assert.equal(ED.currentPath(), 'Misc.md')
   assert.deepEqual(writes(ipc), [])
 })
+
+/* Another note can take the pane during any wait of the guard: a slow open ends,
+ * or the vault is switched.  From then on the open note, its text and its dirty
+ * flag belong to that note, and the guard was not called for it. */
+test('§7.3 case 3 — a note opened while the guard waits stays open, with the text typed into it', async () => {
+  for (const [when, answer] of [['the first wait', null], ['the prompt', 'delete'], ['the prompt', 'save'], ['the last wait', 'delete']]) {
+    const leg = answer === null ? when : `${when}, answered ${answer}`
+    const ipc = when === 'the first wait' ? makeIpc() : await openDirty()
+    ipc.files['Next.md'] = 'next\n'
+    if (when === 'the first wait') {
+      mount(ipc)
+      await ED.openNote('Misc.md')
+    }
+    // Work on the write chain that is not a write of this note: a slow move.
+    let done
+    const busy = () => { void ED.runOnWriteChain(() => new Promise((r) => { done = r })) }
+    const openNext = async () => {
+      const r = await ED.openNote('Next.md')
+      assert.equal(r.ok, true, `${leg}: ${JSON.stringify(r.err)}`)
+      type('typed')
+      assert.equal(ED.isDirty(), true)
+    }
+
+    if (when === 'the first wait') busy()
+    const g = ED.guardDeleteOfOpenNote('Misc')
+    await settle()
+    assert.equal(backdrops().length, answer === null ? 0 : 1, `fixture: ${leg}`)
+    if (when === 'the prompt') await openNext()
+    if (when === 'the last wait') {
+      await ED.flushNow('blur')
+      busy()
+    }
+    if (answer !== null) clickModal(answer)
+    if (when !== 'the prompt') {
+      await settle()
+      await openNext()
+      done()
+      await settle()
+    }
+
+    assert.equal(backdrops().length, 0, `${leg}: the user was asked about the text of the other note`)
+    assert.equal(await g, 'proceed', leg)
+    assert.equal(ED.currentPath(), 'Next.md', `${leg}: the note opened meanwhile was dropped`)
+    assert.equal(view().state.doc.toString(), 'next\ntyped')
+    assert.equal(ED.isDirty(), true, `${leg}: its text would never be written`)
+    await ED.flushNow('manual')
+    assert.equal(ipc.files['Next.md'], 'next\ntyped', leg)
+  }
+})
