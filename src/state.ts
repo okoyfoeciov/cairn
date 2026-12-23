@@ -15,18 +15,15 @@
  * does not know the schema, the per-vault keying or the pruning rules; it emits
  * §1.5's `UiPatch` and Rust owns the file.
  *
- * `sidebarW` IS BACK (§0.7 E9), and M60 — "`sidebar_w` is deleted, the sidebar
- * is fixed at 412px" — is STRUCK.  The sidebar is resizable at the user's
- * request, so the dimension CAN change and the reason M60 gave for deleting the
- * field no longer holds.  It is GLOBAL, beside `win`, not per-vault: it is a
- * property of the window the user arranged, not of the notes in it.
+ * `sidebarW` (§0.7 E9) is GLOBAL, beside `win`, not per-vault: it is a property
+ * of the window the user arranged, not of the notes in it.
  * `explainH` (§0.56 E109, the reader's explanation panel height) is global
  * for the same reason.
  * `expanded` is folders only and is capped at 2000 entries (§7.6).
  *
  * WHY A DEBOUNCE AND NOT A WRITE PER EVENT.  Three of the fields are
  * produced by things that fire continuously: `scrollTop` on every frame of a
- * trackpad fling, `expanded` on every chevron, `lastNote` on every note switch.
+ * scroll, `expanded` on every chevron, `lastNote` on every note switch.
  * §7.6 fixes the window at 1,000 ms.  The tree already debounces its own two
  * callbacks by 1 s (§5.12.6(d)), so in practice this is a SECOND stage that
  * coalesces ACROSS producers — a scroll and an expansion inside the same second
@@ -50,8 +47,8 @@ export const PERSIST_DEBOUNCE_MS = 1_000
 export const EXPANDED_CAP = 2_000
 
 /** The transport seam.  `src/ipc.ts` supplies `saveUiState`; a test supplies a
- *  spy.  Kept injectable so this module has no import of `@tauri-apps/api`,
- *  directly or transitively (§1.1). */
+ *  spy.  Kept injectable so this module imports nothing that talks to the
+ *  shell, directly or transitively (§1.1). */
 export type SaveFn = (patch: UiPatch) => Promise<void>
 
 let save: SaveFn | null = null
