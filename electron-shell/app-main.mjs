@@ -20,11 +20,12 @@ import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadAddon, nativeCommands, toEnvelope } from './native.mjs'
+import { createInvoke, createOpenExternal, createOpenVault, createPickVault, vaultError } from './commands.mjs'
+import { loadAddon, nativeCommands } from './native.mjs'
 import {
   APP_INDEX, APP_PRIVILEGES, APP_SCHEME, EGRESS_BLINK_OFF, WEBRTC_POLICY,
   aiOrigins, aiPatterns, appHandler, clipFetcher, clipHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules,
-  egressProxy, hasUserActivation, refuseFile, withClips, withCors, withFeaturesOff,
+  egressProxy, refuseFile, withClips, withCors, withFeaturesOff,
 } from './confine.mjs'
 import { createCrashLoop, createDraftStore } from './drafts.mjs'
 import { pageArguments, savedSizes, windowSize } from './window-args.mjs'
@@ -248,26 +249,11 @@ const vaultGate = createVaultGate({
   recentRoots: async () => (await addon.recentVaults()).map((r) => r.root),
   envVault: process.env.CAIRN_VAULT,
 })
-const VAULT_NOT_CHOSEN = 'Cairn only opens a folder you chose in the folder picker or the vault list.'
-
-/** Command 1. §6.2's security property, kept: the dialog is opened by the
-    MAIN process, never by the renderer, and no `dialog:*` capability is
-    granted to the page. Top level so tests/frontend/confine.test.mjs can lift
-    and run it. */
-async function pickVaultCommand() {
-  const r = await dialog.showOpenDialog(win, {
-    title: 'Open folder as vault',
-    properties: ['openDirectory', 'createDirectory'],
-  })
-  if (r.canceled || r.filePaths.length === 0) return null
-  vaultGate.notePicked(r.filePaths[0])   // §0.60 E113: registered BEFORE the renderer sees it
-  return r.filePaths[0]
-}
 
 const COMMANDS = {
   ...nativeCommands(addon),
 
-  pick_vault: pickVaultCommand,
+  pick_vault: createPickVault({ dialog, getWindow: () => win, vaultGate }),
 
   /** Command 29 (§0.55 E108). The file picker is the MAIN process's, for
       command 1's security reason: the renderer never chooses a filesystem path
@@ -290,8 +276,8 @@ const COMMANDS = {
     if (win && !win.isDestroyed() && !HEADLESS) win.show()
   },
 
-  /** Command 22 (§0.38 E85, §0.62 E115): openExternalCommand, below. */
-  open_external: openExternalCommand,
+  /** Command 22 (§0.38 E85, §0.62 E115). */
+  open_external: createOpenExternal({ shell }),
 
   /** Command 23 (S0.46 E94). Put text on the system clipboard.
       Shell-implemented, like commands 1 and 22.
@@ -362,66 +348,9 @@ const COMMANDS = {
   },
 }
 
-/** §0.38 E85. `mailto:` is here because Obsidian linkifies a bare email and its
-    own click handler rewrites it to `mailto:` before opening. */
-const OPENABLE_SCHEMES = new Set(['http:', 'https:', 'mailto:'])
-
-const NO_GESTURE = 'Cairn opens a link only right after a click or a key press.'
-let gestureRefusalLogged = false
-
-/** Command 22 (§0.38 E85, §0.62 E115). Open a url a NOTE contains, in the OS's own
-    handler. Shell-implemented for command 1's reason: `shell.openExternal` is
-    Electron's, and the Rust core has no business launching a browser.
-
-    THE ALLOWLIST IS HERE AND NOWHERE ELSE, and it is a Cairn decision rather
-    than a transcription -- Obsidian normalises with `new URL(e).toString()`
-    and does not restrict the scheme at this point. The renderer is not
-    trusted to decide what the OS may be asked to open: the string comes out
-    of somebody's markdown, `shell.openExternal` hands it to `xdg-open`, and
-    `file:`, `javascript:` and every registered custom scheme are launchable
-    that way. Three schemes are enough for what a note can contain, and
-    widening it is a ruling, not a patch.
-
-    AND ONLY RIGHT AFTER A REAL CLICK OR KEY PRESS: a script in the page could
-    otherwise hand the browser or the mail client a URL holding what it read.
-    `hasUserActivation` asks the page's main frame from an isolated world the
-    page cannot reach. A key press counts, so a script that waits for typing
-    can still open within the window; that part is accepted. A refusal is a
-    §1.5 `invalidPath`, which each call site's onError logs: no dialog. */
-async function openExternalCommand(args, e) {
-  const url = typeof args.url === 'string' ? args.url : ''
-  let parsed
-  try {
-    parsed = new URL(url)
-  } catch {
-    throw vaultError('invalidPath', { path: url, reason: 'Not a URL.' })
-  }
-  if (!OPENABLE_SCHEMES.has(parsed.protocol)) {
-    throw vaultError('invalidPath', {
-      path: url,
-      reason: `Cairn opens http, https and mailto links only (got '${parsed.protocol}').`,
-    })
-  }
-  if (!(await hasUserActivation(e))) {
-    if (!gestureRefusalLogged) {
-      gestureRefusalLogged = true
-      console.error('cairn: open_external refused a link with no click or key press (shown once)')
-    }
-    throw vaultError('invalidPath', { path: url, reason: NO_GESTURE })
-  }
-  await shell.openExternal(parsed.toString())
-}
-
 /** E112. Chromium's built-in PDF viewer extension; its id is fixed in the
     engine (`extension_misc::kPdfExtensionId`). */
 const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
-
-/** A §1.5 condition raised by a SHELL command, in the envelope `native.mjs`
-    recognises -- so `ipc.ts` throws it in the page's world as the same plain
-    object a Rust one arrives as, and `asVaultError` reads its `kind`. */
-function vaultError(kind, fields) {
-  return new Error('cairn.VaultError:' + JSON.stringify({ kind, ...fields }))
-}
 
 /* `open_vault` is the one native command the shell wraps, for two reasons.
    §0.60 E113: a path the user did not choose is refused HERE, before the addon,
@@ -432,55 +361,13 @@ function vaultError(kind, fields) {
    it. The addon emits that event itself, from inside `open_vault_blocking`, so
    the injection is hoisted to BEFORE the call rather than squeezed between the
    walk and the event -- there is no longer a gap to squeeze into. */
-const openVaultNative = COMMANDS.open_vault
-let gateRefusalLogged = false
-async function gatedOpenVault(args) {
-  const path = args?.path
-  if (!(await vaultGate.allows(path))) {
-    if (!gateRefusalLogged) {
-      gateRefusalLogged = true
-      console.error('cairn: open_vault refused a folder the user did not choose (shown once)')
-    }
-    throw vaultError('invalidPath', { path: typeof path === 'string' ? path : '', reason: VAULT_NOT_CHOSEN })
-  }
-  await harness?.beforeOpenVault(win)
-  return openVaultNative(args)
-}
-COMMANDS.open_vault = gatedOpenVault
+COMMANDS.open_vault = createOpenVault({
+  vaultGate,
+  openVault: COMMANDS.open_vault,
+  beforeOpen: () => harness?.beforeOpenVault(win),
+})
 
-/**
- * §1.5 CROSSES AS A VALUE, NOT AS A THROW, and that is a fix rather than a
- * style choice.
- *
- * `ipcMain.handle` serialises a thrown Error by its `message` and `stack` and
- * by nothing else, so the step-4 scaffold's `throw new Error(JSON.stringify(
- * err.vaultError))` reached the renderer as
- * `Error invoking remote method 'cairn:invoke': Error: {"kind":"notFound",...}`
- * -- a string. `err.kind` was `undefined` at every call site that reads it
- * (`editor.ts:209`'s `asVaultError`, `inline-edit.ts:488`, `tabstrip.ts:215`),
- * so the whole of §1.5 was inert on this shell and every structured condition
- * degraded to the generic branch. Under Tauri `invoke` REJECTS WITH THE OBJECT,
- * which is what those call sites are written against.
- *
- * So the envelope is the value: `{ ok: true, value }` or
- * `{ ok: false, error }`, and `ipc-electron.mjs` throws the error object in the
- * page's own world, where it is a plain object exactly as Tauri's is.
- * `preload.cjs` forwards it untouched -- contextBridge clones plain data, and
- * an object thrown across it would not survive as one.
- *
- * A fault that is NOT a §1.5 condition still throws: an unknown command, a bad
- * argument type, `start()` not called, a panic in Rust. Those are programming
- * errors and must surface as such.
- */
-async function invokeCommand(e, command, args) {
-  // An own string key only: `['open_external']` named command 22 by coercion
-  // (measured), and a prototype name is not a command. The event goes along
-  // for command 22's gesture check.
-  const fn = typeof command === 'string' && Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : null
-  if (!fn) throw new Error(`cairn: unknown command '${typeof command === 'string' ? command : typeof command}'`)
-  return toEnvelope(() => fn(args ?? {}, e))
-}
-ipcMain.handle('cairn:invoke', invokeCommand)
+ipcMain.handle('cairn:invoke', createInvoke(COMMANDS))
 
 /* §0.64 E117: unsaved text, held in memory here because this process outlives a
    crashed page. Never logged and never written to disk. */

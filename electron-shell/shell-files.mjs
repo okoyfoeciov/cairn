@@ -4,6 +4,7 @@
  *  installed app fails with ERR_MODULE_NOT_FOUND before it can open a window. */
 export const SHELL_FILES = [
   'app-main.mjs',
+  'commands.mjs',
   'confine.mjs',
   'drafts.mjs',
   'native.mjs',

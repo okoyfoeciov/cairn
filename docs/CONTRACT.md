@@ -2722,8 +2722,8 @@ non-note under it, and the opened root became the next startup vault and a recen
   binary with `CAIRN_CONFINE_BIN`; C12c, Memoir's fixed `127.0.0.1:8770` origin, binds that
   port itself and never sends to an 8770 it did not bind: while ai-service holds it, C12c re-runs
   alone in a private network namespace on Linux, whose loopback is its own, and skips elsewhere),
-  `tests/frontend/confine.test.mjs` (the rules under plain node, `aiOrigins`, `pickVaultCommand`
-  and `gatedOpenVault`, the gate's `CAIRN_VAULT` and recents wiring, the window's
+  `tests/frontend/confine.test.mjs` (the rules under plain node, `aiOrigins`, `createPickVault`
+  and `createOpenVault`, the gate's `CAIRN_VAULT` and recents wiring, the window's
   `webPreferences`), the core's `app::tests::search_expand_reads_only_what_the_arena_holds` and
   `special_files.rs`'s `search_expand_does_not_block_on_a_note_replaced_by_a_fifo`, and
   `electron-shell/explain.test.mjs` (ai-service through the hook, against a fake that sends no CORS
@@ -2939,7 +2939,7 @@ included, to the system browser or mail client with no input at all (measured wi
 `open_external({url:'mailto:a@b.example?body=DATA-ipc'})` returned `{ok:true}`, and the stub logged
 `xdg-email mailto:a@b.example?body=DATA-ipc`).
 
-- **Command 22's order** (`openExternalCommand` in `app-main.mjs`):
+- **Command 22's order** (`createOpenExternal` in `commands.mjs`):
   1. the URL parses (`Not a URL.`);
   2. E85's scheme allowlist, unchanged and still first;
   3. the gesture check. A refusal is §1.5 `invalidPath` with the reason *"Cairn opens a link only
@@ -2976,7 +2976,7 @@ included, to the system browser or mail client with no input at all (measured wi
   through `parent.cairn` (the sender is still the main frame, which holds no activation); a worker,
   which has no bridge (`typeof self.cairn` is `'undefined'`), relaying its URL through the page; a
   page-world redefinition of `userActivation`; a timer 6 s after a real click.
-- **`cairn:invoke` takes only an own string key** (`invokeCommand`). `['open_external']` named
+- **`cairn:invoke` takes only an own string key** (`createInvoke`). `['open_external']` named
   command 22 by coercion (measured: it reached `xdg-open …/array`), and a prototype name is not a
   command, so anything else throws `unknown command`. The IPC event goes to the command as its
   second argument; only command 22 reads it.
@@ -3016,9 +3016,9 @@ included, to the system browser or mail client with no input at all (measured wi
       typed `invalidPath`;
     - U19 (`cairn:invoke`): only an own string key names a command, and the command gets the IPC
       event;
-    - "the clip and the gesture — app-main's wiring": `cairn:invoke` is `invokeCommand`, command 22
-      is `openExternalCommand`, `shell.openExternal(` appears exactly once, and the permission
-      handler is installed exactly once, before the window.
+    - "the clip and the gesture — app-main's wiring": `cairn:invoke` is `createInvoke(COMMANDS)`,
+      command 22 is `createOpenExternal`, `shell.openExternal(` appears exactly once in the shipped
+      shell files, and the permission handler is installed exactly once, before the window.
   - `electron-shell/confinement.test.mjs`, launch 5, Linux only (off Linux `shell.openExternal`
     ignores `PATH`, so no stub can stand in for the browser, and these cases skip):
     - C23: with no real input, command 22 reaches no launcher: a direct call, a `mailto:`, a
@@ -4924,6 +4924,7 @@ core/tests/*             02  vault_ops, dataloss, path_safety, search_int, frame
 electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112)
 electron-shell/harness/*.mjs   07  the test probes, loaded only when a CAIRN_* harness variable asks; index.mjs is the table
 electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; the loopback rule and the ai-service origins; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
+electron-shell/commands.mjs   07  the shell's own commands that hold a rule (1, 2's gate, 22) and the cairn:invoke handler; no electron import
 electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text and the crash-loop count; no electron import
 electron-shell/window-args.mjs 07  the window's size and the values main hands the preload; no electron import
 electron-shell/preload.cjs    07  the page bridge

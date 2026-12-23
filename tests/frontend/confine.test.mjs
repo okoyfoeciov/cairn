@@ -2,10 +2,10 @@
  * tests/frontend/confine.test.mjs — CONTRACT §0.60 E113's, §0.61 E114's,
  * §0.62 E115's and §0.63 E116's rules, under plain node.
  *
- * `electron-shell/confine.mjs` imports no `electron`, so every rule in it runs
- * here with no window and no display.  The pieces that live in app-main.mjs
- * (`pickVaultCommand`, `gatedOpenVault`) are lifted out of the file (`_source.mjs`)
- * and run against fakes, because the module cannot be imported without Electron.
+ * `electron-shell/confine.mjs` and `commands.mjs` import no `electron`, so every
+ * rule in them runs here with no window and no display.  What app-main.mjs does
+ * with them is checked in its source, because it cannot be imported without
+ * Electron.
  * `electron-shell/confinement.test.mjs` is the real-engine half.
  */
 
@@ -24,13 +24,19 @@ import {
 // own test rather than the whole file.
 import * as confine from '../../electron-shell/confine.mjs'
 import { createServer } from 'node:http'
-import { braceBlock, declLine, functionSource } from './_source.mjs'
+import { createInvoke, createOpenExternal, createOpenVault, createPickVault } from '../../electron-shell/commands.mjs'
+import { SHELL_FILES } from '../../electron-shell/shell-files.mjs'
+import { braceBlock } from './_source.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const appMain = readFileSync(join(ROOT, 'electron-shell', 'app-main.mjs'), 'utf8')
 
-const appFn = (name) => functionSource(appMain, name, 'app-main.mjs')
-const appDecl = (kind, name) => declLine(appMain, kind, name, 'app-main.mjs')
+/** Catches what is said on stderr for the rest of the test `t`. */
+function errorsOf(t) {
+  const errors = []
+  t.mock.method(console, 'error', (...a) => errors.push(a.join(' ')))
+  return errors
+}
 
 /* ── the bundle tree U1/U2 resolve against ────────────────────────────────── */
 
@@ -272,74 +278,65 @@ test('U6 E113 createVaultGate — an exact string the user chose, nothing else',
   assert.equal(await odd.allows(''), false, 'an empty CAIRN_VAULT admits nothing')
 })
 
-/** U7: command 1 and the `open_vault` wrapper, lifted and run with fakes. */
-function liftVaultCommands({ dialogResult, gate }) {
+/** U7: commands 1 and 2, on fakes that write down what is asked and when. */
+function vaultCommands({ dialogResult, gate }) {
   const log = []
-  const errors = []
-  const body = [
-    appDecl('const', 'VAULT_NOT_CHOSEN'),
-    appDecl('let', 'gateRefusalLogged'),
-    appFn('vaultError'),
-    appFn('pickVaultCommand'),
-    appFn('gatedOpenVault'),
-    'return { pickVaultCommand, gatedOpenVault, VAULT_NOT_CHOSEN }',
-  ].join('\n')
-  const win = { fake: 'win' }
+  let win = null
   const dialog = {
     showOpenDialog: async (w, opts) => {
       assert.equal(w, win)
-      assert.deepEqual(opts.properties, ['openDirectory', 'createDirectory'])
+      assert.deepEqual(opts, { title: 'Open folder as vault', properties: ['openDirectory', 'createDirectory'] })
       log.push('dialog')
       return dialogResult
     },
   }
-  const fakeGate = {
+  const vaultGate = {
     notePicked: (p) => { log.push('picked:' + p); gate.notePicked(p) },
-    noteOpened: (p) => gate.noteOpened(p),
     allows: (p) => gate.allows(p),
   }
-  const harness = { beforeOpenVault: async (w) => { assert.equal(w, win); log.push('probe') } }
-  const openVaultNative = async (args) => { log.push('native:' + JSON.stringify(args)); return { root: args.path } }
-  const fakeConsole = { error: (...a) => errors.push(a.join(' ')) }
-  // eslint-disable-next-line no-new-func
-  const fns = new Function('dialog', 'win', 'vaultGate', 'harness', 'openVaultNative', 'console', body)(
-    dialog, win, fakeGate, harness, openVaultNative, fakeConsole,
-  )
-  return { ...fns, log, errors }
+  const pickVault = createPickVault({ dialog, getWindow: () => win, vaultGate })
+  const openVault = createOpenVault({
+    vaultGate,
+    openVault: async (args) => { log.push('native:' + JSON.stringify(args)); return { root: args.path } },
+    beforeOpen: async () => { await null; log.push('probe') },
+  })
+  // As in app-main.mjs: the commands are made before there is a window.
+  win = { fake: 'win' }
+  return { pickVault, openVault, log }
 }
 
 const REASON = 'Cairn only opens a folder you chose in the folder picker or the vault list.'
 
-test('U7 E113 pick_vault registers the pick before the renderer sees it; open_vault refuses before the addon', async () => {
+test('U7 E113 pick_vault registers the pick before the renderer sees it; open_vault refuses before the addon', async (t) => {
+  const errors = errorsOf(t)
   const gate = createVaultGate({ recentRoots: async () => ['/recent'], envVault: undefined })
-  const h = liftVaultCommands({ dialogResult: { canceled: false, filePaths: ['/picked', '/second'] }, gate })
-  assert.equal(h.VAULT_NOT_CHOSEN, REASON)
-  const got = await h.pickVaultCommand()
+  const h = vaultCommands({ dialogResult: { canceled: false, filePaths: ['/picked', '/second'] }, gate })
+  const got = await h.pickVault()
   h.log.push('resolved:' + got)
   assert.deepEqual(h.log, ['dialog', 'picked:/picked', 'resolved:/picked'], 'the pick was not registered before it was returned')
 
   // A refusal: the §1.5 envelope, and neither the probe nor the addon is reached.
   h.log.length = 0
   for (const [path, shown] of [['/elsewhere', '/elsewhere'], ['/picked/', '/picked/'], [42, ''], [undefined, '']]) {
-    await assert.rejects(h.gatedOpenVault({ path }), (e) => {
+    await assert.rejects(h.openVault({ path }), (e) => {
       assert.equal(e.message, 'cairn.VaultError:' + JSON.stringify({ kind: 'invalidPath', path: shown, reason: REASON }))
       return true
     }, `admitted ${JSON.stringify(path)}`)
   }
   assert.deepEqual(h.log, [], 'a refused open reached the probe or the addon')
-  assert.deepEqual(h.errors, ['cairn: open_vault refused a folder the user did not choose (shown once)'], 'not logged exactly once')
+  assert.deepEqual(errors, ['cairn: open_vault refused a folder the user did not choose (shown once)'], 'not logged exactly once')
 
   // Allowed: the probe first, then the addon with the caller's own args.
   for (const path of ['/picked', '/recent']) {
     h.log.length = 0
-    assert.deepEqual(await h.gatedOpenVault({ path }), { root: path })
+    assert.deepEqual(await h.openVault({ path }), { root: path })
     assert.deepEqual(h.log, ['probe', 'native:' + JSON.stringify({ path })], path)
   }
 
   // A cancelled dialog registers nothing and returns null.
   for (const dialogResult of [{ canceled: true, filePaths: [] }, { canceled: false, filePaths: [] }]) {
-    const c = liftVaultCommands({ dialogResult, gate: createVaultGate({ recentRoots: async () => [], envVault: undefined }) })
-    assert.equal(await c.pickVaultCommand(), null)
+    const c = vaultCommands({ dialogResult, gate: createVaultGate({ recentRoots: async () => [], envVault: undefined }) })
+    assert.equal(await c.pickVault(), null)
     assert.deepEqual(c.log, ['dialog'], 'a cancel registered a path')
   }
 })
@@ -355,8 +352,9 @@ test('E113 app-main — the wiring the unit rules depend on', () => {
   has(/await win\.loadURL\(APP_INDEX\)/, 'the page is not loaded from APP_INDEX')
   assert.ok(!/\.loadFile\(/.test(appMain), 'a loadFile survives: the page would be file:// again')
   // Every renderer open goes through the gate, and every open the core reports is recorded.
-  has(/^COMMANDS\.open_vault = gatedOpenVault$/m, 'open_vault is not the gated wrapper')
-  has(/pick_vault: pickVaultCommand,/, 'pick_vault is not pickVaultCommand')
+  has(/^COMMANDS\.open_vault = createOpenVault\(\{\n  vaultGate,\n  openVault: COMMANDS\.open_vault,\n  beforeOpen: \(\) => harness\?\.beforeOpenVault\(win\),\n\}\)$/m,
+    'open_vault is not the gated wrapper')
+  has(/^ {2}pick_vault: createPickVault\(\{ dialog, getWindow: \(\) => win, vaultGate \}\),$/m, 'pick_vault does not tell the gate what was picked')
   has(/if \(event === 'nc:\/\/vault-opened'\) vaultGate\.noteOpened\(payload\?\.root\)/, 'opened roots are not recorded')
 })
 
@@ -995,67 +993,48 @@ test('U17 hasUserActivation — true only when the main frame says exactly true,
 
 const NO_GESTURE = 'Cairn opens a link only right after a click or a key press.'
 
-/** open_external, lifted out of app-main.mjs and run against fakes. */
-function liftOpenExternal(activated) {
+/** Command 22 on a fake OS. */
+function openExternalOn() {
   const opened = []
-  const asked = []
-  const errors = []
-  const body = [
-    appDecl('const', 'NO_GESTURE'),
-    appDecl('const', 'OPENABLE_SCHEMES'),
-    appDecl('let', 'gestureRefusalLogged'),
-    appFn('vaultError'),
-    appFn('openExternalCommand'),
-    'return openExternalCommand',
-  ].join('\n')
-  const shell = { openExternal: async (u) => { opened.push(u) } }
-  const hasUserActivation = async (e) => { asked.push(e); return activated }
-  // eslint-disable-next-line no-new-func
-  const fn = new Function('shell', 'hasUserActivation', 'console', body)(shell, hasUserActivation, { error: (...a) => errors.push(a.join(' ')) })
-  return { fn, opened, asked, errors }
+  return { open: createOpenExternal({ shell: { openExternal: async (u) => { opened.push(u) } } }), opened }
 }
 
-test('U18 open_external — the scheme allowlist first, then a real gesture, then the OS; a refusal is quiet and typed', async () => {
-  const evt = { tag: 'ipc event' }
-  const on = liftOpenExternal(true)
-  await on.fn({ url: 'https://example.com/a b' }, evt)
-  await on.fn({ url: 'mailto:a@example.com?subject=x' }, evt)
+test('U18 open_external — the scheme allowlist first, then a real gesture, then the OS; a refusal is quiet and typed', async (t) => {
+  const errors = errorsOf(t)
+  const click = gestureEvent(true)
+  const on = openExternalOn()
+  await on.open({ url: 'https://example.com/a b' }, click.e)
+  await on.open({ url: 'mailto:a@example.com?subject=x' }, click.e)
   assert.deepEqual(on.opened, ['https://example.com/a%20b', 'mailto:a@example.com?subject=x'])
-  assert.deepEqual(on.asked, [evt, evt], 'the gesture was not read from the caller\'s own event')
+  assert.equal(click.calls.length, 2, 'the gesture was not read from the caller\'s own event')
 
-  const off = liftOpenExternal(false)
+  const none = gestureEvent(false)
+  const off = openExternalOn()
   for (const url of ['https://example.com/?d=DATA', 'http://127.0.0.1:1/x', 'mailto:a@example.com?body=DATA']) {
-    await assert.rejects(off.fn({ url }, evt), (e) => {
+    await assert.rejects(off.open({ url }, none.e), (e) => {
       assert.equal(e.message, 'cairn.VaultError:' + JSON.stringify({ kind: 'invalidPath', path: url, reason: NO_GESTURE }))
       return true
     }, url)
   }
   assert.deepEqual(off.opened, [], 'a link opened with no gesture')
-  assert.deepEqual(off.errors, ['cairn: open_external refused a link with no click or key press (shown once)'])
+  assert.deepEqual(errors, ['cairn: open_external refused a link with no click or key press (shown once)'])
   // No event at all (a caller outside IPC) is no gesture.
-  await assert.rejects(off.fn({ url: 'https://example.com/' }), /invalidPath/)
+  await assert.rejects(off.open({ url: 'https://example.com/' }), /invalidPath/)
 
   // The allowlist (E85) answers before the gesture is read: a bad scheme never asks.
-  const any = liftOpenExternal(true)
+  const unasked = gestureEvent(true)
+  const any = openExternalOn()
   for (const url of ['ftp://example.com/x', 'file:///etc/passwd', 'javascript:alert(1)', 'not a url']) {
-    await assert.rejects(any.fn({ url }, evt), /invalidPath/)
+    await assert.rejects(any.open({ url }, unasked.e), /invalidPath/)
   }
-  assert.deepEqual(any.asked, [], 'the gesture was read for a refused scheme')
+  assert.deepEqual(unasked.calls, [], 'the gesture was read for a refused scheme')
   assert.deepEqual(any.opened, [])
 })
 
-/** The `cairn:invoke` dispatcher, lifted. */
-function liftInvoke(COMMANDS) {
-  const body = [appFn('invokeCommand'), 'return invokeCommand'].join('\n')
-  const toEnvelope = async (work) => ({ ok: true, value: await work() })
-  // eslint-disable-next-line no-new-func
-  return new Function('COMMANDS', 'toEnvelope', body)(COMMANDS, toEnvelope)
-}
-
 test('U19 cairn:invoke — only an own string key names a command, and the command gets the IPC event', async () => {
   const calls = []
-  const COMMANDS = { open_external: (args, e) => { calls.push({ args, e }); return 'opened' } }
-  const invoke = liftInvoke(COMMANDS)
+  const commands = { open_external: (args, e) => { calls.push({ args, e }); return 'opened' } }
+  const invoke = createInvoke(commands)
   const evt = { tag: 'ipc event' }
   assert.deepEqual(await invoke(evt, 'open_external', { url: 'u' }), { ok: true, value: 'opened' })
   assert.deepEqual(await invoke(evt, 'open_external', null), { ok: true, value: 'opened' })
@@ -1067,19 +1046,34 @@ test('U19 cairn:invoke — only an own string key names a command, and the comma
   assert.equal(calls.length, 2, 'a non-string command reached a command')
 })
 
+test('cairn:invoke — a command put in the table later is the one that runs, and a §1.5 condition is an answer', async (t) => {
+  errorsOf(t)
+  // app-main.mjs wraps open_vault and write_note after the table is made.
+  const commands = { open_vault: () => 'ungated' }
+  const invoke = createInvoke(commands)
+  commands.open_vault = () => 'gated'
+  assert.deepEqual(await invoke({}, 'open_vault', {}), { ok: true, value: 'gated' })
+
+  commands.open_vault = createOpenVault({ vaultGate: { allows: async () => false }, openVault: assert.fail, beforeOpen: assert.fail })
+  assert.deepEqual(await invoke({}, 'open_vault', { path: '/x' }), { ok: false, error: { kind: 'invalidPath', path: '/x', reason: REASON } })
+  commands.open_vault = () => { throw new Error('a fault, not a condition') }
+  await assert.rejects(invoke({}, 'open_vault', {}), /a fault, not a condition/)
+})
+
 test('the clip and the gesture — app-main\'s wiring', () => {
   const has = (re, why) => assert.ok(re.test(appMain), why)
   has(/^const CLIP_ORIGIN = clipOrigin\(process\.env\.CAIRN_MW_ORIGIN\)$/m, 'the clip origin is not clipOrigin(CAIRN_MW_ORIGIN)')
   has(/protocol\.handle\(APP_SCHEME, withClips\(\s*clipHandler\(clipFetcher\(CLIP_ORIGIN\)/, 'app: does not route the clip route to clipHandler(clipFetcher(CLIP_ORIGIN))')
-  has(/^ipcMain\.handle\('cairn:invoke', invokeCommand\)$/m, 'cairn:invoke is not invokeCommand')
-  has(/^ {2}open_external: openExternalCommand,$/m, 'command 22 is not openExternalCommand')
+  has(/^ipcMain\.handle\('cairn:invoke', createInvoke\(COMMANDS\)\)$/m, 'cairn:invoke is not createInvoke(COMMANDS)')
+  has(/^ {2}open_external: createOpenExternal\(\{ shell \}\),$/m, 'command 22 is not createOpenExternal')
   // Nothing else in main hands a URL to the OS, and Electron's own hand-off of
   // a mailto: or custom-scheme navigation is refused, before the window.
-  assert.equal(appMain.split('shell.openExternal(').length - 1, 1, 'shell.openExternal is called somewhere else too')
+  const shipped = SHELL_FILES.filter((f) => /\.[mc]js$/.test(f)).map((f) => readFileSync(join(ROOT, 'electron-shell', f), 'utf8')).join('\n')
+  assert.equal(shipped.split('shell.openExternal(').length - 1, 1, 'shell.openExternal is called somewhere else too')
+  assert.equal(shipped.split('shell.openPath(').length - 1, 0, 'main opens a path for the page')
   const perm = "session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission !== 'openExternal'))"
   assert.equal(appMain.split(perm).length - 1, 1, 'the openExternal permission is not refused (exactly once)')
   assert.equal(appMain.split('setPermissionRequestHandler(').length - 1, 1, 'a second permission handler would replace the first')
   assert.ok(appMain.indexOf(perm) < appMain.indexOf('win = new BrowserWindow('), 'the permission handler is installed after the window')
   has(/win\.webContents\.on\('will-navigate', \(e\) => e\.preventDefault\(\)\)/, 'the main frame may navigate')
-  assert.equal(appMain.split('shell.openPath(').length - 1, 0, 'main opens a path for the page')
 })
