@@ -347,6 +347,12 @@ export interface ImageSize {
 /** A reserved box bigger than this is a malformed header, not a picture. */
 const MAX_IMAGE_DIM = 32768
 
+function sized(width: number, height: number): ImageSize | null {
+  return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
+    ? { width, height }
+    : null
+}
+
 function u16be(b: Uint8Array, i: number): number {
   return (b[i]! << 8) | b[i + 1]!
 }
@@ -382,18 +388,14 @@ export function imageSize(bytes: Uint8Array): ImageSize | null {
   ) {
     const width = u32be(bytes, 16)
     const height = u32be(bytes, 20)
-    return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
-      ? { width, height }
-      : null
+    return sized(width, height)
   }
 
   // GIF: logical screen width/height are little-endian u16s at 6 and 8.
   if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
     const width = u16le(bytes, 6)
     const height = u16le(bytes, 8)
-    return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
-      ? { width, height }
-      : null
+    return sized(width, height)
   }
 
   // JPEG: walk the markers to the first Start Of Frame.
@@ -426,9 +428,7 @@ export function imageSize(bytes: Uint8Array): ImageSize | null {
         if (i + 9 > n) return null
         const height = u16be(bytes, i + 5)
         const width = u16be(bytes, i + 7)
-        return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
-          ? { width, height }
-          : null
+        return sized(width, height)
       }
       i += 2 + size
     }
@@ -445,7 +445,7 @@ export function imageSize(bytes: Uint8Array): ImageSize | null {
     if (kind === 'VP8X' && n >= 30) {
       const width = u24le(bytes, 24) + 1
       const height = u24le(bytes, 27) + 1
-      return width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM ? { width, height } : null
+      return sized(width, height)
     }
     if (
       kind === 'VP8 ' && n >= 30 &&
@@ -453,16 +453,14 @@ export function imageSize(bytes: Uint8Array): ImageSize | null {
     ) {
       const width = u16le(bytes, 26) & 0x3fff
       const height = u16le(bytes, 28) & 0x3fff
-      return width > 0 && height > 0 && width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM
-        ? { width, height }
-        : null
+      return sized(width, height)
     }
     if (kind === 'VP8L' && bytes[20] === 0x2f) {
       const bits =
         (bytes[21]! | (bytes[22]! << 8) | (bytes[23]! << 16) | (bytes[24]! << 24)) >>> 0
       const width = 1 + (bits & 0x3fff)
       const height = 1 + ((bits >>> 14) & 0x3fff)
-      return width <= MAX_IMAGE_DIM && height <= MAX_IMAGE_DIM ? { width, height } : null
+      return sized(width, height)
     }
   }
 
