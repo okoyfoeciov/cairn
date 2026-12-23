@@ -135,8 +135,6 @@
 
 #mm-editor[readonly] { cursor: progress; }
 
-#memoir ::selection { background: var(--text-selection); }
-
 /* No `scrollbar-color` or `scrollbar-width` on #memoir or inside it.
    Chromium drops `::-webkit-scrollbar` styling on a scroller whose own value
    of either is not `auto`, and `scrollbar-color` inherits, so one set on

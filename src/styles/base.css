@@ -170,9 +170,11 @@ body [contenteditable=""] {
  * the editor's and the two name editors' — and the tree's rename field opened
  * with Chromium's DEFAULT BLUE against Obsidian's accent wash until this rule
  * existed, which is visible in any side-by-side of the two renaming a note.
- * `editor.css`'s `.cm-editor ::selection` is now redundant with this and is left
- * alone: it names the same token, so the two cannot disagree. */
-::selection { background-color: var(--text-selection); }
+ *
+ * ON THE ROOT, AND ONLY HERE.  The colour is inherited, so every element has it.
+ * A rule that names no root is worked out again for each element that is styled,
+ * a third of the price of styling a page (`highlight-css.test.mjs`). */
+:root::selection { background-color: var(--text-selection); }
 
 /* No focus ring on the shell.  Rows are not individually focusable; the tree
  * container takes focus and keyboard navigation moves `.is-active`

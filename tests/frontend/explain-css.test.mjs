@@ -128,12 +128,12 @@ test('every rule is scoped to the band, or is one of the two cairn-explain highl
     assert.ok(b.media === null || b.media === REDUCED, `unexpected media block: ${b.media}`)
     for (const s of selectors(b.prelude)) {
       const scoped = s === '.ep-explain' || s === '.ep-explain[hidden]' || s.startsWith('.ep-explain ')
-      const highlight = /^::highlight\(cairn-explain-(hover|mark)\)$/.test(s)
+      const highlight = /^:root::highlight\(cairn-explain-(hover|mark)\)$/.test(s)
       assert.ok(scoped || highlight, `selector escapes the band: ${s}`)
     }
   }
-  assert.ok(rule('::highlight(cairn-explain-hover)')['background-color'], 'no hover highlight wash')
-  assert.ok(rule('::highlight(cairn-explain-mark)')['background-color'], 'no mark highlight wash')
+  assert.ok(rule(':root::highlight(cairn-explain-hover)')['background-color'], 'no hover highlight wash')
+  assert.ok(rule(':root::highlight(cairn-explain-mark)')['background-color'], 'no mark highlight wash')
 })
 
 test('exactly one scroller declaration, .ex-scroll (one per half, both from this rule), and no scrollbar-color', () => {

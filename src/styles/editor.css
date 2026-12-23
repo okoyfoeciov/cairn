@@ -240,8 +240,6 @@
  * the values the contract states, and the wrapper is invisible to them. */
 .nc-block { display: flow-root; }
 
-.cm-editor ::selection { background: var(--text-selection); }
-
 /* ---- 2. the fenced code block (§5.3, B8/M34) ---------------------------
  * ONE class on EVERY line of the block, opening fence to closing fence
  * INCLUSIVE.  FENCE LINES ARE ORDINARY CODE LINES — same fill, same 14px mono,

@@ -448,9 +448,10 @@
  * the pick the band is showing; the mark is the stronger wash, and a hovered
  * mark gets both.  Highlights cannot be scoped by an ancestor (a text run takes
  * its highlight style from its own parent element), so these two are global;
- * the registry names are the reader's alone. */
-::highlight(cairn-explain-hover) { background-color: var(--bg-modifier-hover); }
-::highlight(cairn-explain-mark) { background-color: color-mix(in srgb, var(--text-accent) 22%, transparent); }
+ * the registry names are the reader's alone.  On the root for the reason
+ * base.css gives at `:root::selection`. */
+:root::highlight(cairn-explain-hover) { background-color: var(--bg-modifier-hover); }
+:root::highlight(cairn-explain-mark) { background-color: color-mix(in srgb, var(--text-accent) 22%, transparent); }
 
 /* ── FIFTH EXEMPTION TO §5.1 RULE 5 (base.css: `transition: none !important;
  * animation: none !important`), E109.  Two motions, both comart's:
