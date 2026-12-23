@@ -847,3 +847,123 @@ test('E112 — a vault re-apply while on Memoir keeps the hidden preview (or boo
     assert.equal(tabs.st.path, 'B.epub', 'a rescan dropped the hidden book from the note tab')
   }
 })
+
+/* ═══ a delete still running — what is on screen when it lands is asked again ═ */
+
+/** `X.md` is open and its delete is confirmed and still running: `land(err)`
+ *  ends it.  The guard drops the editor's note, as the real one does. */
+async function deletingOpenNote(extra = {}) {
+  const st = { cur: null, dirty: false, land: null, switchTo: null }
+  let hooks
+  let release
+  const booted = await bootPreview({
+    './editor:currentPath': () => st.cur,
+    './editor:isDirty': () => st.dirty,
+    './editor:openNote': (a) => { st.cur = a[0]; hooks.onPathChanged(a[0]); return Promise.resolve({ ok: true, path: a[0] }) },
+    './editor:showEmpty': () => { st.cur = null; st.dirty = false; hooks.onEmpty() },
+    './editor:guardDeleteOfOpenNote': () => { st.cur = null; st.dirty = false; return Promise.resolve('proceed') },
+    './modal:openModal': (a) => Promise.resolve(a[0].title.startsWith('Delete ') ? 'delete' : 'keep'),
+    './ipc:deleteEntry': () => new Promise((res, rej) => { st.land = (err) => (err ? rej(err) : res({})) }),
+    './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return new Proxy({}, { get: () => () => undefined }) },
+    ...extra,
+  })
+  hooks = booted.got.hooks
+  st.switchTo = async (over) => { await release('switch'); await booted.apply(vaultInfo({ root: '/tmp/B', name: 'B', ...over })) }
+  await booted.apply(vaultInfo())
+  booted.got.treeHost.openNote('X.md')
+  await drain()
+  booted.got.treeHost.onDeleteRequest('X.md', false)
+  await drain()
+  assert.equal(typeof st.land, 'function', 'fixture: the delete never started')
+  assert.equal(st.cur, null, 'fixture: the guard did not run')
+  return { ...booted, st }
+}
+
+const lastNotes = (calls) => calls.argsOf('patchUi').filter((a) => 'lastNote' in a[0]).map((a) => a[0].lastNote)
+
+test('a note, a book or a file opened while a delete runs keeps the pane when the delete lands or fails', async () => {
+  for (const other of ['B.md', 'B.epub', 'pics/b.png']) {
+    for (const err of [null, { kind: 'trashUnavailable' }]) {
+      const { calls, got, tabs, st } = await deletingOpenNote({
+        './reader:mountReader': () => {
+          const rs = { path: null, visible: false }
+          return fakeReader(rs, (p) => { rs.path = p; rs.visible = true; return Promise.resolve(true) }).reader
+        },
+      })
+      got.treeHost.openNote(other)
+      await drain()
+      calls.clear()
+      await quietly(async () => { st.land(err); await drain() })
+      const leg = `${other}, delete ${err ? 'refused' : 'done'}`
+      assert.equal(calls.countOf('showEmpty'), 0, `${leg}: the document opened meanwhile was dropped`)
+      assert.equal(tabs.st.path, other, `${leg}: the tab lost it`)
+      assert.deepEqual(lastNotes(calls), [], `${leg}: lastNote no longer names it`)
+    }
+  }
+})
+
+test('the pane of the deleted note is emptied on every exit, a lost vault included', async () => {
+  for (const [leg, err, lost] of [['done', null, false], ['refused', { kind: 'io' }, false], ['vault lost', { kind: 'vaultLost' }, true]]) {
+    const { calls, got, tabs, st } = await deletingOpenNote()
+    if (lost) got.chromeDeps.onVaultLost('/tmp/A')
+    calls.clear()
+    await quietly(async () => { st.land(err); await drain() })
+    assert.equal(calls.countOf('showEmpty'), 1, `${leg}: text the editor can no longer save stayed on screen`)
+    assert.equal(tabs.st.path, null, leg)
+  }
+})
+
+test('the same note opened again while its delete runs: kept if the delete fails, or if it holds new text', async () => {
+  for (const [leg, err, dirty, dropped] of [
+    ['refused', { kind: 'trashUnavailable' }, false, 0],
+    ['done, new text', null, true, 0],
+    ['done, clean', null, false, 1],
+  ]) {
+    const { calls, got, st } = await deletingOpenNote()
+    got.treeHost.openNote('X.md')
+    await drain()
+    st.dirty = dirty
+    calls.clear()
+    await quietly(async () => { st.land(err); await drain() })
+    assert.equal(calls.countOf('showEmpty'), dropped, leg)
+    assert.equal(st.cur, dropped ? null : 'X.md', leg)
+  }
+})
+
+test('a vault switch while a delete runs ends the sequence and leaves the new vault alone', async () => {
+  for (const err of [null, { kind: 'notFound' }]) {
+    const { calls, st } = await deletingOpenNote({
+      'tree:getSelection': () => [{ path: 'X.md', isDir: false }, { path: 'Y.md', isDir: false }],
+    })
+    await st.switchTo({ lastNote: 'N.md', bookmarks: { 'X.md/b.epub': { chapter: 1 } } })
+    assert.equal(st.cur, 'N.md', 'fixture: the new vault did not open its note')
+    calls.clear()
+    await quietly(async () => { st.land(err); await drain() })
+    const leg = err ? 'refused' : 'done'
+    assert.equal(st.cur, 'N.md', `${leg}: the new vault's note was dropped`)
+    assert.equal(calls.countOf('forgetCursor'), 0, `${leg}: the new vault forgot a cursor`)
+    assert.equal(calls.argsOf('patchUi').some((a) => 'bookmarks' in a[0]), false, `${leg}: the new vault forgot a bookmark`)
+    assert.equal(calls.argsOf('openModal').some((a) => a[0].title === 'Delete file'), false,
+      `${leg}: the old vault's next file was asked about in the new one`)
+  }
+})
+
+test('a note opened while the previewed file is being deleted keeps the tab', async () => {
+  let land
+  const { calls, got, preview, tabs } = await bootWithNote({
+    './modal:openModal': () => Promise.resolve('delete'),
+    './ipc:deleteEntry': () => new Promise((r) => { land = r }),
+  })
+  got.treeHost.openNote('pics/a.png')
+  await drain()
+  got.treeHost.onDeleteRequest('pics/a.png', false)
+  await drain()
+  got.treeHost.openNote('a.md')
+  await drain()
+  assert.equal(preview.st.path, null, 'fixture: the note did not take the tab')
+  calls.clear()
+  land({})
+  await drain()
+  assert.equal(tabs.st.path, 'a.md', 'the tab lost the note that is open')
+  assert.deepEqual(lastNotes(calls), [], 'lastNote no longer names it')
+})

@@ -953,11 +953,7 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
   // folder in front of it, and both reach here.  A book lives in the same tab
   // as a note, but it has no dirty buffer: only the note takes the guard.
   const editorPath = currentPath()
-  const bookPath = reader?.path() ?? null
-  const filePath = preview?.path() ?? null
   const hitsEditor = editorPath !== null && (editorPath === path || editorPath.startsWith(path + '/'))
-  const hitsBook = bookPath !== null && (bookPath === path || bookPath.startsWith(path + '/'))
-  const hitsPreview = filePath !== null && isUnderPath(filePath, path)
 
   if (hitsEditor) {
     // Steps 1-4.  Never throws.  `'abort'` means the user said Cancel, or the
@@ -968,7 +964,12 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
     if (guard === 'abort') return 'cancelled'
   }
 
-  // Steps 5 and 6.
+  // Steps 5 and 6.  The user goes on working while the delete runs, and
+  // `showEmpty()` drops text without writing it: from here on, what the tab
+  // holds and which vault is open are asked again, never remembered.  A vault
+  // that is only LOST still has its pane to settle; one that was switched does
+  // not, because `releaseVault` emptied the pane.
+  const sameVault = (): boolean => (vault?.root ?? null) === root
   try {
     await deleteEntry(path, false)
   } catch (err) {
@@ -981,20 +982,27 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
     // explicitly to drop it ("Delete without saving").  Leaving it on screen
     // would be the state that LOOKS recoverable and is not, which is the exact
     // shape of the bug this function is fixing.
-    if (hitsEditor) {
-      // The file is still there; only the editor's guard may have cleared it.
-      // A book does not need to close for a failed delete.
+    //
+    // Only while nothing else holds the tab.  The file is still there, so a
+    // book needs no closing, and neither does the note if it was opened again.
+    if (hitsEditor && sameVault() && noteTabPath() === null) {
       showEmpty()
       hideFind()
     }
     // The pane is settled BEFORE the dialog goes up, so the modal is the last
     // thing drawn and the user is not answering a question over a stale pane.
     await reportDeleteFailure(path, isDir, err)
-    return 'failed'
+    return sameVault() ? 'failed' : 'cancelled'
   }
+  // The new vault may have a file of the same name; nothing of it is forgotten.
+  if (!sameVault()) return 'cancelled'
   forgetCursor(path)
-  if (hitsBook) reader?.close()
-  if (hitsPreview) {
+  const holdsDeleted = (view: { path(): string | null } | null): boolean => {
+    const held = view?.path() ?? null
+    return held !== null && isUnderPath(held, path)
+  }
+  if (holdsDeleted(reader)) reader?.close()
+  if (holdsDeleted(preview)) {
     // The note tab's document is gone: what `showEmpty`'s `onEmpty` does for
     // a note, so the tab does not go on naming a deleted file.
     preview?.close()
@@ -1002,7 +1010,11 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
     tree.setActivePath(null)
     patchLastNote(null)
   }
-  if (hitsEditor) {
+  // Nothing holds the tab, or the deleted note was opened again meanwhile.  New
+  // text in it stays: the refresh below marks the note detached, and its bar
+  // offers to save it elsewhere.
+  const held = noteTabPath()
+  if (hitsEditor && (held === null || (isUnderPath(held, path) && !isDirty()))) {
     showEmpty()
     hideFind()
   }
@@ -1010,7 +1022,7 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
   // exact/descendant key after that save so no bookmark outlives its book.
   forgetBookmarks(path)
   await refreshTree()
-  return 'deleted'
+  return sameVault() ? 'deleted' : 'cancelled'
 }
 
 /**
