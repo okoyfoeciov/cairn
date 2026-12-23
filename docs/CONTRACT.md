@@ -156,7 +156,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | E31 | A search subscription ends on `complete` or `error`, not at call return | §0.20, §1.3 |
 | E32 | **Removed** — G-b's closure; the handshake it proved is §1.6 | §1.6 |
 | E33 | **Removed** — step 7; single-instance and the quit paths are §1.6 | §1.6 |
-| E34 | Packaging: `tools/package-electron.mjs`, no electron-builder, refuses stale artefacts | §0.20.5 |
+| E34 | Packaging: `tools/package-electron.mjs`, no electron-builder, refuses to package without the page's bundle | §0.20.5 |
 | E35 | Tauri is deleted; the stack is Electron and the TypeScript core in `core-ts/` | §0.20.6 |
 | E36 | **Removed** — the two defects the deletion found; the sidebar width now crosses via `additionalArguments` | §0.7 |
 | E37 | **Removed** — G10's instrument | §0.21.3 |
@@ -533,8 +533,9 @@ Each cost time and none produced an error message.
 #### §0.20.5 — Packaging (E34)
 
 `tools/package-electron.mjs` builds the artefact with no `electron-builder` and no dependency. It
-REFUSES to build anything unless the core and the bundle already exist and are current, and says
-which is missing rather than packaging a stale one. The stylesheet is INLINED into the page
+builds the core itself, every time. It REFUSES to package when Electron's own files or the page's
+bundle are missing, and says which. It cannot tell that a bundle is old, so `npm run package:deb` and
+`npm run package:mac` build that first. The stylesheet is INLINED into the page
 (`build-app.mjs`), so a package cannot render unstyled; Electron's `default_app.asar` is removed so
 a packaging mistake cannot fall back to the welcome screen. `electron-shell/package.test.mjs` runs
 the shipped binary through a real tree-row click and a real contenteditable insertion and then reads
@@ -4956,8 +4957,8 @@ reproducible** — the ad-hoc designated requirement is a bare `cdhash` — so e
 code identity and **TCC Files-and-Folders grants are re-prompted after every rebuild**: a permanent,
 accepted property of the app, not a defect awaiting a certificate. **Packaging ships through the
 1.0.0 release** (`.github/workflows/release.yml`, on every push to `main`, after the checks of
-`ci.yml` have passed, §9 E5); day-to-day dev still runs from the checkout with `npm run
-electron:app`.
+`ci.yml` and the core's tests on a Mac have passed, §9 E5); day-to-day dev still runs from the
+checkout with `npm run electron:app`.
 
 ### 6.5 Acceptance gates (consolidated)
 

@@ -957,8 +957,8 @@ on a Mac:
 - the trash through Electron's `shell.trashItem` (CONTRACT §7.3.1), a refusal of it included
   (`electron-shell/trash-refused.test.mjs` runs there, and touches nothing of the user's);
 - one recursive `fs.watch` for the whole vault;
-- `cp -p` for a note's Finder tags and access list, and the permanent delete of a folder with folders
-  in it;
+- `/bin/cp` for a note's Finder tags and access list, and the permanent delete of a folder with
+  folders in it;
 - the shell that asks whether a disk answers (`disk-probe.ts`), with `/bin/df` on a dead mount.
 
 Known to be weaker there, by construction:
@@ -974,7 +974,8 @@ Known to be weaker there, by construction:
 
 *Closed by:* `node --test core-ts/tests/*.test.ts` and `trash-refused.test.mjs` on a Mac, then one
 save of a note with a Finder tag, one accepted trash, and one permanent delete of a folder, in the
-signed app.
+signed app. `release.yml` runs those tests on GitHub's Mac and publishes nothing before they pass, but
+it has not run yet.
 
 ### X-19 · A disk that stops answering 🟡
 
