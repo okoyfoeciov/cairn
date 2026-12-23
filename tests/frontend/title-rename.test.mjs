@@ -188,6 +188,43 @@ test('a note switch while the field is open never renames the new note', async (
   assert.equal(titleWidget().base, 'b')
 })
 
+test('what the old field does after a note switch leaves the new note its focus and its open title', async () => {
+  const ipc = makeIpc({ 'a.md': 'x', 'b.md': 'y' })
+  const view = globalThis.window.__CM_VIEW__
+  for (const [name, log] of [['a', []], ['c', ['rename a.md -> c.md']]]) {
+    await open(ipc, 'a.md')
+    const old = clickTitle()
+    old.input.value = name
+    await ED.openNote('b.md')
+    const next = clickTitle()
+    view.hasFocus = false
+    leave(old.input)
+    await settle()
+    assert.deepEqual(ipc.log, log)
+    assert.equal(view.hasFocus, false, 'the focus was taken from the field that has it now')
+    assert.equal(isOpen(next.el), true)
+    assert.equal(titleWidget().ignoreEvent(), true, 'CodeMirror would take the clicks in the open field')
+  }
+})
+
+/* A `setState` that drops the field blurs it while CodeMirror is updating, and
+ * a dispatch from there throws. */
+test('the blur itself touches nothing: the field closes in a later task', async () => {
+  const ipc = makeIpc({ 'a.md': 'x' })
+  await open(ipc, 'a.md')
+  const view = globalThis.window.__CM_VIEW__
+  const { el, input } = clickTitle()
+  view.hasFocus = false
+  const { state } = view
+  leave(input)
+  await Promise.resolve()
+  assert.equal(view.state, state, 'dispatched inside the blur')
+  assert.equal(view.hasFocus, false, 'took the focus inside the blur')
+  await settle()
+  assert.equal(isOpen(el), false)
+  assert.equal(view.hasFocus, true)
+})
+
 test('a field left behind by an emptied pane renames nothing', async () => {
   const ipc = makeIpc({ 'a.md': 'x' })
   await open(ipc, 'a.md')
