@@ -47,8 +47,7 @@
  *     Unknown combinations are rejected rather than silently misread.
  *
  * The whole validation is integer work over already-decoded typed arrays: five
- * O(N) passes, no allocation, no string work.  Measured cost is reported in the
- * conformance note at the foot of this file.
+ * O(N) passes, no allocation, no string work.
  */
 
 import { splitExt } from './inline-edit'
