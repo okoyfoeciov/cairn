@@ -1,146 +1,73 @@
 #!/usr/bin/env node
 /**
- * tools/scroll-bench.mjs -- SCROLL, ON ELECTRON: what the compositor presents,
- * what the tree's `scroll` handler costs, and how long input takes to reach
- * the glass.
+ * tools/scroll-bench.mjs -- SCROLL: what the compositor presents, what the tree's
+ * `scroll` handler costs, and how long input takes to reach the glass.
+ *
+ * NO CLOCK IS READ IN THE PAGE.  Every number is the timestamp of a Chromium TRACE
+ * EVENT: whole microseconds, which are not clamped the way a page's own clock is.
+ * `traceQuantumMs()` measures that instead of assuming it.  A budget about dropped
+ * frames is a property of the TAIL, so a mean is never quoted alone.
  *
  * ===========================================================================
- * THIS IS A REWRITE. THE FILE IT REPLACES MEASURED AN ENGINE THAT IS DELETED.
+ * THE FOUR QUANTITIES
  * ===========================================================================
- * v1 (1,673 lines) drove the Tauri/WebKitGTK binary through a probe stapled
- * into a staged copy of the frontend, and read its results back out of
- * `bench.jsonl` as chunked base64.  §8.2 step 10 deleted that binary, and from
- * 2026-09-08 the file refused to run at all -- deliberately, so that nobody
- * measured a dead engine by accident (CONTRACT §0.21.1 is what happens when a
- * stale artefact is left runnable).  Its own revival note named the work:
- * point the launch at Electron, drop `cargo tauri build`, re-derive the frame
- * model.  This is that work.
- *
- * WHAT SURVIVES FROM v1, UNCHANGED, AND WHY:
- *   * `cairnScrollPlan` -- the four-phase plan (step / momentum / jump / ends).
- *     The `jump` phase is the only way to reach the whole-pool repaint, which
- *     is where §5.12.6(d)'s budget is actually spent, and no wheel gesture can
- *     produce it.  Its invariant (no two consecutive equal tops, because an
- *     unchanged `scrollTop` fires no event) is still load-bearing.
- *   * `verdictFor` / `snapToQuantum` -- the quantisation-aware verdict.  The
- *     clock is different now (see below) but the rule is the same one, and it
- *     is the rule the contract's readers already know.
- *   * `distribution` -- a budget about dropped frames is a TAIL property.  A
- *     mean over 2,000 calls moves 0.018 ms for a 9 ms event.  Never a mean
- *     alone.
- *   * `containmentCheck`, `screenIsLocked`, kill-on-every-path.
- *
- * WHAT IS GONE, AND THIS IS THE BIGGEST SIMPLIFICATION:
- *   v1 spent ~300 lines defeating WebKit's `performance.now()` clamp, which
- *   has been 1 ms, 100 µs and 20 µs across versions and is not knowable in
- *   advance.  **This harness never reads a clock in the page.**  Every number
- *   below is a Chromium TRACE EVENT timestamp -- integer microseconds, from
- *   `base::TimeTicks`, not exposed to the page and therefore not clamped for
- *   fingerprinting.  The quantum is 0.001 ms against a 2 ms budget: three
- *   orders of magnitude of headroom where v1 had none.  `traceQuantumMs()`
- *   MEASURES it rather than asserting it, because "the clock is fine" is
- *   exactly the assumption v1 was written to distrust.
- *
- * ===========================================================================
- * THE FOUR QUANTITIES, AND THE MECHANISM FOR EACH
- * ===========================================================================
- * 1. WHAT THE COMPOSITOR PRESENTED -- `viz`'s own `Display::DrawAndSwap`, one
- *    per frame that reached the screen, in the GPU process.  Spike O §28.1
- *    named metric choice "the most expensive single error" of that
- *    investigation and ruled: **quote the compositor.**  rAF over-reports by
- *    1.16x on Chromium (spike P §2); `requestAnimationFrame` appears nowhere
- *    in this file.
+ * 1. WHAT THE COMPOSITOR PRESENTED -- `viz`'s own `Display::DrawAndSwap`, one per
+ *    frame that reached the screen, in the GPU process.  Not rAF, which reports
+ *    more frames than the screen gets (1.16x, measured).
  *
  * 2. WHETHER FRAMES WERE DROPPED -- `PipelineReporter`, cc's own per-frame
- *    reporter, whose terminal `state` is `STATE_PRESENTED_ALL`,
- *    `STATE_DROPPED` or `STATE_NO_UPDATE_DESIRED`.  A dropped frame and a
- *    frame nobody asked for are different things and are counted separately;
- *    a harness that lumps them reports an idle app as janky.
+ *    reporter, whose terminal `state` is `STATE_PRESENTED_ALL`, `STATE_DROPPED`
+ *    or `STATE_NO_UPDATE_DESIRED`.  A dropped frame and a frame nobody asked for
+ *    are counted separately: lumped together, an idle app looks janky.
  *
  * 3. WHAT THE `scroll` HANDLER COST -- `devtools.timeline`'s `EventDispatch`,
- *    filtered to `data.type == 'scroll'`.  This is §5.12.6(d)'s gated
- *    quantity, measured in the real engine on real events, with NO probe in
- *    the page: v1 had to bracket the handler with two listeners of its own
- *    ("the sandwich") because WebKit exposed nothing; Chromium already emits
- *    the span.  It is an UPPER bound -- the trace event covers the whole
- *    dispatch, so it includes the dispatch machinery and any other listener on
- *    the path.  The tree's own listener (`src/tree.ts:2414`) is the only `scroll`
- *    listener in `src/`, so on this path the number is that handler plus
- *    dispatch overhead.
- *    Both `dur` (wall) and `tdur` (thread CPU) are reported: their difference
- *    is preemption by other main-thread work, which is a real scrolling cost
- *    but is NOT the handler's own cost, and the budget is written about the
- *    handler.
+ *    filtered to `data.type == 'scroll'`.  This is §5.12.6(d)'s gated quantity.
+ *    It is an UPPER bound: the event covers the whole dispatch, with its machinery
+ *    and any other listener on the path.  In the tree pane the only listener is
+ *    `scrollListener` in src/tree.ts.
+ *    Both `dur` (wall) and `tdur` (thread CPU) are reported: their difference is
+ *    other main-thread work, which is a real cost of scrolling but not the
+ *    handler's own, and the budget is about the handler.
  *
- * 4. HOW LONG INPUT TOOK TO REACH THE GLASS -- cc's `EventLatency`, keyed by
- *    event type.  Spike O §28.2 and spike P §8 both record input latency as
- *    never measured in this project, and the user's original complaint was a
- *    latency complaint ("laggy, not sharp").  This is the first instrument
- *    here that produces the number.
+ * 4. HOW LONG INPUT TOOK TO REACH THE GLASS -- cc's `EventLatency`, by event type.
  *
  * ===========================================================================
- * WHAT DRIVES THE SCROLL, AND WHY IT IS NOT `scrollTop` ANY MORE
+ * WHAT DRIVES THE SCROLL
  * ===========================================================================
- * v1's first documented caveat was "IT DRIVES `scrollTop`, NOT A WHEEL", for a
- * good reason: a synthesised `wheel` event from JS is untrusted and scrolls
- * nothing.  The Chrome DevTools Protocol has no such limit --
- * `Input.synthesizeScrollGesture` is dispatched by the BROWSER process and is
- * a trusted input event, so it travels the real path: browser -> renderer
- * compositor -> scroll on the compositor thread -> `scroll` event on main.
- * Measured: one coalesced `wheel` per presented frame, which is Chromium's
- * real cadence.
- *
- * So there are two phases and they answer different questions:
- *   gesture  a real trusted wheel gesture.  The ONLY phase that can produce a
- *            frame-rate number, because it is the only one where the
- *            compositor is doing what it does during a scroll.
- *   plan     v1's four-phase `scrollTop` plan, driven one assignment per
- *            animation frame.  NOT a frame-rate measurement -- an assignment
- *            is not a wheel and the cadence is the harness's -- but the only
- *            way to reach the `jump` path, where the handler repaints the
- *            whole pool.  Its handler samples are reported SEPARATELY and the
- *            gate verdict is taken over BOTH.
+ *   gesture  a real wheel gesture: `Input.synthesizeScrollGesture` is dispatched
+ *            by the browser process and is trusted, so it travels the real path.
+ *            The ONLY phase that can give a frame rate, because it is the only
+ *            one where the compositor does what it does during a scroll.
+ *   plan     `scrollTop` assignments in four phases, one per animation frame.
+ *            NOT a frame rate -- an assignment is not a wheel -- but the only way
+ *            to reach the `jump` path, where the handler repaints the whole pool.
+ *            Its handler samples are reported apart; the verdict is over BOTH.
  *
  * ===========================================================================
- * WHAT THIS HARNESS DOES NOT MEASURE -- READ BEFORE QUOTING ITS NUMBERS
+ * WHAT THIS DOES NOT MEASURE -- READ BEFORE QUOTING ITS NUMBERS
  * ===========================================================================
- *   1. IT DOES NOT MEASURE A TRACKPAD.  §4 of CLAUDE.md: the user works with a
- *      mouse, and momentum/rubber-band/fling are explicitly out of scope for
- *      v1.  `preventFling: true` is passed for that reason.
- *   2. IT DOES NOT MEASURE FEEL.  Spike P §5 is the standing warning: frame
- *      cadence was perfect while the app visibly stuttered, because the defect
- *      was distance-per-frame, not frames-per-second.  A green pacing report
- *      is not "scrolling is fine"; it is "the frames arrived".  Per-frame
- *      scroll DISTANCE uniformity is not measured here and is still unmeasured
- *      anywhere (spike P §8).
- *   3. IT DOES NOT MEASURE A PANEL IT CANNOT SEE.  The refresh rate is
- *      MEASURED from the presented-frame cadence, not read from a config, and
- *      a machine whose panel is 60 Hz cannot say anything about a 120 Hz
- *      deficit.  The deficit that motivated this rewrite (spike P §1: 105.6
- *      fps on a 120 Hz panel, "unexplained") is a DEBIAN observation and only
- *      the Debian machine can close it.  `--expect-hz` exists so that machine
- *      prints the deficit directly.
- *   4. IT DOES NOT GATE THE FRAME RATE.  No contract clause does.  The pacing
- *      block is a REPORT; the only verdict is §5.12.6(d)'s handler budget.
+ *   1. A TRACKPAD.  The user works with a mouse (CLAUDE.md §4), so momentum is
+ *      out of scope and `preventFling: true` is passed.
+ *   2. FEEL.  Frames can arrive in perfect time while the app visibly stutters,
+ *      when the distance per frame is uneven.  A green pacing report says "the
+ *      frames arrived" and not "scrolling is fine".
+ *   3. A PANEL IT CANNOT SEE.  The refresh rate is measured from the frames that
+ *      were presented, so a 60 Hz panel says nothing about a deficit at 120 Hz.
+ *      `--expect-hz` prints the deficit on a machine that has the panel.
+ *   4. A GATE ON THE FRAME RATE.  No contract clause sets one.  The pacing block
+ *      is a REPORT; the only verdict is §5.12.6(d)'s handler budget.
  *
  * ===========================================================================
- * VALIDITY, AND THE ONE RULE THAT IS NOT LIFTED
+ * WHEN A RUN COUNTS
  * ===========================================================================
- * CLAUDE.md §3 lifted the window etiquette on 2026-09-08 ("AUTOMATE
- * EVERYTHING"), so this harness opens a real, on-screen, 1920x964 window --
- * the same geometry G9 and G10 use -- and does not apologise for it.  v1's
- * `--geom` ceiling of 1000x700 and its focus-theft discard are both GONE, and
- * with them the reason its numbers were a documented LOWER bound (a small
- * window paints a smaller row pool).
- *
- * WHAT IS NOT LIFTED, because it is a validity rule and not an etiquette one:
+ * It opens a real, on-screen window of 1920x964, the size of gate G9: a smaller
+ * one paints a smaller row pool.
  *   * A LOCKED SCREEN INVALIDATES EVERY GRAPHICS NUMBER.  Checked before
  *     anything is launched; the run reports `result=NOT-TAKEN` and exits 4.
  *   * A RUN THAT PRESENTED NO FRAMES IS DISCARDED, not reported as 0 fps.
  *   * HEADLESS IS REFUSED for the pacing arm.  `CAIRN_HEADLESS=1` renders
- *     offscreen through Electron's frame-subscription path at a fixed
- *     software cadence; it is a different pipeline and its "fps" is a property
- *     of that path, not of the app.
+ *     offscreen at a fixed software cadence, so its "fps" is a property of that
+ *     path and not of the app.
  *
  * ===========================================================================
  * USAGE
@@ -155,7 +82,7 @@
  *   --pane tree|editor    which scroller (default tree)
  *   --selector CSS        override the scroller selector
  *   --nodes N             flat fixture size (default 50500 -> the 50,000 cap)
- *   --geom WxH            window (default 1920x964, the G9/G10 gate window)
+ *   --geom WxH            window (default 1920x964, gate G9's window)
  *   --speed PX_PER_S      gesture speed (default 2000)
  *   --distance PX         gesture distance (default 12000)
  *   --events N            plan-phase events (default 400; 0 skips the phase)
@@ -191,8 +118,8 @@ const REPO = path.resolve(HERE, '..')
  * leaked writing this file, and the symptom was not "a stray window" -- it was
  * that every LATER launch took the single-instance path, printed "another
  * instance already holds the lock" and exited, so the next measurement failed
- * to connect with sixty seconds of silence.  CLAUDE.md §3's "kill every
- * process you spawn, including on the error path" is exactly this hazard.
+ * to connect with sixty seconds of silence.  CLAUDE.md §5's rule to kill
+ * what you started, on the error path too, is about exactly this.
  *
  * `require('electron')` from plain node resolves to the executable path.
  */
@@ -237,8 +164,8 @@ export function distribution(samples) {
 const GRID_EPS_REL = 1e-9
 
 /**
- * Snap a sample onto the quantum grid.  KEPT FROM v1, where it changed a real
- * run's answer: a difference of two clamped reads is a multiple of `q` by
+ * Snap a sample onto the quantum grid.  It has changed a real run's answer: a
+ * difference of two clamped reads is a multiple of `q` by
  * construction, the subtraction of two large doubles does not know that, and
  * 9.1e-13 ms of dust turned a documented PASS into INCONCLUSIVE.  It moves
  * nothing that is not already within 1e-9 relative of a grid point.
@@ -254,7 +181,7 @@ function compareEps(q, budget) {
 }
 
 /**
- * The verdict, taken from quantisation-aware intervals.  KEPT FROM v1.
+ * The verdict, taken from quantisation-aware intervals.
  *
  *   provably within budget when `observed + q <= budget`
  *   provably over budget when   `observed - q >  budget`
@@ -296,11 +223,10 @@ export function verdictFor(samples, q, budget) {
 }
 
 /**
- * v1's four-phase scroll plan, byte-for-byte.  The `jump` phase is why it is
- * still here: `first > curLast || last < curFirst` repaints the WHOLE pool in
- * one event (`src/tree.ts`'s scroll listener, `:2414`), which is the worst case
- * the budget is about, and
- * a wheel gesture cannot reach it at any speed.
+ * The four-phase scroll plan.  The `jump` phase is the reason for it:
+ * `first > curLast || last < curFirst` repaints the WHOLE pool in one event
+ * (`scrollListener` in src/tree.ts), which is the worst case the budget is about,
+ * and a wheel gesture cannot reach it at any speed.
  *
  * INVARIANT: no two consecutive targets are equal.  Assigning the `scrollTop`
  * a scroller already has fires no `scroll` event, so a plan with a repeat
@@ -573,7 +499,7 @@ export function mainFrameBreakdown(events) {
  * the offset a frame carried is the last one set at or before that frame's
  * `DrawFrame`. Reading `scrollTop` from a rAF callback would have measured the
  * MAIN thread's copy of a value the compositor owns, one frame late and 1.16x
- * off the compositor's own rate (spike P §2).
+ * off the compositor's own rate.
  *
  * LEADING AND TRAILING STATIONARY FRAMES ARE TRIMMED. A six-second trace has
  * still frames at both ends -- before the gesture starts and after it stops --
@@ -885,9 +811,9 @@ function sh(cmd, args, opts = {}) {
 }
 
 /**
- * CLAUDE.md §3: a locked screen is NOT an etiquette rule.  rAF never fires,
- * every run is correctly rejected as occluded, and no graphics or memory
- * number may be reported from one.  Refusing is the correct outcome.
+ * CLAUDE.md §5: on a locked screen rAF never fires, every run is correctly
+ * rejected as occluded, and no graphics or memory number may be reported from
+ * one.  Refusing is the correct outcome.
  */
 export function screenIsLocked() {
   if (os.platform() !== 'darwin') return false
@@ -899,7 +825,7 @@ export function screenIsLocked() {
 }
 
 /**
- * CONTAINMENT, kept from v1 and still absolute: temp fixtures only, verified
+ * CONTAINMENT, and it is absolute: temp fixtures only, verified
  * under the platform temp dir and not under $HOME, /Users, /Library, /System
  * or /Applications, with symlinks resolved first -- macOS's /var is a link to
  * /private/var and a naive prefix test passes a $HOME temp dir.
@@ -925,7 +851,7 @@ export function containmentCheck(p, env) {
 /**
  * The fixture vault: N flat `.md` files at the root, plus ONE long note.
  *
- * FLAT, and at N > MAX_NODES on purpose (v1's reasoning, unchanged): `scan.rs`
+ * FLAT, and at N > MAX_NODES on purpose: the core's scan
  * stops the walk at 50,000 nodes, so the tree receives EXACTLY the cap and
  * every one of those nodes is a VISIBLE row with no expansion state --
  * `visibleCount` is then the cap, which is the quantity §5.12.6(d) is written
@@ -978,8 +904,7 @@ function launchCairn({ port, geom, vault, stateDir, extraArgs = [] }) {
 
 /**
  * The LIVE Obsidian on this machine, pointed at the same fixture, in a throw-
- * away profile.  MIRRORS tools/run-g10.sh, which established this shape:
- * `obsidian.json` lives at `<userData>/obsidian.json` and `--user-data-dir`
+ * away profile.  `obsidian.json` lives at `<userData>/obsidian.json` and `--user-data-dir`
  * SETS userData, so it is the profile root and not a nested directory.
  * Getting that wrong lands in the vault picker with no error at all.
  */
@@ -1102,7 +1027,7 @@ async function driveGesture(cdp, sid, { rect, distance, speed }) {
 }
 
 /**
- * PHASE `plan` -- v1's four-phase plan, one `scrollTop` assignment per
+ * PHASE `plan` -- the four-phase plan, one `scrollTop` assignment per
  * animation frame.  NOT a frame-rate measurement (an assignment is not a
  * wheel); the only way to reach the whole-pool repaint the budget is about.
  */
@@ -1150,11 +1075,10 @@ async function openLongNote(cdp, sid) {
 }
 
 /**
- * Obsidian into Cairn's layout contract.  MIRRORS tools/run-g10.sh's eval, and
- * adds the one thing G10 did not need: THE WINDOW SIZE.
+ * Obsidian into Cairn's layout contract, with THE WINDOW SIZE.
  *
- * G10 sets the capture size with `Emulation.setDeviceMetricsOverride`, which is
- * right for a screenshot and wrong here -- an emulated viewport is composited
+ * Not through `Emulation.setDeviceMetricsOverride`: that is right for a
+ * screenshot and wrong here -- an emulated viewport is composited
  * through a different path from a real window, and this file's whole subject is
  * that path.  Obsidian ships `contextIsolation: false, nodeIntegration: true`
  * (§8.3 K6 quotes it), so its renderer can reach its own BrowserWindow and set
@@ -1232,7 +1156,7 @@ function renderPhase(name, phase, out) {
           ' px) EXCLUDED: cc does not name the scroll node, so another scroller in')
         out.push('            the page interleaves into the same offset sequence')
       }
-      out.push('            (this is the half of "smooth" that cadence cannot see -- spike P §5)')
+      out.push('            (this is the half of "smooth" that cadence cannot see)')
     } else if (a.pacing.presentedSwaps > 30) {
       out.push('distance    NOT MEASURED: cc emitted no ScrollTree::SetScrollOffset for this pane')
     }
@@ -1339,9 +1263,7 @@ export function summaryLine(doc) {
  *
  *  `npm run pretest` runs this on every `npm test`.  It needs no display, no
  *  GPU and no app: `analyseTrace` is pure over an array of trace events, so a
- *  SYNTHETIC trace drives the whole analysis.  That is the point of the shape
- *  -- v1's analysis was tested and v1's parsing was not, because there was
- *  nothing to parse until an app had run.
+ *  SYNTHETIC trace drives the whole analysis, the parsing included.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /**
@@ -1397,7 +1319,7 @@ async function selfTest() {
   const check = (name, cond, detail) => { if (cond) pass++; else fails.push(name + (detail ? ' — ' + detail : '')) }
   const near = (a, b, eps) => Math.abs(a - b) <= eps
 
-  // --- the plan, kept from v1 ----------------------------------------------
+  // --- the plan ------------------------------------------------------------
   const maxTop = 50000 * 27 - 521
   const plan = cairnScrollPlan(maxTop, { rowH: 27, events: 520 })
   check('plan: about the requested number of events', plan.length >= 500 && plan.length <= 520, 'got ' + plan.length)
@@ -1409,7 +1331,7 @@ async function selfTest() {
   for (const ph of ['step', 'momentum', 'jump', 'ends']) check('plan: phase ' + ph + ' present', plan.some((p) => p.phase === ph))
   check('plan: survives a barely-scrollable scroller', cairnScrollPlan(27, { rowH: 27, events: 40 }).every((p) => p.top >= 0 && p.top <= 27))
 
-  // --- distribution and verdict, kept from v1 ------------------------------
+  // --- distribution and verdict --------------------------------------------
   const d = distribution([5, 1, 3, 2, 4])
   check('distribution: median', d.median === 3)
   check('distribution: max', d.max === 5)
@@ -1631,9 +1553,7 @@ async function main() {
   if (locked === true) {
     log('')
     log('NOT-TAKEN: the screen is locked.  Every frame is occluded, rAF does not fire, and no')
-    log('           graphics number from this machine would mean anything.  CLAUDE.md §3 keeps')
-    log('           this rule after the etiquette rules were lifted, because it is a validity')
-    log('           rule and not an etiquette one.')
+    log('           graphics number from this machine would mean anything (CLAUDE.md §5).')
     log('SCROLL-BENCH result=NOT-TAKEN reason=screen-locked')
     process.exit(4)
   }
@@ -1819,9 +1739,7 @@ async function main() {
       if (over) {
         notes.push(over + '/' + samples.length + ' ' + kind + ' ' + pane.name + ' scroll handlers exceeded ' + o.budget +
           ' ms (the TREE\'s budget, quoted here only as a yardstick). It cost no frames in this run -- see the ' +
-          'pacing block -- because Chromium scrolls this pane on the compositor thread. Under WebKitGTK with ' +
-          '`AsyncOverflowScrollingEnabled = NO`, which is what §5.12.6 was written against, the same handler ' +
-          'would have been on the critical path of every frame.')
+          'pacing block -- because Chromium scrolls this pane on the compositor thread.')
       }
     }
     const gPacing = phases.gesture.analysis.pacing
