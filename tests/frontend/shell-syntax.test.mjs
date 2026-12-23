@@ -137,7 +137,12 @@ test('the package ships every file the shell loads by name', () => {
   for (const f of ['confine.mjs', 'drafts.mjs', 'native.mjs']) {
     assert.ok(seen.has(f), `the walk never reached ${f}, so it proves nothing`)
   }
-  // A shipped probe is not reached above: harness/index.mjs loads it by its table.
+  /* The walk does not open these, so it cannot say that one is gone: the addon, the
+     page and the core are loaded by path, a shipped probe by harness/index.mjs's
+     table.  The probes that read the clipboard, secrets or codes stay out. */
+  assert.deepEqual(SHELL_FILES.filter((f) => !seen.has(f)).sort(),
+    ['app', 'cairn.node', 'core', 'harness/boot.mjs', 'harness/pixeltest.mjs'],
+    'shell-files.mjs lost a file that no import names, or ships one that nothing loads')
   for (const f of SHELL_FILES.filter((n) => /\.[mc]js$/.test(n))) {
     assert.ok(existsSync(join(SHELL, f)), `shell-files.mjs names ${f}, which does not exist`)
     walk(f, 'shell-files.mjs')
