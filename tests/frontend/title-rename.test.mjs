@@ -1,0 +1,239 @@
+// Owner: 03.  `node --test tests/frontend/title-rename.test.mjs`.
+// Spec: CONTRACT.md §5.4.2 (the inline title and its rename), §7.3 case 11.
+//
+// The SHIPPED `src/editor.ts` and title widget over `_editor-shim.mjs`'s
+// `EditorView`: a title is clicked, a name is typed, the field loses the focus,
+// and what reaches the transport is what is asserted.  Real clicks, the caret
+// and the focus itself are `electron-shell/ime-composition.test.mjs`.
+
+import { test, before, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { buildBundle } from './_bundle.mjs'
+import { viewShim } from './_editor-shim.mjs'
+import { ADocument } from './_minidom.mjs'
+
+/** @type {any} */ let ED
+/** @type {any} */ let doc
+
+before(async () => {
+  const bundle = await buildBundle(`
+    export * from './src/editor.ts'
+    export { titleField } from './src/livepreview.ts'
+  `, { plugins: [viewShim] })
+  doc = new ADocument()
+  doc.documentElement.style = {}
+  doc.addEventListener = () => {}
+  const createElement = doc.createElement.bind(doc)
+  doc.createElement = (tag) => {
+    const el = createElement(tag)
+    return Object.assign(el, { appendChild: (kid) => (el.append(kid), kid), setSelectionRange() {} })
+  }
+  globalThis.document = doc
+  globalThis.window = { __PIXELTEST__: true, addEventListener() {} }
+  ED = await import(bundle)
+  ED.mountEditor({})
+})
+
+beforeEach(() => { ED.showEmpty() })
+
+/** Longer than the one task the field waits before it closes. */
+const settle = () => new Promise((r) => setTimeout(r, 5))
+
+/** A transport that writes down when each call starts and ends. */
+function makeIpc(files) {
+  const ipc = {
+    files: { ...files }, log: [], held: [], holdWrites: false, failRenameWith: null,
+    async readNote(path) {
+      if (ipc.files[path] === undefined) throw { kind: 'notFound' }
+      return { text: ipc.files[path], mtimeMs: 1, flags: 0 }
+    },
+    async writeNote(path, text) {
+      ipc.log.push('write ' + path)
+      if (ipc.holdWrites) await new Promise((r) => ipc.held.push(r))
+      ipc.files[path] = text
+      ipc.log.push('written ' + path)
+      return { mtimeMs: 1 }
+    },
+    async renameEntry(path, name) {
+      ipc.log.push('rename ' + path + ' -> ' + name)
+      const err = ipc.failRenameWith
+      if (err) { ipc.failRenameWith = null; throw err }
+      const to = path.replace(/[^/]+$/, name)
+      ipc.files[to] = ipc.files[path]
+      delete ipc.files[path]
+      return { path: to }
+    },
+  }
+  return ipc
+}
+
+/** A held write blocks the one write chain, so a failed assertion must still
+ *  let it go or every later test waits for ever. */
+function release(ipc) {
+  ipc.holdWrites = false
+  ipc.held.splice(0).forEach((r) => r())
+}
+
+async function open(ipc, path) {
+  ED.configureEditor(ipc)
+  const r = await ED.openNote(path)
+  assert.equal(r.ok, true, JSON.stringify(r.err))
+}
+
+/** The title widget the current state draws. */
+function titleWidget() {
+  let widget = null
+  globalThis.window.__CM_VIEW__.state.field(ED.titleField).between(0, 0, (_f, _t, d) => { widget = d.spec.widget })
+  return widget
+}
+
+/** Click the title: the element, and the field that opened in it. */
+function clickTitle() {
+  const el = titleWidget().toDOM().children[0]
+  el.dispatch('click', { detail: 1, clientX: 0, clientY: 0 })
+  const input = el.querySelector('.nc-title-edit')
+  assert.ok(input, 'the click opened no field')
+  return { el, input, error: el.querySelector('.nc-title-error') }
+}
+
+const enter = (input) => input.dispatch('keydown', { key: 'Enter', preventDefault() {} })
+const leave = (input) => input.dispatch('blur', {})
+const isOpen = (el) => el.querySelector('.nc-title-edit') !== null
+
+test('Foo.MD: the title reads Foo, and a click followed by a click away renames nothing', async () => {
+  const ipc = makeIpc({ 'Foo.MD': 'x' })
+  await open(ipc, 'Foo.MD')
+  assert.equal(titleWidget().base, 'Foo')
+  const { el, input } = clickTitle()
+  assert.equal(input.value, 'Foo')
+  leave(input)
+  await settle()
+  assert.deepEqual(ipc.log, [], 'looking at a title renamed the file')
+  assert.equal(isOpen(el), false)
+  assert.equal(el.textContent, 'Foo')
+})
+
+test('Foo.MD typed over with Bar becomes Bar.md, as it does from the tree', async () => {
+  const ipc = makeIpc({ 'Foo.MD': 'x' })
+  await open(ipc, 'Foo.MD')
+  const { input } = clickTitle()
+  input.value = 'Bar'
+  enter(input)
+  await settle()
+  assert.deepEqual(ipc.log, ['rename Foo.MD -> Bar.md'])
+  assert.equal(ED.currentPath(), 'Bar.md')
+  assert.equal(titleWidget().base, 'Bar')
+})
+
+test('an unchanged name closes the field, also when the name itself would be refused', async () => {
+  const ipc = makeIpc({ 'CON.md': 'x' })
+  await open(ipc, 'CON.md')
+  for (const done of [enter, leave]) {
+    const { el, input, error } = clickTitle()
+    done(input)
+    await settle()
+    assert.equal(isOpen(el), false, 'the field stayed open over a name nobody typed')
+    assert.equal(el.textContent, 'CON')
+    assert.equal(error.textContent, '')
+  }
+  assert.deepEqual(ipc.log, [])
+})
+
+/* A write that is already running renames its temp file over the OLD path, so a
+ * rename beside it leaves the note in two places. */
+test('Enter and then a click away send ONE rename, after the write in flight', async (t) => {
+  const ipc = makeIpc({ 'a.md': 'x' })
+  t.after(() => release(ipc))
+  await open(ipc, 'a.md')
+  const view = globalThis.window.__CM_VIEW__
+  view.dispatch({ changes: { from: 0, insert: 'edited ' } })
+  ipc.holdWrites = true
+  const flush = ED.flushNow('manual')
+  await settle()
+
+  const { input } = clickTitle()
+  input.value = 'b'
+  enter(input)
+  leave(input)
+  await settle()
+  assert.deepEqual(ipc.log, ['write a.md'], 'the rename ran across the write')
+
+  release(ipc)
+  await flush
+  await settle()
+  assert.deepEqual(ipc.log, ['write a.md', 'written a.md', 'rename a.md -> b.md'])
+  assert.equal(ED.currentPath(), 'b.md')
+  assert.deepEqual(Object.keys(ipc.files), ['b.md'])
+})
+
+/* The switch itself can be what takes the focus: `open` is then already the new
+ * note when the field commits. */
+test('a note switch while the field is open never renames the new note', async () => {
+  const ipc = makeIpc({ 'a.md': 'x', 'b.md': 'y' })
+  await open(ipc, 'a.md')
+  const untouched = clickTitle()
+  await ED.openNote('b.md')
+  leave(untouched.input)
+  await settle()
+  assert.deepEqual(ipc.log, [])
+
+  await ED.openNote('a.md')
+  const typed = clickTitle()
+  typed.input.value = 'c'
+  await ED.openNote('b.md')
+  leave(typed.input)
+  await settle()
+  assert.deepEqual(ipc.log, ['rename a.md -> c.md'], 'the name belongs to the note it was typed over')
+  assert.equal(ED.currentPath(), 'b.md')
+  assert.equal(titleWidget().base, 'b')
+})
+
+test('a field left behind by an emptied pane renames nothing', async () => {
+  const ipc = makeIpc({ 'a.md': 'x' })
+  await open(ipc, 'a.md')
+  const { input } = clickTitle()
+  input.value = 'b'
+  ED.showEmpty()
+  leave(input)
+  await settle()
+  assert.deepEqual(ipc.log, [])
+})
+
+test('the rename uses the path the note has when its turn comes', async () => {
+  const ipc = makeIpc({ 'a.md': 'x' })
+  await open(ipc, 'a.md')
+  const moved = ED.runOnWriteChain(async () => {
+    await settle()
+    ipc.files['Sub/a.md'] = ipc.files['a.md']
+    delete ipc.files['a.md']
+    ED.adoptRenamedPath('a.md', 'Sub/a.md')
+  })
+  const { input } = clickTitle()
+  input.value = 'b'
+  enter(input)
+  await moved
+  await settle()
+  assert.deepEqual(ipc.log, ['rename Sub/a.md -> b.md'])
+  assert.equal(ED.currentPath(), 'Sub/b.md')
+})
+
+test('a refused rename keeps the field open with its message, and can be tried again', async () => {
+  const ipc = makeIpc({ 'a.md': 'x' })
+  await open(ipc, 'a.md')
+  const { el, input, error } = clickTitle()
+  input.value = 'taken'
+  ipc.failRenameWith = { kind: 'alreadyExists' }
+  enter(input)
+  await settle()
+  assert.equal(isOpen(el), true)
+  assert.equal(input.value, 'taken')
+  assert.equal(error.hidden, false)
+  assert.equal(error.textContent, 'That name is already taken')
+  assert.equal(ED.currentPath(), 'a.md')
+
+  input.value = 'free'
+  enter(input)
+  await settle()
+  assert.deepEqual(ipc.log, ['rename a.md -> taken.md', 'rename a.md -> free.md'])
+  assert.equal(ED.currentPath(), 'free.md')
+})

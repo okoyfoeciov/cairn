@@ -62,6 +62,7 @@ import {
 import { tables } from './tables'
 import { totp } from './totp'
 import { findMatches } from './find'
+import { displayName, parentOf } from './inline-edit'
 import { isSecretText, renderSecrets } from './secrets'
 /* §5.4.5.  It is TWO extensions behind one name — a `StateField` that replaces
    the frontmatter range with the Properties block, and a `transactionFilter`
@@ -1095,12 +1096,6 @@ export function forgetCursor(path: string): void {
   cursors.delete(path)
 }
 
-function basenameNoMd(path: string): string {
-  const slash = path.lastIndexOf('/')
-  const name = slash < 0 ? path : path.slice(slash + 1)
-  return name.endsWith('.md') ? name.slice(0, -3) : name
-}
-
 function buildDoc(path: string, text: string): EditorState {
   // F42/F84: building the state can THROW (a decoration or widget over the
   // note's text). Callers build first and only assign `open` after success,
@@ -1108,7 +1103,7 @@ function buildDoc(path: string, text: string): EditorState {
   // Set the title BEFORE the state exists so it is present on the very first
   // layout: the first body line's box top is then 113.0656 from frame one
   // (§5.4.2; was 113.8 before spike Q re-derived the ladder and the inset).
-  setInitialTitle(basenameNoMd(path))
+  setInitialTitle(displayName(path))
   return EditorState.create({ doc: text, extensions: EXTENSIONS })
 }
 
@@ -1390,7 +1385,7 @@ export function adoptRenamedPath(oldPath: string, newPath: string): void {
   rekeyCursor(open.path, next)
   open.path = next
   touchDraft()
-  view?.dispatch({ effects: setTitle.of(basenameNoMd(next)) })
+  view?.dispatch({ effects: setTitle.of(displayName(next)) })
   hooks.onPathChanged?.(next)
 }
 
@@ -1794,10 +1789,8 @@ async function snapshotLoserForKeepMine(): Promise<void> {
     return // gone or unreadable: nothing to preserve
   }
   if (disk.text === '') return // empty loser: no bytes worth a sidecar
-  const slash = note.path.lastIndexOf('/')
-  const parent = slash < 0 ? '' : note.path.slice(0, slash)
-  const base = slash < 0 ? note.path : note.path.slice(slash + 1)
-  const stem = base.endsWith('.md') ? base.slice(0, -3) : base
+  const parent = parentOf(note.path)
+  const stem = displayName(note.path)
   if (stem === '' || stem.startsWith('.') || stem.includes('/')) return
   const secs = Math.floor(Date.now() / 1000)
   for (let n = 0; n < 32; n++) {
@@ -1866,7 +1859,7 @@ async function doSaveAs(newPath: string): Promise<void> {
   note.path = newPath
   note.baseMtimeMs = receipt.mtimeMs
   note.bytes = utf8Len(text)
-  v.dispatch({ effects: setTitle.of(basenameNoMd(newPath)) })
+  v.dispatch({ effects: setTitle.of(displayName(newPath)) })
   hooks.onPathChanged?.(newPath)
   setDirty(false)
   setNoteState('live', null)
@@ -1978,7 +1971,10 @@ function flashBad(input: HTMLInputElement): void {
  */
 function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   const v = view
-  if (!v || !open) return
+  // Taken when the field OPENS: a note switch can be what blurs it, and `open`
+  // is then already the new note, which must not get this name.
+  const note = open
+  if (!v || !note) return
 
   const input = document.createElement('input')
   input.className = 'nc-title-edit'
@@ -2016,7 +2012,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   const restoreResting = (): void => {
     input.remove()
     msg.remove()
-    el.textContent = open ? basenameNoMd(open.path) : base
+    el.textContent = open ? displayName(open.path) : base
   }
 
   let closed = false
@@ -2027,7 +2023,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     restoreResting()
     // Still dispatched: when the name DID change this is what re-renders the
     // widget from state, and it is a no-op when it did not.
-    v.dispatch({ effects: setTitle.of(open ? basenameNoMd(open.path) : base) })
+    v.dispatch({ effects: setTitle.of(open ? displayName(open.path) : base) })
     v.focus()
   }
 
@@ -2048,25 +2044,38 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     }
   })
 
+  // The blur that follows an Enter must not send the rename a second time.
+  let busy = false
   const commit = async (): Promise<void> => {
+    if (closed || busy) return
     const name = input.value
+    const t = ipc
+    // Before `validateName`: a name nobody typed is neither sent nor refused.
+    if (!t || !open || name === base) {
+      // A blur arrives in the middle of the focus change, or of the CM6 update,
+      // that caused it.  Closing dispatches and takes the focus, so it waits.
+      await new Promise((r) => setTimeout(r))
+      if (open === note) close()
+      else closed = true   // the field went with its note: nothing to put back
+      return
+    }
     const bad = validateName(name)
     if (bad) { msg.textContent = bad; msg.hidden = false; flashBad(input); return }
-    const t = ipc
-    if (!t || !open) { close(); return }
+    busy = true
     try {
-      // Never a locally computed string: the new path comes from RenameResult.
-      // F35: the open note is read at commit time, and `adoptRenamedPath`
-      // re-checks it — a switch between the keystroke and the receipt must
-      // not relabel the note that is open now.
-      const before = open.path
-      const r = await t.renameEntry(before, name + '.md')
-      closed = true
-      endTitleEditing(v)
-      adoptRenamedPath(before, r.path)
-      // AFTER adoptRenamedPath, so the restored text is the new basename. A
-      // rename to a DIFFERENT name re-renders the widget on its own, but
-      // committing the name unchanged does not -- same leak as close().
+      // F35: on the write chain, so a rename never overlaps a write.
+      await enqueue(async () => {
+        // Read when the turn comes: the note can be moved during the wait.
+        const before = note.path
+        // Never a locally computed string: the new path comes from RenameResult.
+        const r = await t.renameEntry(before, name + '.md')
+        closed = true
+        if (open === note) endTitleEditing(v)
+        // F35: relabels the open note only if it is still the renamed one.
+        adoptRenamedPath(before, r.path)
+      })
+      if (open !== note) return
+      // AFTER adoptRenamedPath, so the restored text is the new basename.
       restoreResting()
       v.focus()
     } catch (e) {
@@ -2077,6 +2086,8 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
       msg.hidden = false
       flashBad(input)
       input.focus()
+    } finally {
+      busy = false
     }
   }
 
@@ -2086,7 +2097,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     if (e.key === 'Enter') { e.preventDefault(); void commit() }
     else if (e.key === 'Escape') { e.preventDefault(); close() }
   })
-  input.addEventListener('blur', () => { if (!closed) void commit() })
+  input.addEventListener('blur', () => { void commit() })
 }
 
 /* ===========================================================================

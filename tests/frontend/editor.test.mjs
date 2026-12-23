@@ -440,6 +440,19 @@ test('§7.3 case 7 Keep mine snapshots the disk loser to a .conflict- sidecar fi
   assert.match(ipc.files['a.md'], /mine/, 'the overwrite still landed')
 })
 
+test('§7.3 case 7 Keep mine names the sidecar without the extension in any case', async () => {
+  const ipc = makeIpc({ 'Sub/Foo.MD': 'theirs\n' })
+  const created = []
+  ipc.createNote = async (parent, name) => { created.push([parent, name]); return { path: parent + '/' + name + '.md' } }
+  mount(ipc)
+  await ED.openNote('Sub/Foo.MD')
+  type('mine')
+  await ED.keepMine()
+  assert.equal(created.length, 1)
+  assert.equal(created[0][0], 'Sub')
+  assert.match(created[0][1], /^Foo\.conflict-\d+$/)
+})
+
 test('§7.3 case 7 Keep mine still overwrites when the backup cannot be taken', async () => {
   const ipc = makeIpc({ 'a.md': 'theirs\n' })
   ipc.createNote = async () => { throw { kind: 'io', message: 'no room' } }
