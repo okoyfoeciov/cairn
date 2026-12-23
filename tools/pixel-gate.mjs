@@ -174,6 +174,25 @@ const SCENES = [
     await d.clickRow('Plain')
     await d.waitFor('the text', `/With two lines/.test(document.querySelector('#preview')?.textContent ?? '')`)
   }],
+  ['title-edit', async (d) => {
+    await d.clickRow('Second note')
+    await d.waitFor('the second note', `V().state.doc.toString().startsWith('The river again')`)
+    await d.click(`document.querySelector('.nc-title')`)
+    await d.waitFor('the title field', `document.activeElement?.className === 'nc-title-edit'`)
+  }],
+  ['title-refused', async (d, app) => {
+    await app.evaluate(`(document.activeElement.select(), 1)`)
+    await d.text('Note')
+    await app.key('Enter', 13)
+    await d.waitFor('the refusal', `!!document.querySelector('.nc-title-error:not([hidden])')`)
+    // The red flash lasts 200 ms, less than a picture takes, so it is put back.
+    await d.waitFor('the end of the flash', `!document.querySelector('.nc-title-edit.bad')`)
+    await app.evaluate(`(document.querySelector('.nc-title-edit').classList.add('bad'), 1)`)
+  }],
+  ['title-closed', async (d) => {
+    await d.esc()
+    await d.waitFor('the title at rest', `!document.querySelector('.nc-title-edit')`)
+  }],
   ['secret-note', async (d) => {
     await d.clickRow('Keys')
     await d.waitFor('the secret view', `!!document.querySelector('.is-secret')`)

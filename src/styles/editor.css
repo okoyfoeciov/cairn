@@ -431,7 +431,12 @@
 }
 
 /* Clicking the title renames the note.  The editor is an <input> of the same
- * metrics, pre-filled with the basename WITHOUT `.md` and fully selected. */
+ * metrics, pre-filled with the basename WITHOUT `.md`.
+ *
+ * No box.  [S] Obsidian 1.13.7 edits the title in place and app.css has no
+ * `.inline-title:focus` rule, so there is no fill, edge or ring.  [M] `none`,
+ * not a transparent border: two 1px borders grow the widget 2px and drop the
+ * text 1px on click.  `.bad` is an inset shadow for the same reason. */
 .nc-title-edit {
   font: inherit;
   line-height: inherit;
@@ -443,9 +448,8 @@
    * line-height had been carrying this lesson alone since the input-swap shipped. */
   letter-spacing: inherit;
   color: inherit;
-  background: var(--bg-form-field);
-  border: 1px solid var(--border-focus);
-  border-radius: var(--radius-s);
+  background: transparent;
+  border: none;
   padding: 0;
   margin: 0;
   width: 100%;
@@ -454,7 +458,7 @@
 }
 /* The TOKEN, X3 — never the raw #e05252 literal.  Flashed for 200ms when a
  * rejected character is dropped by the `beforeinput` filter (§7.3 case 11). */
-.nc-title-edit.bad { border-color: var(--text-error); }
+.nc-title-edit.bad { box-shadow: inset 0 0 0 1px var(--text-error); }
 
 /* `invalidName` / `alreadyExists` keep the editor OPEN with the message inline:
  * nothing is silently accepted-then-rejected (§7.3 case 11). */
