@@ -67,6 +67,12 @@ describe('runProbe', { concurrency: true }, () => {
     assert.equal(existsSync(got.vault), false)
   })
 
+  test('a suite can bring its own state folder', async () => {
+    const got = await run(`console.log('TAG ' + JSON.stringify(process.env.CAIRN_STATE_DIR))`,
+      { env: { CAIRN_STATE_DIR: '/the/suites/own' } })
+    assert.equal(got, '/the/suites/own')
+  })
+
   test('a run without the line fails with everything it printed', async () => {
     await assert.rejects(run(`console.log('OTHER {"a":1}'); console.error('the reason')`),
       /^Error: no TAG line; the app exited\nstdout:\nOTHER \{"a":1\}\n\nstderr:\nthe reason\n$/)

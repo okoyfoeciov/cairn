@@ -27,7 +27,8 @@ const PIPE_GRACE_MS = 2_000
  * Resolves with the object the probe printed as `TAG {json}`.  Rejects, with
  * everything the app printed, when there is no such line.
  *
- *   env            the probe's variable and what else this run needs
+ *   env            the probe's variable and what else this run needs; a state folder
+ *                  of its own when the suite has to put a state.json in it
  *   tag            the word the probe's line starts with
  *   files          the vault, as { 'Notes/a.md': text }
  *   args           more command-line arguments
@@ -54,7 +55,7 @@ export async function runProbe({
         ...env,
         CAIRN_HEADLESS: '1',
         CAIRN_VAULT: vault,
-        CAIRN_STATE_DIR: join(work, 'state'),
+        CAIRN_STATE_DIR: env.CAIRN_STATE_DIR || join(work, 'state'),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: ownGroup,
