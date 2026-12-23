@@ -1844,7 +1844,7 @@ test('§0.32.4/§0.34.4 — the tree keeps Obsidian\'s own 24px below and 12px a
 
   // …and NOT on the search panel, which is grouped with the tree in every other
   // rule in that file. It draws no context menu, so space below its last hit
-  // buys nothing, and Obsidian does not pad it either.
+  // buys nothing. Obsidian's own search list has 12px there, not this 24.
   assert.equal(/\.search-scroller[^{]*\{[^}]*padding-bottom/.test(treeCss), false,
     'the search panel grew bottom padding it has no use for')
 })

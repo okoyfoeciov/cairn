@@ -95,8 +95,9 @@
  * sides would move every row.  The safe-area inset is 0 on both of Cairn's
  * targets, so the `max()` is dropped.
  *
- * SCOPED TO THE TREE, not `.search-scroller`: Obsidian does not pad its search
- * panel. */
+ * SCOPED TO THE TREE, not `.search-scroller`: the search panel has no context
+ * menu and no create rows, so empty space below its last hit gains nothing.
+ * Obsidian pads its own search list 12px there (app.css:16556-16564), not 24. */
 /* §0.34.4 — AND OBSIDIAN'S OWN 12px AT THE TOP.  [S] Measured with its own
  * app.css over its own DOM: the gap from the nav buttons to the first row is
  * `.nav-header`'s 8px bottom padding (app.css:15784) plus
