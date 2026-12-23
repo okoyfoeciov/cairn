@@ -804,10 +804,11 @@ on Debian produces an error toast — the user was told the behaviour and chose 
 
 **E60 — iCloud is out of scope.** §7.3 case 9's evicted-placeholder path was never measured and the
 ask is withdrawn; Dropbox and OneDrive are named for the same reason. **DATA-LOSS gap G-d is
-CLOSED**: case 9 is PASS on the sync clients it was measured against (two real Syncthing daemons and
+CLOSED**: case 9 was PASS on the sync clients it was measured against (two real Syncthing daemons and
 a real divergent edit — `electron-shell/sync-client.test.mjs`). The mechanism is unchanged:
 temp+rename inside one directory, the `.`-prefixed temp name, the PID-aware sweep, and sync-client
-writes handled as case 7.
+writes handled as case 7. The measurement was taken with the core before this one and is still to be
+repeated (KNOWN-ISSUES X-23).
 
 **E61 — the 120 Hz deficit was measured on Debian:** Cairn presents **115.70 fps of a 120.00 Hz
 panel** — deficit 3.59%, 0.49% janky, §5.12.6(d) passing at p99 0.281 ms — against the live Obsidian
@@ -5123,22 +5124,22 @@ longer exists. *Mechanism:* the core emits `nc://vault-lost { path }`, drops the
 tree, and offer `[ Re-open ] [ Switch vault… ]`. *Test:* open a vault on a removable volume, eject
 it; assert the banner, assert zero writes afterwards.
 
-**9 — The vault lives on iCloud Drive / Dropbox / Syncthing.**
-*Invariant:* the app's own writes never produce a sync conflict of the app's making, and a sync
-client's writes are treated exactly like another app's. *Mechanism:* temp+rename inside the same
-directory (never a cross-directory move, which some clients handle as delete+create); the
-`.`-prefixed temp name, which every client ignores; and the PID-aware sweep from case 1 so debris is
-not replicated. Sync clients that rewrite mtimes are handled by the conflict guard as case 7.
-**iCloud Drive is OUT OF SCOPE by user ruling (E60)** — the evicted-placeholder path was never
-measured and is out of scope; Dropbox and OneDrive are unmeasured
-too and are not claimed. What case 9 claims is what was measured: two real Syncthing daemons, a real
-divergent edit, `electron-shell/sync-client.test.mjs`; **DATA-LOSS gap G-d is CLOSED.**
-**Network filesystems (NFS, SMB) emit no watcher events at all.** The vault still works, the watcher
-STARTS (`watching: true`, so the degraded banner is never drawn), and **there is no refresh
-affordance and there will not be one** (§0.12.2). Such a vault picks up external changes on the next
-RE-OPEN: switch to another vault and back, or restart.
-*Test:* run the write-loop from case 1 inside a directory that a second process is concurrently
-`rsync`ing; assert no `.tmp-` file survives and no note is truncated.
+**9 — The vault lives on iCloud Drive / Dropbox / Syncthing.** *Invariant:* the app's own writes
+never produce a sync conflict of the app's making, and a sync client's writes are treated exactly
+like another app's. *Mechanism:* temp+rename inside the same directory (never a cross-directory
+move, which some clients handle as delete+create); the `.`-prefixed temp name, which every client
+ignores; and the PID-aware sweep from case 1 so debris is not replicated. Sync clients that rewrite
+mtimes are handled by the conflict guard as case 7. **iCloud Drive is OUT OF SCOPE by user ruling
+(E60)** — the evicted-placeholder path was never measured and is out of scope; Dropbox and OneDrive
+are unmeasured too and are not claimed. What case 9 claims is what was measured: two real Syncthing
+daemons, a real divergent edit, `electron-shell/sync-client.test.mjs`; **DATA-LOSS gap G-d is
+CLOSED**, and the run is still to be repeated with this core (KNOWN-ISSUES X-23). **Network
+filesystems (NFS, SMB) emit no watcher events at all.** The vault still works, the watcher STARTS
+(`watching: true`, so the degraded banner is never drawn), and **there is no refresh affordance and
+there will not be one** (§0.12.2). Such a vault picks up external changes on the next RE-OPEN:
+switch to another vault and back, or restart. *Test:* run the write-loop from case 1 inside a
+directory that a second process is concurrently `rsync`ing; assert no `.tmp-` file survives and no
+note is truncated.
 
 **10 — Case-insensitive APFS vs case-sensitive Linux.** *Invariant:* a case-only rename never
 destroys the file, and a name that collides only by case is refused rather than silently merged.
