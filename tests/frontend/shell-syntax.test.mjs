@@ -173,7 +173,9 @@ test('F27: the application menu cannot reload the page, on either system', () =>
 
 test('F27: that menu is the one installed, before the window, and Mod-R never reaches the page', () => {
   const menu = '\n  Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(process.platform)))\n'
-  assert.equal(APP_MAIN.split('Menu.setApplicationMenu(').length - 1, 1, 'the application menu is set some other way too')
+  // Counted over every script: a second menu, set in any of them, replaces this one.
+  const all = files.filter((f) => !f.endsWith('.test.mjs')).map((f) => readFileSync(join(SHELL, f), 'utf8')).join('\n')
+  assert.equal(all.split('Menu.setApplicationMenu(').length - 1, 1, 'the application menu is set some other way too')
   assert.ok(APP_MAIN.includes(menu), 'no explicit menu is installed at all')
   assert.ok(APP_MAIN.indexOf(menu) < APP_MAIN.indexOf('win = new BrowserWindow('), 'the window opens with the default menu')
   assert.ok(!/'reload'/.test(APP_MAIN), 'a reload role is back in app-main.mjs')

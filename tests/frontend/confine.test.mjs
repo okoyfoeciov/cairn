@@ -30,6 +30,10 @@ import { braceBlock } from './_source.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const appMain = readFileSync(join(ROOT, 'electron-shell', 'app-main.mjs'), 'utf8')
+/** Every script the shell ships.  What main does only once, or never, is counted
+ *  here: a second call in another file has the same effect as one in app-main.mjs. */
+const shipped = SHELL_FILES.filter((f) => /\.[mc]js$/.test(f)).map((f) => readFileSync(join(ROOT, 'electron-shell', f), 'utf8')).join('\n')
+const calls = (text) => shipped.split(text).length - 1
 
 /** Catches what is said on stderr for the rest of the test `t`. */
 function errorsOf(t) {
@@ -350,7 +354,7 @@ test('E113 app-main — the wiring the unit rules depend on', () => {
   has(/^  const origins = aiOrigins\(process\.env\.CAIRN_AI_BASE\)$/m, 'the hooks do not share one aiOrigins() reading')
   has(/webRequest\.onHeadersReceived\(\{ urls: aiPatterns\(origins\) \}/, 'the CORS hook is not scoped by aiPatterns(origins)')
   has(/await win\.loadURL\(APP_INDEX\)/, 'the page is not loaded from APP_INDEX')
-  assert.ok(!/\.loadFile\(/.test(appMain), 'a loadFile survives: the page would be file:// again')
+  assert.equal(calls('.loadFile('), 0, 'a loadFile survives: the page would be file:// again')
   // Every renderer open goes through the gate, and every open the core reports is recorded.
   has(/^COMMANDS\.open_vault = createOpenVault\(\{\n  vaultGate,\n  openVault: COMMANDS\.open_vault,\n  beforeOpen: \(\) => harness\?\.beforeOpenVault\(win\),\n\}\)$/m,
     'open_vault is not the gated wrapper')
@@ -564,7 +568,7 @@ test('U10 E114 the levers for what the hook cannot see', () => {
 test('E114 app-main — one filterless onBeforeRequest, and every lever, before the window', () => {
   const has = (re, why) => assert.ok(re.test(appMain), why)
   // Electron keeps ONE listener per event per session: a second would replace this one.
-  assert.equal(appMain.split('.onBeforeRequest(').length - 1, 1, 'onBeforeRequest must be registered exactly once')
+  assert.equal(calls('.onBeforeRequest('), 1, 'onBeforeRequest must be registered exactly once')
   // No filter: a pattern list that omits a scheme lets that scheme through unseen.
   has(/session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) => \{?[\s\S]{0,40}egressAllowed\(d\.url, aiOrigins\(process\.env\.CAIRN_AI_BASE\)\)|session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) =>[\s\S]{0,200}egressAllowed\(d\.url, origins\)/,
     'the egress hook is not a filterless onBeforeRequest deciding by egressAllowed(d.url, …)')
@@ -586,7 +590,7 @@ test('E114 app-main — one filterless onBeforeRequest, and every lever, before 
   const fedcm = "app.commandLine.appendSwitch('disable-features', withFeaturesOff(app.commandLine.getSwitchValue('disable-features')))"
   assert.ok(appMain.includes('\n' + fedcm + '\n'), 'FedCM is not turned off at module top through withFeaturesOff')
   assert.ok(appMain.indexOf(fedcm) < appMain.indexOf('app.whenReady()'), 'FedCM is turned off after whenReady')
-  assert.equal(appMain.split("appendSwitch('disable-features'").length - 1, 1, 'a second disable-features would replace the first')
+  assert.equal(calls("appendSwitch('disable-features'"), 1, 'a second disable-features would replace the first')
   const rtc = appMain.indexOf('setWebRTCIPHandlingPolicy(WEBRTC_POLICY)')
   assert.ok(rtc > win && rtc < load, 'the WebRTC policy is not set between the window and its first load')
 })
@@ -1068,12 +1072,11 @@ test('the clip and the gesture — app-main\'s wiring', () => {
   has(/^ {2}open_external: createOpenExternal\(\{ shell \}\),$/m, 'command 22 is not createOpenExternal')
   // Nothing else in main hands a URL to the OS, and Electron's own hand-off of
   // a mailto: or custom-scheme navigation is refused, before the window.
-  const shipped = SHELL_FILES.filter((f) => /\.[mc]js$/.test(f)).map((f) => readFileSync(join(ROOT, 'electron-shell', f), 'utf8')).join('\n')
-  assert.equal(shipped.split('shell.openExternal(').length - 1, 1, 'shell.openExternal is called somewhere else too')
-  assert.equal(shipped.split('shell.openPath(').length - 1, 0, 'main opens a path for the page')
+  assert.equal(calls('shell.openExternal('), 1, 'shell.openExternal is called somewhere else too')
+  assert.equal(calls('shell.openPath('), 0, 'main opens a path for the page')
   const perm = "session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission !== 'openExternal'))"
   assert.equal(appMain.split(perm).length - 1, 1, 'the openExternal permission is not refused (exactly once)')
-  assert.equal(appMain.split('setPermissionRequestHandler(').length - 1, 1, 'a second permission handler would replace the first')
+  assert.equal(calls('setPermissionRequestHandler('), 1, 'a second permission handler would replace the first')
   assert.ok(appMain.indexOf(perm) < appMain.indexOf('win = new BrowserWindow('), 'the permission handler is installed after the window')
   has(/win\.webContents\.on\('will-navigate', \(e\) => e\.preventDefault\(\)\)/, 'the main frame may navigate')
 })
