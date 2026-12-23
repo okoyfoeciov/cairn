@@ -1,24 +1,12 @@
 #!/usr/bin/env node
 /**
- * tools/verify-electron-pin.mjs -- docs/VERDICT-scroll-and-stack.md §8.2 step 1 (G-PIN).
+ * tools/verify-electron-pin.mjs -- gate G-PIN: this Electron renders with the
+ * Chromium build that Obsidian ships.
  *
- * The whole migration rests on one claim: `electron@39.8.3` embeds the same
- * Chromium build Obsidian ships, `Chrome/142.0.7444.265` -- that byte-identical
- * Blink/Skia is the entire justification (§3.2) for Electron over a native
- * rewrite. This gate checks the claim at the four points that can each drift
- * independently: the declared version, the lockfile's resolved version, the
- * lockfile's integrity hash, and -- the one that actually matters, since the
- * first three are package-manager bookkeeping -- the bytes of the INSTALLED
- * binary, read the same way the verdict doc read Obsidian's own binary
- * (`strings -a /opt/Obsidian/obsidian`), so a corrupted extract or a
- * platform-swapped prebuilt fails this gate even if npm's ledger looks clean.
- *
- * Verified against the npm registry 2026-09-07 (`npm view electron@39.8.3
- * version dist.shasum`) and independently against two installed Obsidian
- * copies before this gate was written: Debian's launcher binary (verdict
- * doc, §3.2) and this Mac's `Electron Framework` (Electron/39.5.1, a
- * different Electron patch, but the SAME `Chrome/142.0.7444.265` -- Electron
- * patch releases don't always bump Chromium, and this one didn't).
+ * Checked at four points that can each drift alone: the declared version, the
+ * lockfile's version, the lockfile's hash, and the bytes of the INSTALLED binary.
+ * The last one is the one that matters. The others are npm's bookkeeping, and an
+ * Electron patch release does not always move Chromium.
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -28,7 +16,8 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const PINNED_VERSION = '39.8.3'
-const PINNED_SHASUM = '60ed01d2281b9a4782e4498c54c4d86f19452eab' // npm dist.shasum, sha1
+const PINNED_INTEGRITY =
+  'sha512-ZhetvWz2qbI2WbBHdK/utR8I5bi1pYWJdit9tP0sGzs42CpsAFyu/FirXE88NWSh+3U8X6Wuf9jjDEYvAyrxNw=='
 const PINNED_CHROME = '142.0.7444.265'
 
 function fail(reason) {
@@ -79,6 +68,9 @@ if (!String(lockEntry.resolved ?? '').endsWith(`electron-${PINNED_VERSION}.tgz`)
   fail(`lockfile-resolved-mismatch resolved=${lockEntry.resolved}`)
 }
 if (!lockEntry.integrity) fail('lockfile-missing-integrity')
+if (lockEntry.integrity !== PINNED_INTEGRITY) {
+  fail(`lockfile-integrity-mismatch locked=${lockEntry.integrity}`)
+}
 
 // 3. The installed binary -- the number that actually renders.
 const binPath = electronBinaryPath()
@@ -93,7 +85,7 @@ if (chrome !== `Chrome/${PINNED_CHROME}`) {
 const electronBuild = findAsciiPattern(binPath, /Electron\/[0-9.]+/)
 
 process.stdout.write(
-  `G-PIN result=PASS declared=${declared} shasum_expected=${PINNED_SHASUM} ` +
+  `G-PIN result=PASS declared=${declared} integrity=ok ` +
     `chrome=${chrome} binary_electron=${electronBuild ?? 'unknown'} ` +
     `platform=${process.platform}\n`
 )
