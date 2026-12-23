@@ -41,6 +41,7 @@
  * list.  `menu.ts` imports only `icons.ts`, so this is not a cycle — and
  * like the transport, `ipc.ts` itself is never imported here (§6.4). */
 import { clipMenu, openMenu } from './menu'
+import { kindOf } from './inline-edit'
 import { createDraftSender } from './draft'
 import { probeClipboard, writeClipboard } from './clip'
 import type { DraftBody } from './draft'
@@ -134,13 +135,6 @@ function el(tag: string, cls: string, text?: string): HTMLElement {
   if (cls) e.className = cls
   if (text !== undefined) e.textContent = text
   return e
-}
-
-/** The §1.5 `kind` of a failed command, '' for anything else. */
-function kindOf(err: unknown): string {
-  return err !== null && typeof err === 'object' && 'kind' in err
-    ? String((err as { kind: unknown }).kind)
-    : ''
 }
 
 export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
@@ -363,8 +357,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
    * F47: re-read the journal when the page holds no unsaved work. A clean
    * page shows the latest disk text and re-bases, so an outside edit neither
    * displays stale nor poisons the next save. A dirty page is never touched:
-   * its buffer is unsaved work and only the user (Keep mine / Reload, F66)
-   * may resolve it against the disk version.
+   * its buffer is unsaved work, and its next save reports the conflict instead
+   * of writing over the disk version.
    */
   async function refreshIfClean(): Promise<void> {
     if (!loaded || loading || dirty || inFlight) return
