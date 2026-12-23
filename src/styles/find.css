@@ -82,8 +82,10 @@
  * blurred then), which the editor's own selection does not reliably do.
  * Yellow for every match (`--text-highlight`, the search colour), the more
  * opaque `--highlight-bg` for the current one. */
+/* A book marks with `<mark>`, which the browser writes in black. */
 .cm-find-match {
   background: var(--text-highlight);
+  color: inherit;
   border-radius: 2px;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
