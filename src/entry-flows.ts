@@ -416,21 +416,10 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * same name.
    */
   async function reportDeleteFailure(path: string, isDir: boolean, err: unknown, same: () => boolean): Promise<void> {
-    const kind = kindOf(err)
-    // Only claim the entry survived where that is actually known to be true.
-    // `trashUnavailable` is the refusal `dl_27` pins: the note is byte-unchanged
-    // and still in the vault.  `notFound` is the opposite — it is already gone —
-    // and a message that told the user to look for it would send them hunting for
-    // a file that does not exist.
-    const stillThere = kind === 'trashUnavailable' || kind === 'io'
     const noun = isDir ? 'folder' : isBookPath(path) ? 'book' : isNotePath(path) ? 'note' : 'file'
     const pick = await openModal({
       title: 'Could not delete ' + displayName(path),
-      detail:
-        messageOf(err) +
-        (stillThere
-          ? ' The ' + noun + ' was not moved to the Trash and is still in your vault.'
-          : ' The ' + noun + ' was not moved to the Trash.'),
+      detail: messageOf(err) + ' ' + whereItIs(kindOf(err), isDir, noun),
       buttons: [
         // The id is `keep`, not `ok`: a test holds every shipped `defaultId` to the
         // ids that MEAN "change nothing" (§1.6.1 [N1]), and dismissing this dialog
@@ -769,4 +758,20 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
   }
 
   return { rowMenu, newNoteIn, renameFlow, moveFlow, deleteTargets, deleteSubject, confirmDeleteSecret, saveAsPrompt }
+}
+
+/** The end of a failed delete's message: where the entry is now.  It says that the
+ *  entry survived only where that is known.  `notFound` is already gone, and a
+ *  message that told the user to look for it would send them hunting for a file
+ *  that does not exist. */
+function whereItIs(kind: string, isDir: boolean, noun: string): string {
+  switch (kind) {
+    case 'originalLeft':
+      return `${isDir ? 'What is left of the folder' : 'The ' + noun} is still in your vault.`
+    case 'trashUnavailable':
+    case 'io':
+      return `The ${noun} was not moved to the Trash and is still in your vault.`
+    default:
+      return `The ${noun} was not moved to the Trash.`
+  }
 }

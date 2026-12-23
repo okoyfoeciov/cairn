@@ -157,5 +157,8 @@ export type VaultError =
   | { kind: 'invalidPath';      path: string; reason: string }
   | { kind: 'conflict';         path: string; diskMtimeMs: number }
   | { kind: 'trashUnavailable'; path: string; message: string }
+  /** A delete that ended halfway: a full copy is in the Trash, and the original is
+   *  still in the vault, a folder perhaps only in part.  `message` says why. */
+  | { kind: 'originalLeft';     path: string; message: string }
   | { kind: 'io';               path: string; code: number; message: string }
   | { kind: 'cancelled' };

@@ -49,7 +49,8 @@ import type { DegradeReason, WatchEvent } from './watcher.ts'
 export interface CoreHost {
   /** CONTRACT §1.4's events, and `search:<generation>` messages. */
   emit(event: string, payload: unknown): void
-  /** Move one entry to the system trash, or throw an Error that says why not. */
+  /** Move one entry to the system trash, or throw an Error that says why not:
+   *  `VaultError.originalLeft` when a copy is there and the original is too. */
   trash(abs: string): void
   /** True from the start of a vault open to its end, so `current_vault` can
    *  answer "loading" while this thread is busy with the walk. */

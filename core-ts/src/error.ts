@@ -14,6 +14,7 @@ export type VaultErrorWire =
   | { kind: 'invalidPath'; path: string; reason: string }
   | { kind: 'conflict'; path: string; diskMtimeMs: number }
   | { kind: 'trashUnavailable'; path: string; message: string }
+  | { kind: 'originalLeft'; path: string; message: string }
   | { kind: 'io'; path: string; code: number; message: string }
 
 export type VaultErrorKind = VaultErrorWire['kind']
@@ -141,6 +142,11 @@ export class VaultError extends Error {
   static trashUnavailable(path: string, message: string): VaultError {
     return new VaultError({ kind: 'trashUnavailable', path, message })
   }
+  /** A delete that ended halfway: a full copy is in the trash, and the original
+   *  could not be deleted, or a folder only in part. */
+  static originalLeft(path: string, message: string): VaultError {
+    return new VaultError({ kind: 'originalLeft', path, message })
+  }
 
   /** ALWAYS `io`, whatever the errno. For an operation on something other than
    *  the path the caller asked for (a temp file, a parent folder), so an ENOENT
@@ -179,6 +185,8 @@ function describe(w: VaultErrorWire): string {
       return `“${w.path}” was changed by another application since it was opened.`
     case 'trashUnavailable':
       return `“${w.path}” could not be moved to the Trash: ${w.message}`
+    case 'originalLeft':
+      return `A full copy of “${w.path}” is in the Trash, but the original could not be deleted: ${w.message}`
     case 'io':
       return w.path === '' ? w.message : `“${w.path}”: ${w.message}`
   }

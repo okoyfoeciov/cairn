@@ -536,8 +536,9 @@ export function kindOf(err: unknown, fallback = ''): string {
 
 /** A VaultError (§1.5) or an Error, rendered as one line.  The frontend
  *  switches on `kind` and MUST NOT parse `message`, which is OS-localised — so
- *  every sentence below is OURS, and `message` is only ever appended for `io`,
- *  where the OS string is the only thing that says what actually went wrong. */
+ *  every sentence below is OURS, and `message` is only ever shown for `io` and
+ *  `originalLeft`, where the OS string is the only thing that says what actually
+ *  went wrong. */
 export function messageOf(err: unknown): string {
   if (err && typeof err === 'object' && 'kind' in err) {
     const e = err as { kind: string; reason?: string; path?: string; message?: string
@@ -553,6 +554,8 @@ export function messageOf(err: unknown): string {
       case 'invalidPath':      return e.reason ?? 'That path cannot be used.'
       case 'conflict':         return 'This note changed on disk since it was opened.'
       case 'trashUnavailable': return 'The Trash is not available for this location.'
+      case 'originalLeft':
+        return `A full copy is in the Trash, but the original could not be deleted: ${e.message ?? 'no reason was given'}.`
       case 'io':               return e.message ?? 'The file could not be read or written.'
       case 'cancelled':        return 'Cancelled.'
       default:                 return 'Something went wrong.'

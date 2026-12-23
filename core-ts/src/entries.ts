@@ -383,7 +383,7 @@ function requireBook(abs: string, st: BigIntStats): void {
 
 /** To the system trash, unless the user chose `permanent` in so many words:
  *  there is no other way back. A folder goes whole. `trash` must throw when the
- *  entry is not in the trash. */
+ *  entry is not in the trash, or is still in the vault too. */
 export function deleteEntry(
   abs: string,
   rel: string,
@@ -399,6 +399,9 @@ export function deleteEntry(
     try {
       trash(abs)
     } catch (e) {
+      if (e instanceof VaultError && e.wire.kind === 'originalLeft') {
+        throw VaultError.originalLeft(rel, e.wire.message)
+      }
       throw VaultError.trashUnavailable(rel, e instanceof Error ? e.message : String(e))
     }
   }
