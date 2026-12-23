@@ -14,8 +14,8 @@
  *     the document at TWO scrollable boxes and holds the compositing multiplier
  *     at 1.00x (§5.12.4, probe row `layers.scrollers`, gate G5d).  Its scroller
  *     block is already written verbatim in tree.css — do not restate it.
- *   - Search NEVER uses the global event bus.  It uses the per-call
- *     `Channel<SearchMsg>` handed to search_start (§1.4).
+ *   - Search NEVER uses the global event bus.  Its messages come through the
+ *     `onMsg` handed to `deps.start`, one per call (§1.4).
  *   - The FRONTEND owns the generation number (§4.3, X15).  A vault switch
  *     CANCELS rather than bumping.  Two writers and no reconciliation rule was
  *     the defect this closed.
@@ -75,9 +75,9 @@ export const AUTO_EXPAND_GROUPS = 10
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 export interface SearchDeps {
-  /** CONTRACT §1.3 command 14.  `ipc.ts` (owner 02) constructs the per-call
-   *  `Channel<SearchMsg>`, subscribes `onMsg` to it and invokes `search_start`.
-   *  Search never touches the global `nc://` bus (§1.4). */
+  /** CONTRACT §1.3 command 14.  `ipc.ts` delivers this generation's messages to
+   *  `onMsg` until its `complete` or `error`.  Search never touches the global
+   *  `nc://` bus (§1.4). */
   start(query: string, gen: number, onMsg: (msg: SearchMsg) => void): Promise<void>
   /** CONTRACT §1.3 command 16.  The number passed back is one THIS module
    *  issued; Rust never invents, bumps or reorders it (X15). */
@@ -528,8 +528,7 @@ export class SearchPanel {
     // the ONLY route back — Escape deliberately does not close this panel
     // (`onKeyDown`) and §0.6 E8 deleted the title-bar search button — so a mouse
     // user who opened search had no way out with the mouse, and §9 records that
-    // this user works with a mouse.  The deleted `reveal()` note further down
-    // this file is the same fact written from the other side.
+    // this user works with a mouse.
     const backBtn = d.createElement('button')
     backBtn.className = 'icon-btn sr-back'
     backBtn.type = 'button'
@@ -588,11 +587,11 @@ export class SearchPanel {
     this.countEl = countEl
     this.list = list
 
-    // The panel is built AFTER `mountChrome()` has run its one `paintIcons(root)`
-    // pass (main.ts: 807 then 888), so the back button's host would sit empty
-    // forever if this file did not paint it.  menu.ts does exactly this for the
-    // row-menu glyphs and for the same reason; §6.1 is satisfied because the
-    // innerHTML assignment still happens inside icons.ts and nowhere else.
+    // The panel is built AFTER `mountChrome()` has run its `paintIcons(root)`
+    // pass, so the back button's host would sit empty forever if this file did
+    // not paint it.  menu.ts does exactly this for the row-menu glyphs and for
+    // the same reason; §6.1 is satisfied because the innerHTML assignment still
+    // happens inside icons.ts and nowhere else.
     paintIcons(panel)
 
     this.wire()
@@ -605,9 +604,6 @@ export class SearchPanel {
   }
 
   /**
-   * §4.5: the titlebar search button (content centre x = 103) toggles between
-   * the two views.  Owner 01 binds the button to this.
-   *
    * `.tree-scroller` and `.search-scroller` are NEVER live at the same time.
    * Hiding is `hidden`, i.e. `display: none`, so the hidden pane has no box, no
    * overflow and therefore no compositing surface — which is what keeps
@@ -630,6 +626,8 @@ export class SearchPanel {
     this.model.inFlight = false
   }
 
+  /** What Mod-Shift-F calls, never `show()`: Escape does not close this panel, so
+   *  a shortcut that only opens would leave the keyboard no way back to the tree. */
   toggle(): void {
     if (this.isOpen) this.hide()
     else this.show()
@@ -856,21 +854,6 @@ export class SearchPanel {
       default:
     }
   }
-
-  /* `reveal()` STOOD HERE AND IS DELETED (§0.7 E9).  It was spec-05 §8.9's
-   * intended `Mod-Shift-F` — show if closed, focus-and-select if already open —
-   * and it had no call site anywhere in `src/`: main.ts:817 wires the shortcut
-   * to `toggle()` instead.
-   *
-   * IT CANNOT BE WIRED, and that is why it was dead rather than merely unused.
-   * `Escape` does not close this panel (`onKeyDown` below: it clears the input,
-   * then focuses the editor), and §4.5 has the panel REPLACE the file tree.  So
-   * `toggle()` is the only route back to the tree, and a `reveal()` that never
-   * closes would strand the user in the search view with the tree unreachable —
-   * doubly so since §0.6 E8 deleted the title-bar search button and made the
-   * shortcut the only way in at all.
-   *
-   * Restoring it needs a close path first, not just a call site. */
 
   private onListClick(e: Event): void {
     const target = e.target
