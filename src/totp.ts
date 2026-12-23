@@ -218,12 +218,13 @@ export function parseOtpauth(uri: string): Omit<TotpEntry, 'from' | 'to'> | null
   if (!Number.isInteger(digits) || digits < 6 || digits > 10) return bad('digits must be 6-10')
   if (!Number.isInteger(period) || period < 1 || period > 300) return bad('period must be 1-300s')
 
-  return { label, comment: '', secret, digits, period, algorithm, error: validate(secret) }
+  return { label, comment: '', secret, digits, period, algorithm, error: seedProblem(secret) }
 }
 
-/** `null` when the seed is usable. Runs the real decoder, so a seed that would
- *  throw at code time fails HERE instead, where the row can say why. */
-function validate(secret: string): string | null {
+/** Why `secret` cannot make a code, or null when it can. Runs the real decoder,
+ *  so a seed that would throw at code time fails HERE instead, where the row or
+ *  the open form can say why. */
+export function seedProblem(secret: string): string | null {
   try {
     const b = base32Decode(secret)
     return b.length === 0 ? 'secret is too short' : null
@@ -294,7 +295,7 @@ export function parseEntries(body: string, bodyFrom: number): TotpEntry[] {
       comment: cur.comment.join('\n'),
       secret: cur.secret,
       ...DEFAULTS,
-      error: cur.secret ? validate(cur.secret) : 'no secret for this label',
+      error: cur.secret ? seedProblem(cur.secret) : 'no secret for this label',
       from: cur.from,
       to: cur.to,
     })
@@ -705,7 +706,7 @@ class TotpWidget extends WidgetType {
  * button is that the next thing you see is a working code; a form that accepted
  * anything would put a broken row in a credentials file and tell you about it
  * only the next time you needed to log in.  Validation is the REAL decoder, not
- * a regex — see `validate`.
+ * a regex — see `seedProblem`.
  *
  * THE WRITE IS ONE INSERT AT THE END OF THE BLOCK BODY, never a
  * re-serialisation of the fence.  Same rule §0.24.6 E55 established for the
@@ -790,7 +791,7 @@ function makeAddForm(
       // bare seed line cannot, and re-encoding it could lose a parameter.
       if (!label) label = parsed.label
     } else {
-      const bad = validate(raw)
+      const bad = seedProblem(raw)
       if (bad !== null) {
         msg.textContent = bad.charAt(0).toUpperCase() + bad.slice(1) + '.'
         return

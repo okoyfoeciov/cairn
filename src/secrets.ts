@@ -78,7 +78,7 @@ import type { EditorView } from '@codemirror/view'
 import { blockIndex } from './livepreview'
 import type { Block } from './livepreview'
 import { paintIcons } from './icons'
-import { base32Decode, formatTotpEntry, parseCommentLine, parseOtpauth, totpBlocks, totpCode } from './totp'
+import { formatTotpEntry, parseCommentLine, parseOtpauth, seedProblem, totpBlocks, totpCode } from './totp'
 import type { TotpBlock, TotpEntry, TotpHost } from './totp'
 
 /** The frontmatter line that makes a note a secret file. */
@@ -656,11 +656,9 @@ function totpAddForm(view: EditorView, blocks: readonly TotpBlock[], addBtn: HTM
       // a bare seed line cannot, and re-encoding it could lose a parameter.
       if (!label) label = parsed.label
     } else {
-      try {
-        base32Decode(raw)
-      } catch (err) {
-        const m = err instanceof Error ? err.message : 'invalid secret'
-        msg.textContent = m.charAt(0).toUpperCase() + m.slice(1) + '.'
+      const bad = seedProblem(raw)
+      if (bad !== null) {
+        msg.textContent = bad.charAt(0).toUpperCase() + bad.slice(1) + '.'
         return
       }
       line = raw.replace(/\s+/g, '')
@@ -860,11 +858,9 @@ function totpEditForm(view: EditorView, e: TotpEntry): FormHandle {
       // The label travels on its own `#` line: the parser attaches a pending
       // label to a URI instead of erroring, so this round-trips to one row.
     } else {
-      try {
-        base32Decode(raw)
-      } catch (err) {
-        const m = err instanceof Error ? err.message : 'invalid secret'
-        msg.textContent = m.charAt(0).toUpperCase() + m.slice(1) + '.'
+      const bad = seedProblem(raw)
+      if (bad !== null) {
+        msg.textContent = bad.charAt(0).toUpperCase() + bad.slice(1) + '.'
         return
       }
       line = raw.replace(/\s+/g, '')
