@@ -25,8 +25,8 @@ import type { BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import { copyWhole, inFolder } from './copy-file.ts'
-import { about, errnoName, orIo, quietly, VaultError } from './error.ts'
-import { fileExt, fileStem, isEpub, isMd, validateName } from './path.ts'
+import { about, errnoName, errorText, orIo, quietly, VaultError } from './error.ts'
+import { asciiLower, fileExt, fileStem, isEpub, isMd, validateName } from './path.ts'
 import { MAX_BOOK_BYTES, withRegular } from './read.ts'
 import { removeTree } from './remove-tree.ts'
 import type { SelfWrites } from './self-writes.ts'
@@ -86,11 +86,6 @@ const withEpub = (name: string): string => (isEpub(name) ? name : `${name}.epub`
 function withExt(name: string, ext: string): string {
   const typedIt = asciiLower(fileExt(name)) === asciiLower(ext)
   return `${typedIt ? fileStem(name) : name}.${ext}`
-}
-
-/** `toLowerCase` alone also folds other alphabets, and the Kelvin sign into `k`. */
-function asciiLower(s: string): string {
-  return s.replace(/[A-Z]+/g, (caps) => caps.toLowerCase())
 }
 
 /** What has the name now. */
@@ -402,7 +397,7 @@ export function deleteEntry(
       if (e instanceof VaultError && e.wire.kind === 'originalLeft') {
         throw VaultError.originalLeft(rel, e.wire.message)
       }
-      throw VaultError.trashUnavailable(rel, e instanceof Error ? e.message : String(e))
+      throw VaultError.trashUnavailable(rel, errorText(e))
     }
   }
   sw.recordRemoved(abs)

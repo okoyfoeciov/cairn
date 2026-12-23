@@ -26,7 +26,8 @@ import { basename, dirname, join } from 'node:path'
 
 import type { EpubBookmark, UiPatch } from '../../src/ipc-types.ts'
 import { atomicWrite } from './atomic-write.ts'
-import { errnoName, VaultError } from './error.ts'
+import { errnoName, errorText, VaultError } from './error.ts'
+import { log } from './log.ts'
 import { compareUtf8 } from './path.ts'
 import { asRecord, Float, fromPage, parseRecord, printJson } from './state-json.ts'
 import type { Json } from './state-json.ts'
@@ -422,7 +423,7 @@ export class PrefsStore {
     try {
       this.flushNow()
     } catch (e) {
-      log(`could not write ${this.path}: ${(e as Error).message}`)
+      log(`could not write ${this.path}: ${errorText(e)}`)
     }
   }
 
@@ -488,8 +489,4 @@ function keepAside(path: string, raw: Uint8Array): void {
     return
   }
   throw VaultError.io(path, new Error('no free name to keep an unreadable state file aside'))
-}
-
-function log(line: string): void {
-  process.stderr.write(`cairn: ${line}\n`)
 }

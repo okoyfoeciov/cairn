@@ -9,6 +9,7 @@ import type { UiPatch } from '../../src/ipc-types.ts'
 import { Core } from './core.ts'
 import type { DirProbe } from './disk-probe.ts'
 import { VaultError } from './error.ts'
+import { log } from './log.ts'
 import { parseUiPatch } from './prefs.ts'
 import { AT_WORK, LOADING, NO_PROGRAMS, OS_THREAD, TRASH_SIGNAL } from './protocol.ts'
 import type { Call, CoreInit, FromCore, ProbeReply, ToCore, TrashReply } from './protocol.ts'
@@ -225,5 +226,5 @@ function take({ id, method, args }: Call): void {
 
 /* A bug in one timer or watch callback must not take every later save with it. */
 process.on('uncaughtException', (e) => {
-  process.stderr.write(`cairn: the vault core caught an error: ${e.stack ?? e.message}\n`)
+  log(`the vault core caught an error: ${e.stack ?? e.message}`)
 })

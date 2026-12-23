@@ -8,7 +8,9 @@ import { MessageChannel, Worker } from 'node:worker_threads'
 
 import type { UiPatch, VaultInfo, VaultState } from '../../src/ipc-types.ts'
 import { diskAnswers, probeDir, startAsking, within } from './disk-probe.ts'
+import { errorText } from './error.ts'
 import type { VaultErrorWire } from './error.ts'
+import { log } from './log.ts'
 import {
   AT_WORK,
   LOADING,
@@ -97,8 +99,6 @@ interface Pending extends Call {
   resolve: (value: unknown) => void
   reject: (e: Error) => void
 }
-
-const logLine = (text: string): void => console.error(`cairn: ${text}`)
 
 const vaultError = (wire: VaultErrorWire): Error => new Error(VAULT_ERROR + JSON.stringify(wire))
 
@@ -244,7 +244,7 @@ class CoreThread {
     try {
       await this.#trashItem(trash)
     } catch (e) {
-      reply.error = e instanceof Error ? e.message : String(e)
+      reply.error = errorText(e)
     }
     this.#trashPort.postMessage(reply)
     Atomics.add(this.#flags, TRASH_SIGNAL, 1)
@@ -253,9 +253,9 @@ class CoreThread {
 
   #stopped(why: unknown): void {
     if (this.#dead !== undefined) return
-    const text = why instanceof Error ? why.message : String(why)
+    const text = errorText(why)
     this.#dead = new Error(`cairn: the vault core stopped (${text})`)
-    logLine(`the vault core stopped: ${text}`)
+    log(`the vault core stopped: ${text}`)
     for (const p of this.#pending.values()) p.reject(this.#dead)
     this.#pending.clear()
   }
@@ -351,8 +351,7 @@ class CoreClient {
     if (path === undefined) return
     this.call('openVault', path).catch((e: unknown) => {
       thread.loading = false
-      const why = e instanceof Error ? e.message : String(e)
-      logLine(`could not reopen ${path}: ${why}`)
+      log(`could not reopen ${path}: ${errorText(e)}`)
     })
   }
 
@@ -385,7 +384,7 @@ class CoreClient {
   }
 
   #giveUpThread(root: string): void {
-    logLine(`the disk of ${root} does not answer; going on without that vault`)
+    log(`the disk of ${root} does not answer; going on without that vault`)
     const old = this.#thread
     const left = old.takeCalls()
     this.#givenUp.add(old)
@@ -430,7 +429,7 @@ class CoreClient {
       const quiet = now - quietSince >= CLOSE_DEADLINE_MS
       if (!quiet && now - armedAt < this.#hardCapMs) return
       clearInterval(timer)
-      logLine(
+      log(
         (quiet
           ? `the frontend did not answer flush-and-close within ${CLOSE_DEADLINE_MS} ms`
           : `a vault write was still in progress ${this.#hardCapMs} ms after flush-and-close`) +
@@ -448,7 +447,7 @@ class CoreClient {
     const wasAsked = this.#pageIsAsked
     this.#pageIsAsked = false
     if (!ok) {
-      logLine(`close cancelled by the frontend (${reason ?? 'no reason given'})`)
+      log(`close cancelled by the frontend (${reason ?? 'no reason given'})`)
       return
     }
     if (this.#writes.size > 0) {
@@ -458,7 +457,7 @@ class CoreClient {
       const haveEnded = await inTime(this.#hardCapMs, Promise.allSettled(this.#writes))
       if (this.#closeToken !== token) return
       if (!haveEnded) {
-        logLine(
+        log(
           `a vault write was still in progress ${this.#hardCapMs} ms after the frontend said yes` +
             '; closing anyway and discarding it'
         )
@@ -476,7 +475,7 @@ class CoreClient {
     const flushed = await inTime(LAST_FLUSH_MS, this.call('flushPrefs'))
     if (this.#closeToken !== token) return
     this.#isEnding = true
-    if (!flushed) logLine('the vault core did not answer; state.json may be out of date')
+    if (!flushed) log('the vault core did not answer; state.json may be out of date')
     /* Only the end of a thread shows that nothing in it waits for a disk: the
      * watcher and the searches ask one without holding any call. */
     const threads = [this.#thread, ...this.#givenUp]

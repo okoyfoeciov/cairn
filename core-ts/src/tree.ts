@@ -9,6 +9,7 @@ import {
   fileStem,
   isEpub,
   isMd,
+  joinAbs,
   mdExtCase,
   parentRel,
 } from './path.ts'
@@ -187,8 +188,7 @@ export class VaultTree {
 
   absPath(node: TreeNode): string {
     const rel = this.relPath(node)
-    if (rel === '') return this.rootPath
-    return this.rootPath.endsWith('/') ? this.rootPath + rel : `${this.rootPath}/${rel}`
+    return rel === '' ? this.rootPath : joinAbs(this.rootPath, rel)
   }
 
   /** The traversal guard: a path resolves only by matching scanned entries, so

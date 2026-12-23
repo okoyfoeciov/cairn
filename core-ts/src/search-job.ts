@@ -54,5 +54,3 @@ export interface NoteHit {
 
 /** Any number of hits, then one `done`, with the lines when they were asked for. */
 export type SearchReply = { kind: 'hit'; hit: NoteHit } | { kind: 'done'; snippets: Snippet[] }
-
-export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))

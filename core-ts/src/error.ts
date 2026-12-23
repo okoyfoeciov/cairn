@@ -79,6 +79,9 @@ const TEXT_BY_ERRNO: ReadonlyMap<number, string> = new Map(
   })
 )
 
+/** For a sentence of our own. What the page switches on is a `VaultError`. */
+export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
 export function errnoName(e: unknown): string | undefined {
   const code = (e as NodeJS.ErrnoException | null)?.code
   return typeof code === 'string' ? code : undefined
@@ -89,7 +92,7 @@ export function errnoName(e: unknown): string | undefined {
 export function osError(e: unknown): { code: number; message: string } {
   const err = e as NodeJS.ErrnoException | null
   const errno = typeof err?.errno === 'number' ? err.errno : 0
-  if (errno === 0) return { code: 0, message: err instanceof Error ? err.message : String(e) }
+  if (errno === 0) return { code: 0, message: errorText(e) }
   const text = TEXT_BY_ERRNO.get(-errno) ?? getSystemErrorMap().get(errno)?.[1] ?? String(err?.message)
   return { code: -errno, message: `${text} (os error ${-errno})` }
 }

@@ -30,10 +30,19 @@ import {
   renameTarget,
   revealInOs,
 } from './entries.ts'
-import { VaultError } from './error.ts'
+import { errorText, VaultError } from './error.ts'
+import { log } from './log.ts'
 import { decodeNote } from './note-frame.ts'
 import type { WriteArgs } from './note-frame.ts'
-import { baseName, isMd, joinRel, parentRel, validateName, validateRelForLookup } from './path.ts'
+import {
+  baseName,
+  isMd,
+  joinAbs,
+  joinRel,
+  parentRel,
+  validateName,
+  validateRelForLookup,
+} from './path.ts'
 import { applyPatch, PrefsStore, touchVault } from './prefs.ts'
 import { readBook, readFile, readNoteFramed } from './read.ts'
 import { walkVault } from './scan.ts'
@@ -60,10 +69,6 @@ export interface CoreHost {
   /** False while a thread of this process holds a file on a dead disk: a new
    *  process closes its copy of that first, and whoever starts it waits. */
   mayStartPrograms(): boolean
-}
-
-const logLine = (text: string): void => {
-  process.stderr.write(`cairn: ${text}\n`)
 }
 
 export class Core {
@@ -102,7 +107,7 @@ export class Core {
       const sort = sortFrom(this.#prefs?.snapshot().vaults.get(root)?.sort) ?? SORT_NAME_ASC
       const opened = openAt(root, sort, ++this.#epoch)
       if (opened.swept > 0) {
-        logLine(`swept ${opened.swept} temp file(s) left by a previous run`)
+        log(`swept ${opened.swept} temp file(s) left by a previous run`)
       }
       vault = opened.vault
       this.#vault = vault
@@ -377,7 +382,7 @@ export class Core {
     try {
       this.#prefs?.flushNow()
     } catch (e) {
-      logLine(`could not write state.json: ${errorText(e)}`)
+      log(`could not write state.json: ${errorText(e)}`)
     }
   }
 
@@ -550,14 +555,6 @@ export class Core {
     if (st === undefined || mtimeMs(st) === note.mtimeMs) return
     if (!this.#selfWrites.matches(abs, st)) this.#announce(note.rel, mtimeMs(st), Number(st.size))
   }
-}
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
-}
-
-function joinAbs(dir: string, rel: string): string {
-  return dir.endsWith('/') ? dir + rel : `${dir}/${rel}`
 }
 
 /** `path` itself, or anything inside it. */

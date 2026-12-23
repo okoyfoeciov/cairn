@@ -145,6 +145,17 @@ export function joinRel(parent: string, name: string): string {
   return parent === '' ? name : `${parent}/${name}`
 }
 
+/** `rel` below a folder on the disk. */
+export function joinAbs(dir: string, rel: string): string {
+  return dir.endsWith('/') ? dir + rel : `${dir}/${rel}`
+}
+
+/** `toLowerCase` also folds other alphabets, turns the Kelvin sign into `k`, and
+ *  can change the length. */
+export function asciiLower(s: string): string {
+  return s.replace(/[A-Z]+/g, (caps) => caps.toLowerCase())
+}
+
 /** The order of the UTF-8 bytes, which is the order of the code points.
  *  JavaScript's own `<` compares UTF-16 units and puts an emoji before U+E000. */
 export function compareUtf8(a: string, b: string): number {
