@@ -1,22 +1,19 @@
 /**
  * src/inline-edit.ts
  * Owner: 04.  Spec: CONTRACT.md §7.3 case 11 (invalid names, M52), §5.4.2 (the
- * inline title's rename reuses this filter), §5.1 (--text-error), §5.12.4.3
+ * inline title's rename obeys the same rules), §5.1 (--text-error), §5.12.4.3
  * (no third scroller).
  *
- * THE SHARED rename/create inline editor.  There is ONE filter and ONE flash in
- * the app, not two that drift.  Four callers:
- *   1. new note      (the tab strip's `+`, Mod-N, the row menus)
- *   2. new folder    (the row menus — the ONLY route since §0.12 E14)
- *   3. rename        (the row menus)
- *   4. the inline title's click-to-rename (§5.4.2, owner 03) — which supplies
- *      its OWN <input class="nc-title-edit"> and calls attachNameEditor() on it,
- *      so the title keeps its H1 metrics and still shares this filter.
+ * THE SHARED rename/create inline editor.  Two mounts: the tree's row
+ * (`openInlineRow`: new folder, new secret file, rename) and the small dialog of
+ * `name-prompt.ts`.  A new note asks for no name.  The inline title (§5.4.2) does
+ * NOT come through here: `editor.ts` carries its own filter and messages for it,
+ * so a rule changed below must be changed there too.
  *
- * THE RULE THAT MAKES IT SHARED: keystrokes are filtered by a `beforeinput`
- * handler so REJECTED CHARACTERS NEVER LAND, and the field flashes `.bad` in
- * --text-error for 200 ms.  Nothing is silently accepted-then-rejected.  On
- * `invalidName` / `alreadyExists` the editor STAYS OPEN with the message inline.
+ * THE RULE: keystrokes are filtered by a `beforeinput` handler so REJECTED
+ * CHARACTERS NEVER LAND, and the field flashes `.bad` in --text-error for 200 ms.
+ * Nothing is silently accepted-then-rejected.  On `invalidName` /
+ * `alreadyExists` the editor STAYS OPEN with the message inline.
  *
  * Rust re-validates independently: `validate_name` (create/rename) and
  * `validate_rel_for_lookup` (resolution) are DIFFERENT FUNCTIONS (M52), and the
@@ -303,10 +300,9 @@ export interface NameEditorHandle {
 
 /**
  * Attach the shared filter, flash, commit and message behaviour to an existing
- * <input>.  The CALLER owns the element and its metrics — which is what lets the
- * inline title (§5.4.2, owner 03) share this behaviour while keeping its H1
- * box, and lets the tree (owner 04) keep its row inside its own DOM subtree.
- * No module reaches into another's subtree (spec-07 §1 rule 5).
+ * <input>.  The CALLER owns the element and its metrics, which lets the tree
+ * keep its row inside its own DOM subtree.  No module reaches into another's
+ * subtree (spec-07 §1 rule 5).
  */
 export function attachNameEditor(
   input: HTMLInputElement,
@@ -493,18 +489,18 @@ export function openInlineRow(host: HTMLElement, opts: NameEditorOptions): NameE
   return h
 }
 
-/* ── shared popup placement, used here and by menu.ts ──────────────────────── */
+/* ── placement of the inline message ───────────────────────────────────────── */
 
 /**
  * Clamp a `position: fixed` popup of `w`x`h` whose preferred origin is (x, y)
- * into a `vw`x`vh` viewport, with an 4px margin.
+ * into a `vw`x`vh` viewport, with a 4px margin.  Menus do not use it: menu.ts
+ * places with Obsidian's own rule, `placeMenu`.
  *
  * §5.12.4.3 is why this exists as arithmetic rather than as `overflow: auto`:
  * a popup that scrolled would be the document's THIRD scrollable box, which is
  * ~23.5 MB at 2x and fails both `layers.scrollers` and G5d.  A popup that does
  * not fit is CLIPPED, and the clamp is what makes that essentially never happen.
- * Flipping above the anchor is preferred to clipping, which is why the caller
- * passes `flipY` for menus.
+ * With `flipY` a popup prefers flipping above its anchor to being moved up.
  */
 export function clampPopup(
   x: number, y: number, w: number, h: number, vw: number, vh: number,
