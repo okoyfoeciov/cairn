@@ -1314,6 +1314,9 @@ test('explain: a window resize re-clamps the band', async () => {
   try {
     fireWindow('resize', {})
     assert.equal(t.band.relayouts, 1)
+    // A picture that lands moves the book's boxes, not the pane's.
+    t.pane.querySelector('.ep-content').dispatch('load', {})
+    assert.equal(t.band.relayouts, 1)
   } finally {
     t.reader.destroy()
   }

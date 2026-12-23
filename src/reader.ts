@@ -203,7 +203,13 @@ const BLOCK_FLOW = new Set([
   'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul',
 ])
 
+/** The picture types a book may show.  SVG is a document, not a picture. */
+const RASTER = /^image\/(?:png|jpe?g|gif|webp)$/i
+
 const SAFE_ID = /[^A-Za-z0-9_.:-]/g
+
+type Place = Pick<EpubBookmark, 'chapter' | 'offset' | 'progress'>
+const TOP: Place = { chapter: 0, offset: 0, progress: 0 }
 
 interface RenderContext {
   book: EpubBook
@@ -223,8 +229,30 @@ function safeNumber(value: string, min: number, max: number): number | null {
   return Number.isFinite(n) && n >= min && n <= max ? n : null
 }
 
-function chapterAnchor(chapter: number, fragment: string): string {
-  return 'ep-c' + chapter + '-' + fragment.replace(SAFE_ID, '_')
+/** The document id of a book id: per chapter, so two files cannot collide. */
+function anchorId(chapter: number, raw: string): string {
+  return 'ep-c' + chapter + '-' + raw.replace(SAFE_ID, '_').slice(0, 180)
+}
+
+function imageRef(node: XmlElement): string {
+  return attr(node, 'src') || attr(node, 'href') || attr(node, 'xlink:href')
+}
+
+/** Index of the last value <= `x` in an ascending list; 0 when there is none. */
+function lastAtOrBefore(sorted: readonly number[], x: number): number {
+  let lo = 0
+  let hi = sorted.length - 1
+  let ans = 0
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (sorted[mid]! <= x) {
+      ans = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return ans
 }
 
 export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
@@ -270,10 +298,9 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   let chapterHeights: number[] = []
   /** Snapshotted in `measure()`; `scrollHeight` on every scroll frame forces a
    *  layout and was part of the reader's ~30 fps scroll. */
-  let measuredMaxScroll = 0
-  let lastChapter = 0
-  let lastOffset = 0
-  let lastProgress = 0
+  let maxScroll = 0
+  /** The last position read or restored. */
+  let last: Place = TOP
   let restoring = false
   let frame = 0
   let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -334,11 +361,11 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     if (!book) return null
     // Check the declared type BEFORE inflating: an `<img src=huge.bin>` must
     // not make the reader decompress a non-raster resource just to reject it.
-    if (!/^image\/(?:png|jpe?g|gif|webp)$/i.test(book.mimeOf(path))) return null
+    if (!RASTER.test(book.mimeOf(path))) return null
     const seq = resourceSeq
     try {
       const resource = await book.resource(path)
-      if (!resource || !/^image\/(?:png|jpe?g|gif|webp)$/i.test(resource.mime)) return null
+      if (!resource || !RASTER.test(resource.mime)) return null
       if (seq !== resourceSeq) return null
       const size = imageSize(resource.bytes)
       const copy = new Uint8Array(resource.bytes.length)
@@ -377,10 +404,10 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       if (node.kind !== 'element') return
       const tag = localName(node.name)
       if (tag === 'img' || tag === 'image') {
-        const raw = attr(node, 'src') || attr(node, 'href') || attr(node, 'xlink:href')
+        const raw = imageRef(node)
         if (raw && !/^data:/i.test(raw)) {
           const hit = book!.resolve(chapterHref, raw)
-          if (hit.path && /^image\/(?:png|jpe?g|gif|webp)$/i.test(book!.mimeOf(hit.path))) {
+          if (hit.path && RASTER.test(book!.mimeOf(hit.path))) {
             out.add(hit.path)
           }
         }
@@ -398,9 +425,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   /* ── the sanitising renderer ───────────────────────────────────────────── */
 
   function nameId(ctx: RenderContext, raw: string): string {
-    const clean = raw.replace(SAFE_ID, '_').slice(0, 180)
-    if (!clean) return chapterAnchor(ctx.chapter, '')
-    const first = chapterAnchor(ctx.chapter, clean)
+    const first = anchorId(ctx.chapter, raw)
     let out = first
     let n = 2
     while (ctx.usedIds.has(out)) {
@@ -455,7 +480,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
         const raw = href.slice(1)
         let decoded = raw
         try { decoded = decodeURIComponent(raw) } catch {}
-        const target = ctx.ids.get(raw) ?? ctx.ids.get(decoded) ?? safeFragment(ctx.chapter, decoded)
+        const target = ctx.ids.get(raw) ?? ctx.ids.get(decoded) ?? anchorId(ctx.chapter, decoded)
         anchor.setAttribute('href', '#' + target)
         anchor.setAttribute('data-ep-chapter', String(ctx.chapter))
         anchor.setAttribute('data-ep-target-id', target)
@@ -469,7 +494,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
         const r = ctx.book.resolve(ctx.chapterHref, href)
         const target = ctx.book.chapterFor(r.path)
         if (target >= 0) {
-          const frag = r.fragment ? safeFragment(target, r.fragment) : ''
+          const frag = r.fragment ? anchorId(target, r.fragment) : ''
           const targetId = frag || 'ep-chapter-' + target
           anchor.setAttribute('href', '#' + targetId)
           anchor.setAttribute('data-ep-chapter', String(target))
@@ -566,7 +591,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   }
 
   function renderImage(ctx: RenderContext, node: XmlElement): HTMLImageElement | null {
-    const raw = attr(node, 'src') || attr(node, 'href') || attr(node, 'xlink:href')
+    const raw = imageRef(node)
     if (!raw) return null
     const img = doc.createElement('img')
     const alt = attr(node, 'alt')
@@ -615,18 +640,9 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     return null
   }
 
-  function safeFragment(chapter: number, raw: string): string {
-    return chapterAnchor(chapter, raw.replace(SAFE_ID, '_').slice(0, 180))
-  }
-
   function renderBook(): void {
     clearChildren(content)
-    chapterTops = []
-    chapterHeights = []
-    measuredMaxScroll = 0
-    lastChapter = 0
-    lastOffset = 0
-    lastProgress = 0
+    forgetGeometry()
     if (!book) return
     for (const chapter of book.chapters) {
       const section = doc.createElement('section')
@@ -648,6 +664,13 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
 
   /* ── position ─────────────────────────────────────────────────────────── */
 
+  function forgetGeometry(): void {
+    chapterTops = []
+    chapterHeights = []
+    maxScroll = 0
+    last = TOP
+  }
+
   function measure(): void {
     // A hidden reader has no layout; measuring it collapses every chapter to
     // the same top and silently zeroes the bookmark on the next save.
@@ -660,28 +683,12 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       chapterTops.push(rect.top - base)
       chapterHeights.push(rect.height)
     }
-    measuredMaxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+    maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
   }
 
-  function maxScroll(): number {
-    return measuredMaxScroll
-  }
-
+  /** The chapter at a scroll position; 8px of slack for a jump's rounding. */
   function chapterAt(top: number): number {
-    if (chapterTops.length === 0) return 0
-    let lo = 0
-    let hi = chapterTops.length - 1
-    let ans = 0
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1
-      if (chapterTops[mid]! <= top + 8) {
-        ans = mid
-        lo = mid + 1
-      } else {
-        hi = mid - 1
-      }
-    }
-    return ans
+    return lastAtOrBefore(chapterTops, top + 8)
   }
 
   function readPosition(): EpubBookmark | null {
@@ -691,7 +698,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     const start = chapterTops[chapter] ?? 0
     const height = Math.max(1, chapterHeights[chapter] ?? 1)
     const offset = Math.max(0, Math.min(1, (top - start) / height))
-    const progress = maxScroll() > 0 ? Math.max(0, Math.min(1, top / maxScroll())) : 0
+    const progress = maxScroll > 0 ? Math.max(0, Math.min(1, top / maxScroll)) : 0
     return {
       chapter,
       href: book.chapters[chapter]?.href ?? '',
@@ -704,9 +711,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     if (!book || restoring || concealed()) return
     const pos = readPosition()
     if (!pos) return
-    lastChapter = pos.chapter
-    lastOffset = pos.offset
-    lastProgress = pos.progress
+    last = pos
     if (saveTimer !== null) clearTimeout(saveTimer)
     saveTimer = setTimeout(saveProgress, SAVE_DEBOUNCE_MS)
   }
@@ -722,9 +727,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     if (!bookPath || !book || orphaned || root.hidden || scroller.clientHeight === 0 || concealed()) return
     const pos = readPosition()
     if (!pos) return
-    lastChapter = pos.chapter
-    lastOffset = pos.offset
-    lastProgress = pos.progress
+    last = pos
     deps.onProgress(bookPath, pos)
   }
 
@@ -747,13 +750,11 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     const offset = Number.isFinite(pos.offset) ? Math.max(0, Math.min(1, pos.offset)) : 0
     const fallback = Number.isFinite(pos.progress) ? Math.max(0, Math.min(1, pos.progress)) : 0
     if (useProgress || height <= 0) {
-      scroller.scrollTop = fallback * maxScroll()
+      scroller.scrollTop = fallback * maxScroll
     } else {
       scroller.scrollTop = start + offset * height
     }
-    lastChapter = chapter
-    lastOffset = offset
-    lastProgress = maxScroll() > 0 ? scroller.scrollTop / maxScroll() : 0
+    last = { chapter, offset, progress: maxScroll > 0 ? scroller.scrollTop / maxScroll : 0 }
   }
 
   function restore(pos: EpubBookmark | null): void {
@@ -762,9 +763,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     if (pos) scrollToPosition(pos)
     else {
       scroller.scrollTop = 0
-      lastChapter = 0
-      lastOffset = 0
-      lastProgress = 0
+      last = TOP
     }
     requestAnimationFrame(() => {
       restoring = false
@@ -823,20 +822,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   }
 
   function chapterForOffset(at: number): number {
-    if (chapterStarts.length === 0) return 0
-    let lo = 0
-    let hi = chapterStarts.length - 1
-    let ans = 0
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1
-      if (chapterStarts[mid]! <= at) {
-        ans = mid
-        lo = mid + 1
-      } else {
-        hi = mid - 1
-      }
-    }
-    return ans
+    return lastAtOrBefore(chapterStarts, at)
   }
 
   function clearMarks(): void {
@@ -1410,9 +1396,8 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   function onDocDown(ev: Event): void {
     const e = ev as PointerEvent
     const t = e.target as Node | null
-    const el = t && t.nodeType === 1 ? (t as Element) : (t?.parentElement ?? null)
     pressKeeps = e.isTrusted && e.button === 0 && !!explain && !!t &&
-      (explain.element().contains(t) || !!el?.closest(LAYERS))
+      (explain.element().contains(t) || !!elementOf(t)?.closest(LAYERS))
   }
 
   /** comart's band rule: a click outside the band closes it.  Capture phase,
@@ -1434,8 +1419,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     if (!explain || !explain.isOpen() || e.defaultPrevented || keeps) return
     const target = e.target as Node | null
     if (target && explain.element().contains(target)) return
-    const el = target && target.nodeType === 1 ? (target as Element) : (target?.parentElement ?? null)
-    if (el?.closest(LAYERS)) return
+    if (elementOf(target)?.closest(LAYERS)) return
     explain.close()
   }
 
@@ -1606,12 +1590,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     orphaned = false
     clearMarks()
     clearChildren(content)
-    chapterTops = []
-    chapterHeights = []
-    measuredMaxScroll = 0
-    lastChapter = 0
-    lastOffset = 0
-    lastProgress = 0
+    forgetGeometry()
     pendingPosition = null
     rendered = false
     scroller.classList.remove('ep-restoring')
@@ -1629,14 +1608,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       // when it was first opened.  Only once rendered: a book still preloading
       // its pictures is an open in flight, and the open below supersedes it
       // (this one bumped openSeq, so the older open would drop the book).
-      root.hidden = false
-      pane.classList.add('is-reader')
-      showMode('read')
-      requestAnimationFrame(() => {
-        if (concealed()) reveal()
-        else measure()
-        recenterFind()
-      })
+      show()
       return true
     }
     // Read BEFORE clearing the current book.  A failed read leaves the old
@@ -1666,8 +1638,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     // keeps the previous page up while the new container is parsed, so a
     // corrupt book cannot destroy the book that is already readable.
     if (!book) {
-      root.hidden = false
-      pane.classList.add('is-reader')
+      takePane()
       clearChildren(content)
       showMode('loading')
     }
@@ -1692,8 +1663,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     clearBook()
     bookPath = path
     pendingPosition = position
-    root.hidden = false
-    pane.classList.add('is-reader')
+    takePane()
     book = next
     orphaned = false
     try {
@@ -1750,10 +1720,14 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     if (mode !== 'read') showMode('read')
   }
 
-  function show(): void {
-    if (!bookPath) return
+  function takePane(): void {
     root.hidden = false
     pane.classList.add('is-reader')
+  }
+
+  function show(): void {
+    if (!bookPath) return
+    takePane()
     if (book) showMode('read')
     else showMode('error')
     requestAnimationFrame(() => {
@@ -1787,36 +1761,31 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     })
   }
   scroller.addEventListener('scroll', onScroll, { passive: true })
+
+  /** The book's boxes moved: measure again and keep the place. */
+  function relaid(): void {
+    measure()
+    recenterFind()
+    if (mode === 'read') updateFromScroll()
+  }
   // An image that lands after the first measurement moves every chapter below
   // it; re-measure rather than saving a position against stale offsets.
   content.addEventListener(
     'load',
     () => {
-      if (root.hidden) return
-      measure()
-      recenterFind()
-      if (mode === 'read') updateFromScroll()
+      if (!root.hidden) relaid()
     },
     true
   )
-  window.addEventListener('resize', () => {
+  function onResize(): void {
     if (root.hidden) return
-    measure()
-    recenterFind()
-    if (mode === 'read') updateFromScroll()
+    relaid()
     explain?.relayout()
-  })
+  }
+  window.addEventListener('resize', onResize)
   // The sidebar resize rewrites a CSS variable and fires no window resize.
   const resizeObserver =
-    typeof ResizeObserver === 'undefined'
-      ? null
-      : new ResizeObserver(() => {
-          if (root.hidden) return
-          measure()
-          recenterFind()
-          if (mode === 'read') updateFromScroll()
-          explain?.relayout()
-        })
+    typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onResize)
   resizeObserver?.observe(scroller)
 
   root.addEventListener('click', (ev) => {
@@ -1953,10 +1922,10 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
         const pos = concealed()
           ? pendingPosition
           : {
-              chapter: lastChapter,
-              href: book.chapters[lastChapter]?.href ?? '',
-              offset: lastOffset,
-              progress: lastProgress,
+              chapter: last.chapter,
+              href: book.chapters[last.chapter]?.href ?? '',
+              offset: last.offset,
+              progress: last.progress,
             }
         if (pos) deps.onProgress(path, pos)
       }
