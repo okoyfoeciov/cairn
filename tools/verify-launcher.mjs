@@ -22,7 +22,7 @@
  *      both states. Software compositing paints reliably. Gated on virtio so a
  *      real adapter keeps hardware acceleration.
  *
- * The gate also asserts app-main.mjs contains no ozone switch of its own: an
+ * The gate also asserts the shell's scripts contain no ozone switch of their own: an
  * earlier revision imported a predicate from have-display.mjs, which the .deb
  * does not ship, and the packaged app died with ERR_MODULE_NOT_FOUND while
  * dev and CI stayed green.
@@ -32,9 +32,9 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { SHELL_FILES } from '../electron-shell/shell-files.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
-const MAIN = join(ROOT, 'electron-shell', 'app-main.mjs')
 const PACKAGER = join(ROOT, 'tools', 'package-electron.mjs')
 
 function fail(reason) {
@@ -63,16 +63,18 @@ for (const token of [
   if (!packager.includes(token)) fail(`gpu-policy-missing token=${token}`)
 }
 
-// 3. app-main.mjs must not choose a backend itself -- too late to matter.
-let src
-try {
-  src = readFileSync(MAIN, 'utf8')
-} catch {
-  fail('app-main-unreadable')
+// 3. The shell must not choose a backend itself -- too late to matter.
+for (const f of SHELL_FILES.filter((n) => /\.[mc]js$/.test(n))) {
+  let src
+  try {
+    src = readFileSync(join(ROOT, 'electron-shell', f), 'utf8')
+  } catch {
+    fail(`shell-file-unreadable file=${f}`)
+  }
+  if (src.includes('ozone-platform')) fail(`ozone-switch-in-shell file=${f}`)
 }
-if (src.includes('ozone-platform')) fail('ozone-switch-in-app-main')
 
 process.stdout.write(
-  'LAUNCHER result=PASS ozone=wayland-without-x gpu=software-on-virtio app-main=clean\n'
+  'LAUNCHER result=PASS ozone=wayland-without-x gpu=software-on-virtio shell=clean\n'
 )
 process.exit(0)

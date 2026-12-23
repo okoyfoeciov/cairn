@@ -23,15 +23,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SHELL_FILES } from '../../electron-shell/shell-files.mjs'
 import { braceBlock } from './_source.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const SHELL = join(ROOT, 'electron-shell')
 
-const files = readdirSync(SHELL).filter((f) => f.endsWith('.mjs') || f.endsWith('.cjs'))
+// Not app/ or core/: both are built.
+const files = ['', 'harness/']
+  .filter((d) => existsSync(join(SHELL, d)))
+  .flatMap((d) => readdirSync(join(SHELL, d)).map((f) => d + f))
+  .filter((f) => f.endsWith('.mjs') || f.endsWith('.cjs'))
 
 test('electron-shell: every shell script parses', () => {
   assert.ok(files.length >= 5, `expected the shell to have scripts, found ${files.length}`)
@@ -108,6 +113,32 @@ test('electron-shell: the display predicate lives in exactly one file', () => {
   // having been renamed out of existence everywhere.
   assert.ok(readFileSync(join(SHELL, OWNER), 'utf8').includes(LITERAL),
     `${OWNER} no longer contains the predicate this test exists to centralise`)
+})
+
+/* A file that only the package lacks is a red run nowhere: a checkout has it,
+ * and CI never starts the package. */
+test('the package ships every file the shell loads by name', () => {
+  const shipped = (f) => SHELL_FILES.some((n) => f === n || f.startsWith(n + '/'))
+  const NAMED = /\b(?:from|import|require)\b\s*\(?\s*(['"])(\.{1,2}\/[^'"]+)\1/g
+  const seen = new Set()
+  const walk = (f, by) => {
+    assert.ok(shipped(f), `${by} loads electron-shell/${f}, which is not in shell-files.mjs: ` +
+      'a checkout starts and the installed app does not')
+    // Built folders are shipped whole, and may not be built here.
+    if (seen.has(f) || /^(?:app|core)\//.test(f) || !/\.[mc]js$/.test(f)) return
+    seen.add(f)
+    for (const m of readFileSync(join(SHELL, f), 'utf8').matchAll(NAMED)) {
+      walk(posix.join(posix.dirname(f), m[2]), f)
+    }
+  }
+  walk('app-main.mjs', 'package.json')
+  walk('preload.cjs', 'app-main.mjs')
+  for (const f of ['confine.mjs', 'drafts.mjs', 'native.mjs']) {
+    assert.ok(seen.has(f), `the walk never reached ${f}, so it proves nothing`)
+  }
+  for (const f of SHELL_FILES) {
+    if (/\.[mc]js$/.test(f)) assert.ok(existsSync(join(SHELL, f)), `shell-files.mjs names ${f}, which does not exist`)
+  }
 })
 
 /* =========================================================================
