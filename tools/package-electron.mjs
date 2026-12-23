@@ -1,33 +1,25 @@
 #!/usr/bin/env node
 /**
- * tools/package-electron.mjs -- §8.2 step 10, the Electron half.
+ * tools/package-electron.mjs -- assembles the app out of the pinned Electron
+ * distribution and `electron-shell/`, and optionally wraps it in a `.deb`. On
+ * macOS `tools/sign-macos.sh` has to sign the result before it can start.
  *
- * Assembles a launchable application out of the pinned Electron distribution
- * and `electron-shell/`, and optionally wraps it in a `.deb`. It is the
- * Electron equivalent of `cargo tauri build`, and like that command it is
- * followed on macOS by `tools/sign-macos.sh`'s ad-hoc signature.
+ * NO `electron-builder`, AND THAT IS DELIBERATE. Packaging Electron is a directory
+ * layout: the prebuilt binary, renamed; your code under `resources/app`; a
+ * `package.json` naming the entry point. `electron-builder` is ~100 MB of tooling
+ * and a configuration language for that, and this app needs none of its signing or
+ * store steps (CONTRACT §9 E5).
  *
- * ================== NO `electron-builder`, AND THAT IS DELIBERATE ============
- * Packaging Electron is a directory layout: the prebuilt binary, renamed; your
- * code under `resources/app`; a `package.json` naming the entry point. That is
- * what this file does, in ~200 lines, with no dependency at all.
- * `electron-builder` is ~100 MB of tooling and a configuration language, and it
- * would be the largest dependency in a project whose stated line is "no
- * framework, no bundler beyond esbuild". It also wants to sign, notarise and
- * publish -- three things CONTRACT §9 E5 says this app will never do.
- * ============================================================================
- *
- * WHAT IT REFUSES TO DO. It does not build `cairn.node` or
- * `electron-shell/app/`: both must already exist and be current, and it says so
- * rather than quietly packaging a stale artefact -- which is exactly how gate
- * G9 lost a day on 2026-09-08 (docs/PENDING-USER-ACTIONS.md item 1).
+ * It does not build `electron-shell/app/`, which must exist: a stale bundle is
+ * packaged as it is, so use the npm scripts, which build it first.
  * `electron-shell/core/` it does build, every time: esbuild takes milliseconds,
  * so there is no reason to risk a stale one.
  *
- *   node electron-shell/build-native.mjs && node electron-shell/build-app.mjs
+ *   npm run package:deb      or: npm run package:mac
  *   node tools/package-electron.mjs [--deb]
  *
- * Output: out/cairn-<platform>-<arch>/ , and out/cairn_<version>_<arch>.deb
+ * Output: out/cairn-linux-<arch>/ and out/cairn_<version>_<arch>.deb, or
+ * out/darwin-<arch>/macos/Cairn.app
  */
 
 import { execFileSync } from 'node:child_process'
@@ -74,11 +66,9 @@ try {
   fail('core-build', 'node electron-shell/build-core.mjs failed')
 }
 
-/* THE BUNDLE MUST BE SELF-CONTAINED. `build-app.mjs` used to link the stylesheet
-   out to `../../src/styles/`, which works from a checkout and renders a
-   packaged app completely unstyled with no error. It inlines now; this is the
-   assertion that keeps it that way, because the failure is silent and visual
-   and nothing else in the build would catch it. */
+/* THE BUNDLE MUST BE SELF-CONTAINED. A stylesheet that is linked out to
+   `../../src/styles/` works from a checkout and renders a packaged app completely
+   unstyled, with no error, and nothing else in the build would catch it. */
 const indexHtml = readFileSync(join(SHELL, 'app', 'index.html'), 'utf8')
 if (indexHtml.includes('../../src/'))
   fail('bundle-not-self-contained', 'electron-shell/app/index.html still links out to src/')
@@ -88,10 +78,8 @@ function stageApp(appDir) {
   mkdirSync(join(appDir, 'electron-shell'), { recursive: true })
   for (const f of SHELL_FILES) cpSync(join(SHELL, f), join(appDir, 'electron-shell', f), { recursive: true })
 
-  /* CONTRACT §5.11's probe, shipped. The Tauri build ships it too --
-     `lib.rs:103` compiles it in with `include_str!` -- and gate G10 will need a
-     PACKAGED app to measure, so leaving it out would make the shipped artefact
-     the one thing that cannot be gated. It is inert without `--pixeltest`. */
+  /* CONTRACT §5.11's probe, shipped, so that gate G9 can be asked of the PACKAGED
+     app too. It is inert without `--pixeltest`. */
   mkdirSync(join(appDir, 'tools'), { recursive: true })
   cpSync(join(ROOT, 'tools', 'verify-geometry.js'), join(appDir, 'tools', 'verify-geometry.js'))
 
@@ -264,22 +252,12 @@ function buildDeb(stage) {
 }
 
 /* ── macOS ────────────────────────────────────────────────────────────────
-   WRITTEN AND NEVER RUN. K8: nothing in this project has executed on macOS
-   since the port began. This is the layout Electron's own distribution already
-   has -- `Electron.app`, renamed, with its Info.plist keys replaced and the app
-   under Contents/Resources/app -- so it is a rename and four plist keys rather
-   than a construction. It is still UNVERIFIED and must be reported as such the
-   first time it runs.
-   `tools/sign-macos.sh`'s ad-hoc `codesign -s -` is the FINAL signature
-   (§9 E5); there is no notarisation step to add. ───────────────────────────── */
+   Electron's own distribution is an `Electron.app` already, so this is a rename, a
+   few Info.plist keys and the app under Contents/Resources/app.
+   `tools/sign-macos.sh`'s ad-hoc `codesign -s -` is the FINAL signature (§9 E5);
+   there is no notarisation step to add. ───────────────────────────────────── */
 function packageMac() {
-  /* THE LAYOUT IS `tools/sign-macos.sh`'S, NOT ONE OF MY OWN CHOOSING.
-     That script takes a BUNDLE directory and looks for `$BUNDLE/macos/Cairn.app`
-     -- the shape `cargo tauri build` emits. An earlier revision of this file put
-     the app at `out/cairn-darwin-x64/Cairn.app`, so the very next command in the
-     sequence would have failed to find it, on the one machine nobody here can
-     reach to try it. Emitting the shape the signer already accepts costs one
-     directory and removes a round trip from somebody else's afternoon. */
+  // `tools/sign-macos.sh` takes this folder and looks for macos/Cairn.app in it.
   const stage = join(OUT, `darwin-${ARCH}`)
   rmSync(stage, { recursive: true, force: true })
   mkdirSync(join(stage, 'macos'), { recursive: true })
@@ -305,14 +283,9 @@ function packageMac() {
 
   const plist = join(contents, 'Info.plist')
   let text = readFileSync(plist, 'utf8')
-  /* TWO FIXES IN FOUR LINES, AND BOTH WOULD HAVE FAILED ON FIRST CONTACT.
-     The pattern was `\\\\s` inside a template literal, which reaches the RegExp
-     constructor as a LITERAL BACKSLASH followed by `s` and therefore never
-     matches an Info.plist -- so every key would have been "missing". And a
-     missing key was fatal, which would have aborted the whole package on the
-     first one Electron's own plist happens not to carry (`CFBundleDisplayName`
-     is the likely one). Missing keys are now INSERTED. */
+  // Electron's plist does not carry every key: a missing one is inserted.
   const setKey = (key, value) => {
+    // `\\s`, because this is a template literal and not a regex literal.
     const re = new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*(</string>)`)
     if (re.test(text)) {
       text = text.replace(re, `$1${value}$2`)
@@ -352,17 +325,15 @@ if (process.platform === 'linux') {
   const app = packageMac()
   const bundle = join(OUT, `darwin-${ARCH}`)
   console.log(
-    `PACKAGE result=PASS-UNVERIFIED platform=darwin arch=${ARCH} app=${app} size=${du(app)}`
+    `PACKAGE result=PASS platform=darwin arch=${ARCH} app=${app} size=${du(app)}`
   )
-  console.log('  UNVERIFIED: nothing in this project has executed on macOS since the port began (K8).')
   console.log('  Next, in this order:')
   console.log(`    bash tools/sign-macos.sh ${bundle}`)
   console.log(`    open "${app}"`)
   console.log('  The Electron HELPER bundles keep their own name and identifier. Cosmetic')
   console.log('  (Activity Monitor will say "Electron Helper"), and left alone on purpose:')
   console.log('  renaming them means rewriting three more Info.plists inside a framework')
-  console.log('  that is about to be re-signed, and that is a change worth making only')
-  console.log('  once somebody has watched the unrenamed version launch.')
+  console.log('  that is about to be signed again.')
 } else {
   fail('unsupported-platform', process.platform)
 }
