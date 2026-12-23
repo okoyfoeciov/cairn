@@ -27,18 +27,10 @@
  * @codemirror/state 6.7.2, @codemirror/view 6.43.10, @codemirror/commands 6.11.0.
  *
  * ---------------------------------------------------------------------------
- * THE IPC SEAM, AND WHY IT IS AN INJECTION AND NOT AN IMPORT.
- * `src/ipc.ts` and `src/ipc.d.ts` are owner 02's and are TODO(impl) stubs
- * today: `readNote`, `writeNote`, `renameEntry` and every type in §1.5 do not
- * exist yet.  This module does not invent them, does not import
- * `@tauri-apps/api` (§1.1 keeps that in ipc.ts alone) and does not restate one
- * byte offset of §2's frame (§2.2 keeps that in note_frame.js alone).  It
- * declares the three calls it needs as a narrow structural interface and takes
- * them from `configureEditor()`.  When owner 02's wrappers land, the shell
- * passes them in and the `*Like` types below are replaced by
- * `import type { NoteRead, WriteReceipt, VaultError } from './ipc.d'` — the
- * field names here are already §1.1's camelCase, deliberately, so that swap is
- * a one-line change and not a rename.
+ * THE IPC SEAM IS AN INJECTION, NOT AN IMPORT.  This module declares the calls
+ * it needs as a narrow structural interface and takes them from
+ * `configureEditor()`, so a test hands it a transport of its own, and neither
+ * the shell (§1.1, ipc.ts) nor §2's frame (note_frame.js) is known here.
  * ------------------------------------------------------------------------- */
 
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from '@codemirror/state'
@@ -298,7 +290,7 @@ function setNoteState(s: NoteState, err: VaultErrorLike | null): void {
  * about the DOM, so `.cm-content` keeps `contenteditable="true"` and Chromium
  * keeps blinking a caret in it.  With no note open that put a cursor in the
  * top-left of an empty pane, inviting the user to type into a document that
- * does not exist — reported as *"and the cursor!"*.
+ * does not exist.
  *
  * `EditorView.editable.of(false)` is the one that clears `contenteditable`, and
  * the caret goes with it because **Cairn draws no cursor of its own**: there is
@@ -347,17 +339,12 @@ const INDENT = '    '
  * cursor branch: Tab indents the LINES the selection touches, empty selection
  * included. Shift-Tab is `indentLess` by the same route.
  *
- * ── WHAT THIS REPLACED, AND WHY IT WAS DATA LOSS ───────────────────────────
- * The previous pair inserted at `range.from`..`range.to`, which for a NON-EMPTY
- * selection is a REPLACEMENT: select three paragraphs, press Tab, and they were
- * gone — four spaces where the text had been. Recoverable through `history`,
- * and destructive all the same. Shift-Tab had the other half of the same bug:
- * it dedented only the line holding `range.from`, so a multi-line selection
- * moved one line.
- *
- * spec-03 §7.1's own wording is where it came from — *"insert or strip four
- * spaces at each selection range"* — which is true of a cursor and wrong of a
- * selection. The spec sentence is the defect's origin and is struck with it.
+ * ── LINES, NEVER RANGES: THE OTHER WAY IS DATA LOSS ────────────────────────
+ * An insert at `range.from`..`range.to` REPLACES a non-empty selection: select
+ * three paragraphs, press Tab, and four spaces stand where the text was. And a
+ * Shift-Tab per range dedents only the line holding `range.from`. spec-03 §7.1
+ * says "at each selection range", which is true of a cursor and wrong of a
+ * selection; that sentence is struck.
  *
  * ── WHY IT IS STILL LOCAL ──────────────────────────────────────────────────
  * M23 is a SOURCE ban and it stands: `@codemirror/language` is not imported
@@ -832,7 +819,7 @@ const EXTENSIONS: Extension[] = [
     ...historyKeymap,
     ...standardKeymap,
     { key: 'Tab', run: insertIndent, shift: removeIndent, preventDefault: true },
-    // Must return true so WKWebView does not open its own save dialog.
+    // Must return true: that is what cancels the key's default action.
     { key: 'Mod-s', run: () => { void flushNow('manual').catch(() => {}); return true } },
   ]),
   EditorState.tabSize.of(4),
@@ -914,7 +901,7 @@ export function focusEditor(): void {
 let menuSeq = 0
 
 /**
- * THE NOTE VIEWER'S CONTEXT MENU (2026-10-03): Copy and/or Paste over
+ * THE NOTE VIEWER'S CONTEXT MENU: Copy and/or Paste over
  * `menu.ts`'s one primitive — or, over a pasted image, its Copy image
  * (§0.54 E107).
  *
@@ -1050,8 +1037,8 @@ function buildDoc(path: string, text: string): EditorState {
   // note's text). Callers build first and only assign `open` after success,
   // so a failed open leaves the previous note bound to its own path.
   // Set the title BEFORE the state exists so it is present on the very first
-  // layout: the first body line's box top is then 113.0656 from frame one
-  // (§5.4.2; was 113.8 before spike Q re-derived the ladder and the inset).
+  // layout: the first body line's box top is then 116.0096 from frame one
+  // (§5.4.2).
   setInitialTitle(displayName(path))
   return EditorState.create({ doc: text, extensions: EXTENSIONS })
 }
@@ -1185,15 +1172,10 @@ export function fillEmptyNote(text: string): boolean {
 }
 
 /**
- * SEAM ADDED BY THE INTEGRATOR, and reported rather than designed here.
- *
- * `src/search.ts`'s `SearchDeps.openResult(rel, line, col, len)` is normative
- * (spec-05 §9): clicking a result opens the note and SELECTS the match.  This
- * module exported `openNote` and no way to place a selection, so the second
- * half of that dependency had nowhere to land — the panel could open a note but
- * never show the user which hit they clicked.  This is the smallest thing that
- * closes it, and it is the editor's to own because the CM6 `EditorView` is
- * module-private and there is exactly one of it for the process lifetime (M70).
+ * Clicking a search result opens the note and SELECTS the match (spec-05 §9,
+ * `SearchDeps.openResult(rel, line, col, len)`).  This is the second half, and
+ * it is here because the CM6 `EditorView` is module-private and there is
+ * exactly one of it for the process lifetime (M70).
  *
  * CLAMPED, deliberately.  `line`/`col`/`len` come from a scan that finished
  * before the click, and spec-05 §9 says so explicitly: the file may have been
@@ -1312,8 +1294,8 @@ export function showEmpty(): void {
   hooks.onEmpty?.()
 }
 
-/** §7.3 case 4: an in-app rename of the open note (or an ancestor of it). */
 /**
+ * §7.3 case 4: an in-app rename of the open note, or of a folder above it.
  * F35: adopt a finished rename/move — but only if the open note is still the
  * thing that was renamed. `oldPath` is re-read against `open.path` AT CALL
  * TIME, not captured before the await: a note switch during the IPC (which
@@ -1507,19 +1489,13 @@ export function flushNow(reason: FlushReason): Promise<void> {
 /* ===========================================================================
  * 6a.  §7.3 case 3 — the dirty-delete guard (errata 3, Z5).
  *
- * ADDED UNDER A NARROW, DECLARED GRANT.  This module is owner 03's; the fix for
- * `docs/DATA-LOSS-VERIFICATION.md` finding F1 spans two owners and Z5's table
- * puts steps 1-4 HERE and steps 5-6 in `main.ts`.  Exactly four exports and
- * one widened union were added: `settleWrites`, `flushWouldSkip`, `DeleteGuard`,
- * `guardDeleteOfOpenNote`, `FlushReason |= 'delete'`, plus the `openModal`
- * import.
+ * `docs/DATA-LOSS-VERIFICATION.md` finding F1: steps 1-4 of Z5's table are
+ * here, steps 5-6 in `main.ts`.
  *
- * WHY THE DECISION LIVES HERE AND NOT IN THE CALLER.  `main.ts` used to make it
- * — or rather, it never made it at all: `deleteFlow()` showed a two-button
- * dialog that never read `isDirty()`, so deleting the open note with unsaved
- * edits trashed the PRE-EDIT file and dropped the buffer.  A caller that reads
- * `isDirty()` and then acts on it across two awaits is reading a value that can
- * change under it: the idle timer, the 5 s ceiling, a blur flush and a
+ * WHY THE DECISION LIVES HERE AND NOT IN THE CALLER.  A delete that misses
+ * unsaved edits trashes the PRE-EDIT file and drops the buffer.  A caller that
+ * reads `isDirty()` and then acts on it across two awaits is reading a value
+ * that can change under it: the idle timer, the 5 s ceiling, a blur flush and a
  * `visibilitychange` flush can all land in between.  The dirty flag, both
  * timers, the write chain and `flushNow` are all module state in here, so the
  * decision is made where it cannot go stale.
@@ -1836,13 +1812,6 @@ export function saveAs(newPath: string): Promise<void> {
 }
 
 /**
- * §1.6's frontend half.  The shell listens for `nc://flush-and-close` and calls
- * this; `{ok:false}` means `confirm_close(false, kind)` and the modal — a flush
- * that REJECTS cancels the close.  Only a flush that has not returned at all
- * after 2,000 ms may fall through to Rust's watchdog, which is why this never
- * imposes a timeout of its own.
- */
-/**
  * F83: commit a Properties field being typed. The value/key editors hold
  * their text in widget DOM until Enter or blur; blurring commits it into the
  * CM6 document (and marks it dirty) through the editors' own blur handlers.
@@ -1861,6 +1830,13 @@ function commitFocusedWidgetEditor(): void {
   ae.blur()
 }
 
+/**
+ * §1.6's frontend half.  The shell listens for `nc://flush-and-close` and calls
+ * this; `{ok:false}` means `confirm_close(false, kind)` and the modal — a flush
+ * that REJECTS cancels the close.  Only a flush that has not returned at all
+ * after 2,000 ms may fall through to Rust's watchdog, which is why this never
+ * imposes a timeout of its own.
+ */
 export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kind: string }> {
   cancelTimers()
   // F83: a Properties value or key being typed lives only in widget DOM until

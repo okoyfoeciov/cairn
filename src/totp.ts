@@ -9,10 +9,9 @@
  * `~/totp-obsidian-getter` — not of Obsidian.  §0.17's method ("when the
  * question is what does Obsidian do, read Obsidian") does not apply: Obsidian
  * ships nothing like this, and the reference implementation is 140 lines of
- * TypeScript this project can read directly.  The user's instruction was
- * explicit that identity is NOT the goal here — *"this is not native to
- * Obsidian… It doesn't need to be strictly identical!"* — so the divergences
- * below are DESIGN, and each one is written down with its reason.
+ * TypeScript this project can read directly.  Identity is NOT the goal here, by
+ * ruling, so the divergences below are DESIGN, and each one is written down with
+ * its reason.
  *
  * ── WHAT IS TRANSCRIBED EXACTLY, BECAUSE IT IS A WIRE FORMAT ───────────────
  * The algorithm is RFC 6238 and the plugin implements it correctly; both are
@@ -22,24 +21,20 @@
  * has a live credentials note full of these blocks and a parser that disagreed
  * with the plugin would silently stop producing codes for a real account.
  *
- * ── THE FIVE DIVERGENCES, ALL DELIBERATE ──────────────────────────────────
+ * ── THE DIVERGENCES, ALL DELIBERATE ───────────────────────────────────────
  *   1. MANY ENTRIES PER BLOCK.  The plugin joins every label with " / " and
  *      concatenates every non-comment token into ONE secret, so a block can
  *      hold exactly one account; the user's note therefore carries nine
  *      separate ```totp fences.  Here a `# Label` line OPENS an entry, so one
- *      block is a list.  Asked for directly: *"we can support a whole block of
- *      TOTPs."*  A single-entry block parses identically — see the
+ *      block is a list.  A single-entry block parses identically — see the
  *      back-compatibility note on `parseEntries`.
- *   2. THE CODE IS SHOWN, WITH ITS COUNTDOWN.  The plugin deliberately shows
- *      neither (`// confirmation only — no code, no timer`) and that is its one
- *      real usability bug: click at T-1s and you copy a code that dies before
- *      you can paste it, with nothing on screen to warn you.  Every hardware
- *      and software authenticator shows both, for that reason.
- *   3. THE SECRET IS NEVER RENDERED.  This is the security half of (2) and it
- *      is what makes (2) defensible: the widget REPLACES the fence, so the
+ *   2. NO CODE AND NO COUNTDOWN IS SHOWN — the one point here where the plugin
+ *      is followed (`// confirmation only — no code, no timer`), by ruling.
+ *      Section 3 has the cost.
+ *   3. THE SECRET IS NEVER RENDERED.  The widget REPLACES the fence, so the
  *      base32 seed — the thing that is worth stealing — leaves the screen,
- *      where in a plain note it sits there in plaintext.  A 30-second derived
- *      code is not the secret.  Reveal the block by putting the caret in it.
+ *      where in a plain note it sits there in plaintext.  Reveal the block by
+ *      putting the caret in it.
  *   4. `otpauth://` URIs are accepted, so a seed can be pasted straight from
  *      the QR-code link a provider gives you, with its own digits/period/
  *      algorithm.  The plugin hardcodes 6/30/SHA-1 and silently ignores
@@ -453,12 +448,7 @@ export function totpBlocks(state: EditorState): TotpBlock[] {
  * 2.  RFC 6238.  Transcribed, and pinned against the RFC's own vectors.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/** The time step index for `nowMs`. RFC 6238 §4.2's `T`, with `T0 = 0`.
- *
- *  `secondsLeft()` stood beside this and is DELETED with the countdown that was
- *  its only caller (§0.46.6) — the same treatment `groupCode` got. An exported,
- *  tested function with no consumer is the shape §9 E4 rejects one step back
- *  from the UI: it reads as a capability the app has and does not. */
+/** The time step index for `nowMs`. RFC 6238 §4.2's `T`, with `T0 = 0`. */
 export function counterAt(nowMs: number, period: number): number {
   return Math.floor(nowMs / 1000 / period)
 }
@@ -498,26 +488,16 @@ export async function totpCode(entry: TotpEntry, nowMs: number = Date.now()): Pr
 
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * 3.  NO TICKER, NO CODE ON SCREEN — §0.46.6, user ruling.
+ * 3.  NO TICKER, NO CODE ON SCREEN — §0.46.6, a ruling.
  * ═══════════════════════════════════════════════════════════════════════════
  *
- * The first version of this file showed each code live with a one-second
- * countdown, on the argument that the plugin's `// confirmation only — no code,
- * no timer` is its one usability bug: click at T-1s and you copy a code that
- * dies before you paste it.  **The user overruled that, twice** — *"I don't want
- * code or countdown, really. Please remove it!"* — so the plugin's posture is
- * restored and this section is what is left of the machinery.
- *
- * WHAT THAT DELETED, recorded because the absence is the design:
- *   · a shared 1 Hz interval and its subscribe/unsubscribe bookkeeping;
- *   · every per-row cached code and counter;
- *   · `groupCode`, which had no other caller once nothing displays a code;
- *   · the `is-expiring` state and its three CSS rules.
+ * The absence is the design: no interval, no cached code or counter per row,
+ * nothing that groups digits for display, no expiring state.
  *
  * THE CODE IS GENERATED AT CLICK TIME, which is the freshest it can be — a
- * standing code would age between render and click. The expiry risk the
- * countdown existed to warn about is therefore narrowed to the paste itself and
- * is ACCEPTED, by ruling, not overlooked.
+ * standing code would age between render and click. What stays is that a code
+ * copied in the last second of its period dies before the paste, with nothing
+ * on screen to warn of it. That is ACCEPTED, by ruling, not overlooked.
  */
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -551,9 +531,9 @@ const COPIED_MS = 1200
 class TotpWidget extends WidgetType {
   constructor(readonly block: TotpBlock) { super() }
 
-  /** CM6 rebuilds a widget whenever this says no, and a rebuild restarts every
-   *  countdown in the block. The comparison is over the ENTRIES, not the block,
-   *  so typing elsewhere in the note leaves a running block alone. */
+  /** CM6 rebuilds a widget whenever this says no, and a rebuild loses a "Copied"
+   *  pill and an open Add form. The comparison is over the ENTRIES and where the
+   *  next one goes, so typing below the block leaves it alone. */
   override eq(o: WidgetType): boolean {
     if (!(o instanceof TotpWidget)) return false
     const a = this.block.entries

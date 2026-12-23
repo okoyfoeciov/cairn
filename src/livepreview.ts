@@ -112,8 +112,7 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view'
  * 1.  The markdown model (spec-03 §4).  ATX only, column 0 only, no setext.
  *
  *     This is v1's PARSER, and everything in this section is private to §3's
- *     source.  §4 does not import one symbol from here.  When §3 is swapped for
- *     a `@lezer/markdown` walk, this section goes with it.
+ *     source.  §4 does not import one symbol from here.
  * ========================================================================= */
 
 /** Applied to at most the first 8 characters of a line, never the whole line. */
@@ -436,24 +435,16 @@ export interface ConstructSource {
  * 3.  THE SOURCE: a line scanner with an inline tokeniser.
  *
  * ── WHY THIS IS NOT A `@lezer/markdown` TREE WALK ──────────────────────────
- * CONTRACT §5.4.3 predicted that v2 would swap this object for a
- * `@lezer/markdown` walk, priced that at +34,303 B, and concluded that the
- * 360,000 B gate would have to be re-derived at ≥ 382,000 B to let v2 land.
- * That whole paragraph rests on an assumption about Obsidian that was never
- * checked against Obsidian.  It is wrong, and §0.17's method is what shows it:
+ * Obsidian does not walk one either, whatever CONTRACT §5.4.3 predicted: its
+ * `app.js` holds no `@lezer/markdown` at all, and its live preview is a
+ * CodeMirror **5** stream mode —
  *
- *     $ node -e '…extract obsidian.asar…'            # 1.12.7, Debian
- *     $ grep -c '@lezer/markdown' app.js
- *     0
- *     app.js:  Z$ = StreamLanguage.define(CodeMirror.getMode({}, {name:"hypermd"}))
+ *     Z$ = StreamLanguage.define(CodeMirror.getMode({}, {name:"hypermd"}))
  *
- * Obsidian's live preview runs on a CodeMirror **5** stream mode — the stock
- * `markdown` mode with `highlightFormatting`, `taskLists`, `strikethrough` and
- * Obsidian's own `highlight`, wrapped by `@codemirror/language`'s
- * `StreamLanguage` and read back through `tokenClassNodeProp`.  The only
- * `lezer` string in the whole 3.7 MB bundle is the plugin API's module map.
- * A line-at-a-time tokeniser IS Obsidian's answer, so this file's own shape was
- * already the right one and the seam's v2 cost is **0 B of dependency**.
+ * — the stock `markdown` mode with `highlightFormatting`, `taskLists`,
+ * `strikethrough` and Obsidian's own `highlight`, wrapped by
+ * `@codemirror/language`'s `StreamLanguage` and read back through
+ * `tokenClassNodeProp`.  So a line-at-a-time tokeniser matches it.
  *
  * ── WHAT WAS PORTED, AND FROM WHERE ────────────────────────────────────────
  * The emphasis flanking test, the code-span run rule, the `~~`/`==` rules and
@@ -2550,7 +2541,7 @@ export const setTitle = StateEffect.define<string | null>()
  * The basename WITHOUT `.md` the next `EditorState.create` should start with.
  * A vault or note switch is `view.setState(...)`, which builds a fresh state —
  * setting this first means the title is present on the very first layout, so
- * the first body line's box top is 113.0656 from frame one rather than after a
+ * the first body line's box top is 116.0096 from frame one rather than after a
  * follow-up transaction.
  */
 let initialTitle: string | null = null

@@ -1,8 +1,7 @@
 /**
  * src/note_frame.js
  * Owner: 02.  Spec: CONTRACT.md §2 (the note read/write byte framing, B2) and
- * §2.2, where this file and src-tauri/src/note_frame.rs are printed ADJACENT so
- * they cannot drift.
+ * §2.2.  Its other half is core/src/note_frame.rs.
  *
  * THE ONLY JS COPY OF THE NOTE FRAME.  No other file — not editor.ts, not
  * ipc.ts, not a test — may restate the frame's byte offsets, in code or in
@@ -10,13 +9,10 @@
  * a 16-byte header and a 24-byte header end up shipping in the same release,
  * which is exactly what B2 struck.
  *
- * WRITTEN BY THE INTEGRATOR, TRANSCRIBED FROM §2.2 VERBATIM, NOT DESIGNED HERE.
- * Owner 02 never landed the body and `decodeNote` is a hard dependency of
- * ipc.ts's `readNote`, which every note open goes through.  §2.2 prints the
- * normative source, so this is a transcription of the contract rather than a
- * second design of the frame; §2.3's `write_note` call lives in ipc.ts, where
- * §2.3 puts it.  spec-02 §11.2's 16-byte header and its inline `ts` decode are
- * STRUCK; so are spec-03 §9.4's `decode(buf)` and spec-06 §6.2's decoder.
+ * A TRANSCRIPTION OF §2.2, which prints the normative source.  §2.3's
+ * `write_note` call lives in ipc.ts.  spec-02 §11.2's 16-byte header and its
+ * inline `ts` decode are STRUCK; so are spec-03 §9.4's `decode(buf)` and
+ * spec-06 §6.2's decoder.
  *
  * The four guards each convert one class of drift into an immediate throw:
  * transport degradation, wrong offset, version skew, truncation.  The

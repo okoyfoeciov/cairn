@@ -1,7 +1,7 @@
 /**
  * src/secrets.ts — the secret file: a note that renders as a credentials
  * manager instead of as free text.
- * Owner: 03.  Spec: user feature, 2026-09-16 (no contract section yet).
+ * Owner: 03.  A user feature, with no contract section yet.
  *
  * ===========================================================================
  * WHAT THIS IS
@@ -10,9 +10,9 @@
  * markdown at all.  The editor hides its CodeMirror view and mounts this
  * module's viewer in its place: two sections — TOTP codes and secret texts
  * (passwords, API keys, tokens) — each row a label with Show/Hide, Edit and
- * Delete, and the row itself the copy control (click it; user feature,
- * 2026-09-17), each section with an Add form.  On disk it is still a normal
- * `.md` file, so sync, backup and rename keep working unchanged.
+ * Delete, and the row itself the copy control, each section with an Add form.
+ * On disk it is still a normal `.md` file, so sync, backup and rename keep
+ * working unchanged.
  *
  * A note WITHOUT the marker renders exactly as before — including one that
  * holds ```totp fences (the user's `Misc.md` is the standing example).  The
@@ -46,8 +46,8 @@
  *
  *   Both fences accept `# comment: …` lines after the label: a free-form note
  *   ("for work"), one line per row of text, rendered beside the label and
- *   editable in place (user feature, 2026-09-16).  `parseCommentLine` in
- *   `totp.ts` is the one place that recognises them.
+ *   editable in place.  `parseCommentLine` in `totp.ts` is the one place that
+ *   recognises them.
  *
  * ===========================================================================
  * THE WRITE RULE (one line, never a re-serialisation)
@@ -55,8 +55,7 @@
  * Every mutation is a single CM6 transaction — one insert for Add, one range
  * removal for Delete, one range replacement for Edit — so the editor's whole
  * machinery (dirty tracking, the §7.2 autosave, conflict/detached/vault-lost
- * states) keeps working unchanged.  This is §0.24.6 E55's rule and E94's,
- * applied a fourth time, for
+ * states) keeps working unchanged.  This is §0.24.6 E55's rule and E94's, for
  * the same reason: a rewrite of a credentials file could drop what it did
  * not understand, and this file is the one where that is least acceptable.
  *
@@ -320,8 +319,8 @@ export function parseSecretFile(state: EditorState): SecretFile {
 
 export interface SecretsHost extends TotpHost {
   /** The app's one modal, in §7.3 case 5/6's shape: true when the user
-   *  confirmed.  The Delete button sits one click from Copy and a misclick
-   *  destroys a credential, so every entry delete asks first. */
+   *  confirmed.  The Delete button sits on a row that copies when clicked and a
+   *  misclick destroys a credential, so every entry delete asks first. */
   confirmDelete(label: string): Promise<boolean>
 }
 
@@ -349,16 +348,14 @@ function el(tag: string, cls: string, text?: string): HTMLElement {
 }
 
 /**
- * CLICK-TO-COPY (user feature, 2026-09-17): the row IS the copy control, so
- * there is no Copy button.  Clicking anywhere on a healthy row except its
- * action buttons (Show/Edit/Delete) copies, and so do Enter/Space with the
- * row focused.
+ * CLICK-TO-COPY: the row IS the copy control, so there is no Copy button.
+ * Clicking anywhere on a healthy row except its action buttons
+ * (Show/Edit/Delete) copies, and so do Enter/Space with the row focused.
  *
  * The confirmation is a transient pill at the row's end — "Copied" in the
- * accent colour, on screen for COPIED_MS, the same timing the Copy button's
- * relabel used.  A credential that did not copy still fails LOUDLY ("Failed"
- * plus the app's error path) rather than leaving yesterday's clipboard text
- * in place for the user to paste.
+ * accent colour, on screen for COPIED_MS.  A credential that did not copy still
+ * fails LOUDLY ("Failed" plus the app's error path) rather than leaving
+ * yesterday's clipboard text in place for the user to paste.
  */
 function armRowCopy(
   row: HTMLElement,
@@ -386,7 +383,7 @@ function armRowCopy(
       timer = null
       // The text goes WITH the class: a hidden pill holding yesterday's
       // "Copied" is stale state in the DOM, and `innerText` in this engine
-      // reads through `display: none` (measured, 2026-09-17).
+      // reads through `display: none` (measured).
       pill.textContent = ''
       pill.classList.remove('is-on')
       busy = false
@@ -486,8 +483,8 @@ function labelMain(label: string, comment: string): HTMLElement {
   return main
 }
 
-/** Edit opens the row's inline form.  One click from Copy, like Delete — but
- *  unlike Delete it destroys nothing, so it asks nothing first. */
+/** Edit opens the row's inline form.  Unlike Delete it destroys nothing, so it
+ *  asks nothing first. */
 function editButton(open: () => void): HTMLButtonElement {
   const btn = document.createElement('button')
   btn.className = 'nc-secrets-edit'
@@ -503,9 +500,9 @@ function editButton(open: () => void): HTMLButtonElement {
 
 /**
  * THE EDIT RULE: one range replacement, never a re-serialisation — the write
- * rule in this file's header, applied a fourth time.  `from`/`to` are the
- * entry's own offsets, so the replacement covers exactly its lines (label,
- * comment and secret alike) and cannot touch the neighbouring entry.
+ * rule in this file's header.  `from`/`to` are the entry's own offsets, so the
+ * replacement covers exactly its lines (label, comment and secret alike) and
+ * cannot touch the neighbouring entry.
  */
 function replaceEntry(view: EditorView, from: number, to: number, entryText: string): void {
   view.dispatch({
