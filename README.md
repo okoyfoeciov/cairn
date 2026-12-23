@@ -6,7 +6,7 @@ including a credentials note and a journal. Three layers:
 | Layer | Where |
 |---|---|
 | Electron 39.8.3 shell, pinned to Obsidian's own Chromium (`Chrome/142.0.7444.265`) | `electron-shell/` |
-| Rust core behind a Node-API addon — vault scan, watcher, file ops, search, `state.json` | `core/` → `electron-shell/cairn.node` |
+| Vault core, TypeScript on worker threads with Node only — vault scan, watcher, file ops, search, `state.json` | `core-ts/` → `electron-shell/core/` |
 | TypeScript + CodeMirror 6 frontend — no framework, esbuild only | `src/` |
 
 **Memory is not a goal.** The old `< 100 MB` budget and its gates are retired; the measurements
@@ -34,27 +34,25 @@ or split the band into two halves), search, vault switching, and autosave to dis
 Verified numbers move. **Re-run rather than trusting a count quoted here.** The current ones:
 
 ```
-cd core && cargo test --no-fail-fast       332 passed, 0 failed, 17 ignored (all targets)
-cd core && cargo clippy --all-targets -- -D warnings   clean
-npx tsc --noEmit                            clean
-npm test                                    1071 tests: 1071 pass, 0 fail, 0 todo
-node --test electron-shell/explain.test.mjs        63 pass (fake ai-service; live leg gated; dpr 1.25)
-node --test electron-shell/explain-badge.test.mjs  21 pass: 0 differing badge pixels, dpr 1/1.25/1.5/2
-node electron-shell/build-native.mjs        BUILD-NATIVE result=PASS tauri_crates=0
-node electron-shell/build-app.mjs           BUILD-APP result=PASS modules=38
+npm run typecheck                           clean (the page and the core)
+npm test                                    1962 tests: 1954 pass, 0 fail, 8 skipped
+npm run test:engine                         355 tests: 348 pass, 0 fail, 7 skipped
+npm run build                               BUILD-CORE result=PASS files=3, BUILD-APP result=PASS modules=51
 npm run selftest:geometry                   50 identities, 50 pass
 ./tools/run-g9-electron.sh                  137/137, ok=True, 1920x964, dpr=1.25
 node tools/scroll-bench.mjs --self-test     67 passed, 0 failed
 ```
 
-`npm test` uses the **glob** (`tests/frontend/*.test.mjs`), not the directory — the directory form
-dies on node 24 and is a CLI failure wearing a test failure's clothes. G9 opens a real window; it is
-the one command here that takes the screen.
+A skipped test names what it needs: a disk that ignores case (macOS), a large corpus, `syncthing`, a
+live ai-service, or a window that can lose the focus. `npm test` uses **globs** (`core-ts/tests/*.test.ts`, `tests/frontend/*.test.mjs`),
+not directories — the directory form dies on node 24 and is a CLI failure wearing a test failure's
+clothes. `test:engine` needs a display and takes a few minutes; two of its suites and G9 open a real
+window.
 
 **`npm run electron:app` is the dev command.** `npm run package:deb` and `npm run package:mac`
-ship the 1.0.0 release (`.github/workflows/release.yml`, rebuilt on every push to `main`)
-and are not run as part of development; on
-macOS a packaged `.app` additionally needs `bash tools/sign-macos.sh out/darwin-<arch>`.
+ship the 1.0.0 release (`.github/workflows/release.yml`, rebuilt on every push to `main` once its
+checks have passed) and are not run as part of development; on macOS a packaged `.app` additionally
+needs `bash tools/sign-macos.sh out/darwin-<arch>`.
 
 State lives at `<appData>/com.cairn.app/state.json` — `~/.config/` on Debian,
 `~/Library/Application Support/` on macOS. Every harness run sets `CAIRN_STATE_DIR` and a temp vault,
@@ -64,11 +62,11 @@ so it never touches the real one.
 
 ## Where things live
 
-- `electron-shell/` — `app-main.mjs` (the shell), `native.mjs` (the addon seam), `preload.cjs`, the
-  build scripts, and `harness/` (the probes the real-engine suites read).
+- `electron-shell/` — `app-main.mjs` (the shell), `native.mjs` (the core's commands), `preload.cjs`,
+  the build scripts, `icons/`, and `harness/` (the probes the real-engine suites read).
   `npm run electron:app` ends in `electron app-main.mjs`.
-- `core/` — the Rust core. `core/src/` is the library, `core/napi/` the Node-API wrapper,
-  `core/tests/` the data-loss and vault suites.
+- `core-ts/` — the vault core. `core-ts/src/client.ts` is what the shell loads, `worker.ts` and
+  `search-worker.ts` are its threads, and `core-ts/tests/` holds the data-loss and vault suites.
 - `src/` — the frontend. `main.ts` boots and wires; every other file owns one subject. The EPUB
   container is `src/epub.ts`, its reader `src/reader.ts`, and its sheet `src/styles/reader.css`.
   Click-to-explain is `src/bookpick.ts` (the word and the passage), `src/explain.ts` (the band),
@@ -86,20 +84,19 @@ so it never touches the real one.
 
 One owner per file; `src/styles/tokens.css` is the only file that declares custom properties;
 `src/icons.ts` is the only markup sink; the note frame lives in exactly two files
-(`core/src/note_frame.rs` and `src/note_frame.js`).
+(`core-ts/src/note-frame.ts` and `src/note_frame.js`).
 
 ---
 
 ## Working on it
 
-Node 24 and a current stable rustc are what the machines run. No global installs, no bundler
-config, no Tauri toolchain — there is none in the repo.
+Node 24 is what the machines run. No global installs, no bundler config.
 
 ```bash
 npm ci                                  # one time
-npm run electron:app                    # build addon + bundle, then launch
+npm run electron:app                    # build core + bundle, then launch
 ```
 
 Testing conventions, gates and traps: `CLAUDE.md`'s Commands section and `docs/CONTRACT.md §6.5`.
-The short version: report `test result:` lines rather than "tests pass"; watch a new test fail
-before the fix; keep `clippy` and `tsc` clean.
+The short version: report exact counts rather than "tests pass"; watch a new test fail before the
+fix; keep `npm run typecheck` clean.
