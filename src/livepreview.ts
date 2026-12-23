@@ -2311,9 +2311,18 @@ export const linkClicks: Extension = EditorView.domEventHandlers({
  * WHY `requestMeasure` AND NOT `update()`.  CM6 forbids DOM writes from
  * `update`, and a write that changes how a line WRAPS changes its height — the
  * exact class of hazard §0.26 E62 records.  `requestMeasure({read, write})`
- * runs both halves inside CM6's own measure cycle, so the heights CM6 records
- * are the heights after the write.  `live-preview.test.mjs`'s two height-map
- * rows are the guard, and they are why this is safe to do to the DOM at all.
+ * runs both halves inside CM6's own measure cycle, and a write that changed
+ * something asks for one more turn of it, so the heights CM6 records are the
+ * heights after the write.  `live-preview.test.mjs`'s two height-map rows are
+ * the guard, and they are why this is safe to do to the DOM at all.
+ *
+ * THE RESET IS OBSIDIAN'S AND IT IS DEAR: a style taken off and put back on
+ * every list line on screen is two layouts at every key and every wheel step.
+ * So a line keeps its indent while it is measured, wherever that gives the same
+ * answer (`offsetOf`), and only the other lines are reset, all of them in one
+ * go.  The answer must be the one the reset would give, on every line and after
+ * every edit: `hanging-indent.test.mjs` runs Obsidian's own loop beside this
+ * one, and `page-cost.test.mjs` counts the layouts.
  * ========================================================================= */
 
 /** Obsidian's `bO`, verbatim (app.js): quote/indent prefix, then an optional
@@ -2329,6 +2338,9 @@ export function listPrefix(text: string): string | null {
 }
 
 class HangingIndent {
+  /** The width the lines were last measured at. */
+  private width = 0
+
   constructor(view: EditorView) { this.schedule(view) }
 
   update(u: ViewUpdate): void {
@@ -2343,20 +2355,38 @@ class HangingIndent {
   docViewUpdate(view: EditorView): void { this.schedule(view) }
 
   private schedule(view: EditorView): void {
-    view.requestMeasure<Map<HTMLElement, number>>({
+    view.requestMeasure<Map<HTMLElement, number> | null>({
       key: this,
       read: (v) => this.measure(v),
-      write: (sizes) => {
-        for (const [el, k] of sizes) {
-          el.style.textIndent = -k + 'px'
-          el.style.paddingInlineStart = k + 'px'
-        }
+      write: (sizes, v) => {
+        if (sizes === null) { this.schedule(v); return }
+        const todo = [...sizes].filter(([el, k]) => indentOf(el) !== k)
+        if (todo.length === 0) return
+        quietly(v, () => { for (const [el, k] of todo) setIndent(el, k) })
+        // An indent can add a row to a line, and nobody tells CodeMirror now.
+        // In the next frame: this cycle gives up after a few turns.
+        queueMicrotask(() => v.requestMeasure())
       },
     })
   }
 
-  private measure(view: EditorView): Map<HTMLElement, number> {
+  /** The indent each line should have, or `null` for "take them all off, let
+   *  CodeMirror look, and measure again". */
+  private measure(view: EditorView): Map<HTMLElement, number> | null {
+    const lines = view.contentDOM.children
+    // A NEW WIDTH STARTS FROM BARE LINES.  The lines off screen have estimated
+    // heights, and CodeMirror brings those up to date only when it meets a
+    // height it has not seen.  Bare lines show it some; without that, the
+    // scrollbar keeps the length the note had at the old width.
+    const width = view.scrollDOM.clientWidth
+    const resized = this.width !== 0 && width !== this.width
+    this.width = width
+    if (resized) {
+      quietly(view, () => { for (const el of lines) if (el instanceof HTMLElement && indentOf(el) !== 0) setIndent(el, 0) })
+      return null
+    }
     const out = new Map<HTMLElement, number>()
+    const again: { el: HTMLElement; prefix: string; end: number }[] = []
     const idx = view.state.field(blockIndex, false)
     for (const block of view.viewportLineBlocks) {
       const line = view.state.doc.lineAt(block.from)
@@ -2368,37 +2398,101 @@ class HangingIndent {
       if (idx && idx.blockAt(line.from)) continue
       const el = lineElementAt(view, line.from)
       if (el === null) continue
-      // RESET BEFORE MEASURING, or the second pass measures the first pass's
-      // own indent and the line walks right on every update.
-      el.style.textIndent = ''
-      el.style.paddingInlineStart = ''
-      const at = view.coordsAtPos(line.from + prefix.length, 1)
-      if (!at) continue
-      const box = el.getBoundingClientRect()
-      const left = box.left + parseFloat(getComputedStyle(el).paddingLeft || '0')
-      // `.right`, WHICH IS OBSIDIAN'S, and on this DOM it is the same number as
-      // `.left`: `coordsAtPos` answers a position with a ZERO-WIDTH caret rect,
-      // instrumented here at 466.3125 for both edges.  Recorded because a first
-      // pass changed this to `.left` on the theory that `.right` was
-      // overshooting by the width of the next character — it was not, and the
-      // instrumented run is what said so.  Cairn is LTR only (no
-      // `textDirection` anywhere in this app), so Obsidian's RTL arm has no
-      // counterpart here rather than being dropped silently.
-      let k = Math.floor(Math.abs(at.right - left))
-      // Obsidian's guard. `coordsAtPos(..., 1)` can answer with the START of the
-      // NEXT wrapped row when the prefix ends exactly on a wrap boundary, which
-      // reads as an offset most of the line wide; side -1 asks for the end of
-      // the previous row instead.
-      if (k > el.offsetWidth / 2) {
-        const back = view.coordsAtPos(line.from + prefix.length, -1)
-        if (!back) continue
-        k = Math.floor(Math.abs(back.right - left))
-      }
-      if (!k) continue
-      out.set(el, k)
+      const end = line.from + prefix.length
+      const k = offsetOf(view, el, prefix, end)
+      if (k === null) again.push({ el, prefix, end })
+      else out.set(el, k)
+    }
+    if (again.length > 0) {
+      quietly(view, () => { for (const { el } of again) setIndent(el, 0) })
+      for (const { el, prefix, end } of again) out.set(el, offsetOf(view, el, prefix, end) ?? 0)
+    }
+    // CodeMirror reuses line elements, and a line can lose its prefix.
+    for (const el of lines) {
+      if (el instanceof HTMLElement && !out.has(el) && indentOf(el) !== 0) out.set(el, 0)
     }
     return out
   }
+}
+
+/** The indent this plugin gave a line, read from the line: CodeMirror may have
+ *  written the element's attributes again, or given it to another line. */
+const indentOf = (el: HTMLElement): number => parseFloat(el.style.paddingInlineStart) || 0
+
+function setIndent(el: HTMLElement, k: number): void {
+  el.style.textIndent = k === 0 ? '' : -k + 'px'
+  el.style.paddingInlineStart = k === 0 ? '' : k + 'px'
+}
+
+/**
+ * How far the text behind the prefix starts from the line's own left edge, for
+ * a line WITHOUT an indent.  `null` when the line has one and does not show it.
+ *
+ * It does show it as a rule: padding `k` and text-indent `-k` cancel on the
+ * first row, which starts at the same x and is as long as without them.
+ */
+function offsetOf(view: EditorView, el: HTMLElement, prefix: string, end: number): number | null {
+  const own = indentOf(el)
+  const at = view.coordsAtPos(end, 1)
+  if (at === null) return own === 0 ? 0 : null
+  const box = el.getBoundingClientRect()
+  if (own !== 0) {
+    // The text starts on a later row, and later rows do start at the indent.
+    if (at.top - box.top > at.bottom - at.top) return null
+    // A tab runs to a stop counted from the padding's edge.
+    if (hasLooseTab(el, prefix)) return null
+    // As wide as the line at most, and the indent makes the line narrower: it
+    // can stand beside the bullet now and would not without the indent.
+    if (el.querySelector('.nc-img-wrap, .nc-hr-rule') !== null) return null
+  }
+  const left = box.left + (parseFloat(getComputedStyle(el).paddingLeft || '0') - own)
+  // `.right`, WHICH IS OBSIDIAN'S, and on this DOM it is the same number as
+  // `.left`: `coordsAtPos` answers a position with a ZERO-WIDTH caret rect.
+  // Cairn is LTR only (no `textDirection` anywhere in this app), so Obsidian's
+  // RTL arm has no counterpart here rather than being dropped silently.
+  const k = Math.floor(Math.abs(at.right - left))
+  if (k <= el.offsetWidth / 2) return k
+  // Obsidian's guard. `coordsAtPos(..., 1)` can answer with the START of the
+  // NEXT wrapped row when the prefix ends exactly on a wrap boundary, which
+  // reads as an offset most of the line wide; side -1 asks for the end of
+  // the previous row instead.
+  const back = view.coordsAtPos(end, -1)
+  return back === null ? (own === 0 ? 0 : null) : Math.floor(Math.abs(back.right - left))
+}
+
+/** A tab of the prefix outside the indent groups, which are boxes of their own
+ *  and count their stops from their own edge. */
+function hasLooseTab(el: HTMLElement, prefix: string): boolean {
+  if (!prefix.includes('\t')) return false
+  const tabs = (s: string): number => s.split('\t').length - 1
+  let held = 0
+  for (const group of el.querySelectorAll('.nc-indent, .nc-indent-sp')) held += tabs(group.textContent ?? '')
+  return tabs(prefix) > held
+}
+
+/**
+ * Change the styles of line elements without CodeMirror taking notice.
+ *
+ * Its observer answers a style change on a line by writing all the attributes
+ * of that line again at the next update.  That drops the change, so the indent
+ * of every list line on screen would come off and go on again at every key.
+ *
+ * There is no public way to say "this change is mine".  Only widgets may be
+ * changed freely.  A line decoration is CodeMirror's own, but it can only follow
+ * the measurement in a second update, and the frame between the two would show
+ * the line without its indent.
+ *
+ * So this reaches for `observer.ignore`, which is internal.  Where a version
+ * has none, the change is made in the open: the same picture, only slower, and
+ * `page-cost.test.mjs` fails.  In the open, too, while the observer still holds
+ * something typed that CodeMirror has not read: `ignore` would throw it away.
+ */
+export function quietly(view: EditorView, change: () => void): void {
+  const { observer } = view as unknown as {
+    observer?: { ignore?(f: () => void): void; pendingRecords?(): ArrayLike<unknown> }
+  }
+  if (typeof observer?.ignore === 'function' && observer.pendingRecords?.().length === 0) observer.ignore(change)
+  else change()
 }
 
 /** The `.cm-line` element for a document position, or `null` when CM6 has not
