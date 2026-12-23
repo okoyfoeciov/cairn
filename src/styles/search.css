@@ -15,15 +15,15 @@
  *     scrollable boxes (§5.12.4, probe row `layers.scrollers`).  Its scroller
  *     block — `overflow-y: scroll`, `scrollbar-gutter: stable`, `flex: 1 1 auto`,
  *     `min-height: 0`, and the 8px `::-webkit-scrollbar` / transparent track /
- *     `--scrollbar-thumb` thumb at `border-radius: 4px` — is already written,
- *     verbatim and ONCE, in tree.css (errata 2).  NOTHING BELOW RESTATES IT.
+ *     `--scrollbar-thumb` thumb — is already written, verbatim and ONCE,
+ *     in tree.css (errata 2).  NOTHING BELOW RESTATES IT.
  *     A duplicated `::-webkit-scrollbar` rule is how one pane silently ends up
  *     on WebKit's 17px legacy scrollbar and the graphics multiplier goes to
  *     1.57x (§5.12.4.2, a G5d failure), so this is a memory rule, not tidiness.
  *   - spec-05's `--sr-bg` / `--sr-muted` / `--sr-hairline` / `--sr-indent` names
  *     are STRUCK (§5.1).  Consume --bg-secondary, --text-muted, --indent-guide
  *     and --row-indent.  The raw #e05252 literal is STRUCK: use --text-error.
- *   - the match highlight is `--text-highlight`, rgba(255,208,0,.28).  NOT
+ *   - the match highlight is `--text-highlight`, rgba(255,208,0,.30).  NOT
  *     purple: spec-01's rgba(139,108,239,.35) is indistinguishable from
  *     --text-selection the moment a result row is selected, which is exactly
  *     when it is being read.
@@ -33,7 +33,7 @@
  * number, so the tree and the panel cannot drift when the sidebar is toggled.
  * `--chev-w` is the one errata 2 added to that list and it is used below for
  * exactly the reason errata 2 gives: the group-header chevron is the same 16px
- * mask box at the same `--cx0` as a tree row's, and a panel that restated 16px
+ * box at the same `--cx0` as a tree row's, and a panel that restated 16px
  * locally would drift the moment `--chev-w` (a free parameter, §5.2) moved.
  * `--row-indent` and `--gx0` are deliberately NOT used: the result list is FLAT,
  * so it draws no indent guides and has no depth.
@@ -50,7 +50,7 @@
 /* ---- the panel band ----------------------------------------------------
  * `.search-panel` occupies EXACTLY the band `.tree-scroller` occupies: below
  * the §7.3 banners and the §3.3 cap banners, above the vault bar.  It takes that
- * height from flex and never from the constant 875 — a banner appearing is an
+ * height from flex and never from a constant — a banner appearing is an
  * ordinary resize and shortens both sidebar views identically (§3.3), which is
  * what makes toggling the views reflow nothing.  (§0.12 E14 deleted the nav
  * toolbar that used to sit above this band; the band simply got 40px taller and
@@ -164,9 +164,9 @@
  * ONE BLOCK WITH PADDING, NOT A FLEX CONTAINER — the same trap §5.2 records for
  * the tree: `text-overflow: ellipsis` does not apply to an anonymous flex item,
  * so a flex row hard-clips a long filename instead of ellipsing it.  The badge
- * floats and the chevron is a `::before`.
+ * floats and the chevron is absolutely placed.
  *
- * `padding-left: var(--tx0)` is the depth-0 text box, 35px, which is the same
+ * `padding-left: var(--tx0)` is the depth-0 text box, 36px, which is the same
  * origin a depth-0 tree row's name has.  Toggling the sidebar therefore does not
  * move a single glyph horizontally. */
 .sr-file {
@@ -180,8 +180,6 @@
 .sr-file:hover     { background: var(--bg-modifier-hover); }
 .sr-file.is-cursor { background: var(--bg-modifier-active); color: var(--text-normal); }
 
-/* The group chevron: the same mask source, the same 16px box at the same
- * `--cx0`, the same `--text-faint` and the same origin as a tree row's. */
 /* THE GROUP CHEVRON IS AN INLINE `<svg>` (§0.50 E98), appended by search.ts
  * from `icons.ts`'s `chevron()`, exactly the tree's mark. It occupies the
  * `::before`'s old box so the click hit-test is unchanged (search.ts reads
@@ -234,7 +232,7 @@
  * `box-decoration-break: clone` keeps the 1px padding and the 2px radius on both
  * fragments when a highlight wraps across the snippet's two clamped lines. */
 .sr-hit {
-  background: var(--text-highlight);     /* rgba(255,208,0,.28)                  */
+  background: var(--text-highlight);     /* rgba(255,208,0,.30)                  */
   color: var(--text-normal);
   border-radius: 2px;
   padding: 0 1px;

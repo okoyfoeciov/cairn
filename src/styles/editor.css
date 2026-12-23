@@ -29,7 +29,7 @@
  *
  * SOURCE ORDER NEVER ENTERED INTO IT.  style-mod mounts CM6's <style> at
  * `document.head.firstChild` (style-mod 4.1.3 src/style-mod.js, `StyleSet.mount`)
- * — i.e. BEFORE this sheet, which build.mjs inlines at index.html's placeholder.
+ * — i.e. BEFORE this sheet, which build-app.mjs inlines at index.html's placeholder.
  * This sheet is the later one and wins every TIE.  It lost anyway, because
  * (0,2,0) beats (0,1,0) before order is ever consulted.
  *
@@ -59,16 +59,8 @@
  * beats the base theme BY MOUNT ORDER, not by specificity — weaker than (B),
  * which wins outright and still wins ties.  It would also move §5.3's literals
  * and the tokens into src/editor.ts, against §5.1's single-declaration-site
- * rule, and move bytes to the JS budget (340.8/360 KB, §6.3.1) — which, unlike
- * the CSS one retired on 2026-09-07, is still a hard gate.  The one thing it would buy — immunity to CM6 adding
- * a (0,3,0) base rule — (B) does not have, but neither does a theme.
- *
- * INTRA-FILE ORDER STILL MATTERS, in one place and one only: `.cm-line`'s
- * `margin: 0` and `.nc-hN`'s `margin-bottom` are both (0,1,0), so the reset MUST
- * stay BEFORE the `.nc-hN` block and before `.nc-title`, or every heading's
- * margin is zeroed and body line 1 moves off the derived 113.0656.  That is an
- * ordering this file wholly owns; the cross-library ordering above is not.
- * Sections 1..4 are in that order and must stay in it.
+ * rule.  The one thing it would buy — immunity to CM6 adding a (0,3,0) base
+ * rule — (B) does not have, but neither does a theme.
  * ======================================================================== */
 
 /* ---- 1. the surface (§5.3) ---------------------------------------------
@@ -103,7 +95,7 @@
    * parameter spec-01-visual.md:709 designates and 33 is an ink-edge reading of
    * a 32px box.  Obsidian's --file-margins-y/-x are both 32 (app.css:2243-2244). */
   padding: var(--editor-inset-y) var(--editor-inset-x) 0 var(--editor-inset-x);
-  overflow-y: scroll;            /* reserve the 8px gutter ALWAYS (§5.3 point 3) */
+  overflow-y: scroll;            /* reserve the gutter ALWAYS (§5.3 point 3) */
   scrollbar-gutter: stable;      /* preferred where supported; harmless where not */
 }
 /* THE SELECTOR MUST NAME `.cm-scroller`, NEVER `#ed` OR ANY ANCESTOR
@@ -155,7 +147,7 @@
  * order, which is exactly the accident this file no longer relies on.  The
  * class is therefore repeated once to reach (0,3,0) and win outright.  Ugly,
  * deliberate, and cheaper than naming `#ed` (see (B) in the header).
- * It is not cosmetic: §5.3's 1434px code box assumes the line box never gets a
+ * It is not cosmetic: §5.3's 1432px code box assumes the line box never gets a
  * horizontal scrollbar, and `auto` would give every note that ever overflows
  * one — the exact phantom scroll §5.3 forbids the code block's margin from
  * creating. */
@@ -216,16 +208,13 @@
 .cm-editor .cm-scroller .cm-content { padding: 0; margin: 0; }
 .cm-scroller .cm-content .cm-line   { padding: 0; }
 
-/* (0,1,0) ON PURPOSE, and the one intra-file ordering this sheet owns: nothing
- * in the base theme sets a margin on `.cm-line`, so this needs no specificity —
- * and it MUST NOT have any, because §3's `.nc-hN { margin-bottom }` is (0,1,0)
- * and beats it only by coming later in this file. */
+/* (0,1,0) is enough: nothing in the base theme sets a margin on `.cm-line`. */
 .cm-line { margin: 0; }
 
 /* ---- 1b. THE BLOCK-WIDGET BOX (§5.4.2, §5.4.5) -------------------------
- * The outer element of EVERY block widget this editor draws — the inline title
- * and the Properties panel.  It exists for exactly one reason and it is not
- * cosmetic: it is what makes CM6's height map agree with the layout.
+ * The outer element of every block widget this editor draws (title, Properties,
+ * tables, totp).  It exists for exactly one reason and it is not cosmetic: it is
+ * what makes CM6's height map agree with the layout.
  *
  * CM6 records a block's height as `child.dom.getBoundingClientRect().height`
  * (`@codemirror/view` 6.43, `measureVisibleLineHeights`) — a BORDER BOX, which
@@ -265,9 +254,7 @@
  * `margin: 0`, NOT spec-03 §8.4's `0 -16px`: a negative margin on a `.cm-line`
  * makes the line box wider than `.cm-content` and gives every note containing a
  * code block a phantom 16px horizontal scroll.  The non-overhanging model lands
- * the box exactly: 1506 pane - 8 scrollbar - 64 insets = 1434.  (Was "the
- * measured 1432 ... - 66 insets"; spike Q moved the inset 33 -> 32, and the
- * 1432 tagged [M] is an INK-to-ink reading across this 1434px box.)
+ * the box exactly: 1508 pane - 12 gutter - 64 insets = 1432.
  *
  * No syntax highlighting anywhere in a code block (§9 E4, settled). */
 .nc-cb {
@@ -311,7 +298,6 @@
  * form and for a new reason: everything here is padding, because CM6's height
  * map cannot see a margin.
  * Heading colour is --text-normal, inherited; no rule is written.
- * MUST come after the `.cm-line` reset above.
  *
  * ── WHY PADDING AND NOT MARGIN.  READ THIS BEFORE "TIDYING" IT BACK. ───────
  * CM6 measures every block it lays out as `child.dom.getBoundingClientRect()`
@@ -344,9 +330,8 @@
  * the same note: the H1's ink sat 20 device px high at dpr 1.25 — 16 CSS px,
  * which is `--p-spacing` exactly, and the title's ink was identical in both.
  *
- * (0,4,0), same reason as the six rules below: §5.3's reset is
- * `.cm-scroller .cm-content .cm-line { padding: 0 }` at (0,3,0), and a bare
- * `.nc-h { padding-top }` would be zeroed by it.
+ * (0,4,0): §5.3's reset is `.cm-scroller .cm-content .cm-line { padding: 0 }`
+ * at (0,3,0), and a bare `.nc-h { padding-top }` would be zeroed by it.
  *
  * PADDING, NEVER MARGIN — §0.26 E62, and Obsidian's own answer to the same
  * wall: a margin on a `.cm-line` is invisible to CM6's height map and moves the
@@ -395,8 +380,7 @@
  * The margin was 10 (--h1-space-after) until 2026-09-09 and is now the
  * MEASURED --inline-title-margin-bottom of Obsidian 1.13.7, read off the live
  * app over CDP alongside three ladder values that came back exactly right.
- * Horizontally it sits in the same 1434px line box as body text, origin 444.
- * MUST come after the `.cm-line` reset, for the same margin reason as §3.
+ * Horizontally it sits in the same 1432px line box as body text, origin 444.
  *
  * RE-DERIVED 2026-09-07, spike Q.  This block previously read 69 / 34.8 / 113.8
  * / 1432 / 445 off --h1-size 29 and --editor-inset-y 30, and CITED the measured
@@ -481,17 +465,9 @@
  * own `app.css` (the asar at /opt/Obsidian), read rather than derived, per
  * §0.17.  Line numbers below are 1.12.7's.
  *
- * WHAT IS AND IS NOT HERE.  Every rule is a construct Cairn's scanner emits:
- * bold, italic, strikethrough, `==highlight==`, inline code, `[text](url)`,
- * bullet and ordered lists, task boxes, blockquotes, thematic breaks.  There
- * is deliberately NO rule for a wikilink, an embed, a tag, a footnote, a
- * table, a callout, math or inline HTML — the scanner emits no construct for
- * any of them, and a stylesheet that dressed a construct nobody produces is
- * exactly the dead CSS this file found in Obsidian's own bundle
- * (`.hmd-inactive-line` is styled eight times there and matched zero times:
- * it belongs to the CodeMirror 5 editor Obsidian retired).
- *
- * MUST come after the `.cm-line` reset in §2, for the same reason §3 does. */
+ * One rule set per construct the scanner emits.  A stylesheet that dressed a
+ * construct nobody produces is dead CSS, which Obsidian's own bundle has:
+ * `.hmd-inactive-line` is styled eight times there and matched zero times. */
 
 /* -- inline bodies ------------------------------------------------------ */
 /* app.css:13082 `.cm-strong { font-weight: calc(var(--font-weight) + var(--bold-modifier)) }`.
@@ -949,11 +925,8 @@
  * selectors makes the two auditable side by side with a single grep.  Every
  * other class Cairn invents is `nc-`.
  *
- * WHAT IS NOT DRAWN, and it is a ruling not an omission: there is no
- * "+ Add property" button, no type-picker, no drag handle and no key `<input>`.
- * The block is READ-ONLY (properties.ts says why), and §9 E4 forbids drawing a
- * control that does nothing.  A disabled input that looks like Obsidian's and
- * cannot be typed into is exactly the inert decoration that ruling is about. */
+ * Not drawn: a type picker and a drag handle, because neither would do anything
+ * (§9 E4). */
 
 .metadata-container {
   padding: var(--metadata-padding);
@@ -1026,7 +999,7 @@
 .metadata-properties-heading .collapse-indicator svg {
   color: var(--collapse-icon-color);
   /* app.css:7274, and the `!important` is what makes it reach the screen:
-   * `base.css:51`'s `*, *::before, *::after { transition: none !important }`
+   * base.css's `*, *::before, *::after { transition: none !important }`
    * outranks any normal declaration, so this rotation SNAPPED — written to
    * match Obsidian, dead on arrival, and invisible until the fold animation was
    * measured. See base.css for the exemption list. */

@@ -20,11 +20,8 @@
        scope ABORTS THE WHOLE MODULE under ESM and merely fails silently under a
        classic script).
 
-  The glyphs are injected at boot from src/icons.ts, which holds the three
-  Lucide literals plus E7's four window controls and is the ONLY place in the app
-  where a string may be assigned to innerHTML (CONTRACT §6.1).  The tree chevron
-  is not among them: it is `--chev` in tokens.css, a -webkit-mask source
-  (§5.1 X2).
+  The glyphs are injected at boot from src/icons.ts, the ONLY place in the app
+  where a string may be assigned to innerHTML (CONTRACT §6.1).
 -->
 <html lang="en" data-os="macos">
 <head>
@@ -46,8 +43,7 @@
 <div class="titlebar">
 
   <!-- content x 0..411.  The first 88px are the macOS traffic-light reserve
-       (§5.6): the discs span content x 21..73 and the hit targets x 20..74, so
-       88 leaves 16px and puts the search button's centre on content x 103. -->
+       (§5.6): the discs span content x 21..73. -->
   <div class="titlebar-left">
     <!-- §0.6 E8, A USER DECISION: the `search` and `folder-open` buttons that
          stood here are DELETED, and both are still reachable — Search is
@@ -61,14 +57,9 @@
          --sidebar-w so `.tab-strip` starts on 412, and it is a drag region
          (§5.7).  Deleting it would move the tab off its measured x 430. -->
     <div class="spacer"></div>
-    <!-- §9 E4a: the `panel-left` button spec-01 §8.1 drew here is OMITTED at
-         the source.  Nothing in CONTRACT.md ever bound it, §5.5 fixes the
-         sidebar at 412px with no splitter, and the locked feature list has no
-         collapse — so it was a drawn control that does nothing, precisely the
-         "inert decoration" §9 E4 rejects. -->
   </div>
 
-  <!-- content x 412..1917.  Tab left edge 430 = 412 + 18. -->
+  <!-- content x 412..1919.  Tab left edge 430 = 412 + 18. -->
   <div class="tab-strip">
     <!-- TWO FIXED TABS: the note tab and the `Memoir` tab (user features
          2026-09-15 and 2026-09-16).  NEITHER carries a close button — user
@@ -135,17 +126,14 @@
 
 <div class="app">
 
-  <!-- content x 0..411, y 39..957.  FIXED at 412px: it does not scale and there
-       is no splitter (§5.5, M60).  NO border-right on this element — the
-       `--bg-secondary` -> `--bg-primary` colour change alone separates the
-       panes (spec-01 §2; the divider lives on `.sidebar-resize`, §0.7 E9). -->
+  <!-- content x 0..411, y 40..963 at the default width. -->
   <aside class="sidebar">
 
     <!-- §0.12 E14, A USER DECISION: the five-slot nav toolbar that stood here —
          New note, New folder, Sort, Refresh, Collapse all — is DELETED, at the
          source, and the 40px band it occupied is gone with it.  The tree
          scroller now starts at content y 40, immediately under the strip, and
-         is 875 tall (the vault bar below it is 43, not the 37 §5.10 R2 gave —
+         is 881 tall (the vault bar below it is 43, not the 37 §5.10 R2 gave —
          see chrome.css `.vault-bar`).  §5.9 is STRUCK in its entirety.
 
          NOTHING BECAME UNREACHABLE except Collapse all, which is REMOVED
@@ -168,26 +156,24 @@
            .watch-degraded  48px  §7.3 case 16  "the vault is not live"  (E14)
            .cap-banner*     24px  §3.3          "the vault is big"
 
-         gone > stale > truncated.  Each shortens the scroller from 875 through
+         gone > stale > truncated.  Each shortens the scroller through
          the ordinary resize path; the vault bar does not move.  The geometry
          fixture trips none of them, so the probe asserts that ZERO .cap-banner
          and ZERO .watch-degraded elements exist. -->
 
-    <!-- content y 40..914, height 875 (with no banner).  Scroller #1 of the
+    <!-- content y 40..920, height 881 (with no banner).  Scroller #1 of the
          document's TWO (§5.12.4).  Its overflow, gutter and scrollbar rules are
          in tree.css and are memory-load-bearing: G5d fails if they regress.
          The row pool is sized from this element's LIVE clientHeight, never from
-         the constant 875 (§3.3) — owner 04. -->
+         a constant (§3.3) — owner 04. -->
     <div class="tree-scroller" tabindex="0" role="tree" aria-label="Vault">
       <div class="sz"></div>
     </div>
 
-    <!-- content y 915..957.  ONE 43px BORDER-BOX element whose border-top IS
-         the 1px rule at y 915.  §5.10 R2's 37 was derived, not measured — it is
-         `winH 958 - rule 921`, and 958 is six short of the reference PNG's real
-         964px content box.  Obsidian 1.13.7 computes 43 from its own rules
-         (app.css:6319-6330 + 8010-8022) and the reference measures 43 too.
-         chrome.css has the full arithmetic and the window-frame correction.
+    <!-- content y 921..963.  ONE 43px BORDER-BOX element whose border-top IS
+         the 1px rule at y 921.  Obsidian 1.13.7 computes 43 from its own rules
+         (app.css:6319-6330 + 8010-8022) and the reference measures 43 too;
+         chrome.css has the arithmetic.
          §9 E4, SETTLED: the reference's "?" and gear at the right end are
          OMITTED.  No space is reserved and nothing inert is drawn. -->
     <div class="vault-bar">
@@ -215,11 +201,8 @@
          aria-label="Resize sidebar" tabindex="-1"></div>
   </aside>
 
-  <!-- content x 412..1917, width 1506.  The solve only lands at 1506: at 1507
-       the code box comes out 1435 against the 1434 the insets give (§5.3).
-       There is no tolerance anywhere on the window's width.  (Was 1433 vs 1432
-       at the pre-spike-Q 33px inset; the OFF-BY-ONE ARGUMENT is unchanged --
-       both numbers moved by the same 2.) -->
+  <!-- content x 412..1919, width 1508.  There is no tolerance on the window's
+       width: one pixel more or less moves the code box off 1432 (§5.3). -->
   <main class="editor">
     <!-- CM6 mounts here — owner 03, src/editor.ts.  The `::-webkit-scrollbar`
          rules MUST name `.cm-scroller`, never this element: a rule on the

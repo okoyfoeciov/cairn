@@ -71,8 +71,8 @@
      #43536a.  It is the MENU's border, and --bg-modifier-border above is the
      menu's SEPARATOR (Obsidian #333333, Oceanic #334052); pre-Oceanic Cairn was
      drawing both with the separator's value.  Note this is the same value as
-     --border-focus below and NOT the same token: that one is
-     --background-modifier-border-FOCUS, which is --color-base-40. */
+     --border-focus below and NOT the same token: that one is the form-field
+     edge. */
   --bg-modifier-border-hover: #43536a;  /* [C] Oceanic. Was [S] --color-base-35 #3f3f3f */
   --bg-modifier-hover:  rgba(170,205,240,.08); /* [C] Oceanic. Was [S] 6.7% white */
   /* [C] §5.1 / errata 2 Y3 — .15, NOT .075.  The two names carried the IDENTICAL
@@ -150,14 +150,12 @@
      the old #383838 over the old #222222 was 12% white read as 10%. */
   --indent-guide:   rgba(170,205,240,.14);  /* [C] Oceanic. Was [S] 12% white */
   --border-focus:   #43536a;      /* [C] Oceanic. Was [O] #3f3f3f */
-  /* [S] 2026-09-15 — Obsidian 1.13.7's REAL --background-modifier-border-focus:
+  /* [S] Obsidian 1.13.7's --background-modifier-border-focus:
      `var(--color-base-40)` (app.css:2875) = #555555 in the dark theme (:2978),
-     and measured live on this Mac as exactly #555555 in its tree's keyboard ring
-     (`.tree-item-self.has-focus`, :10454).  THE [O] LABEL ON --border-focus
-     ABOVE IS WRONG: #3f3f3f is --color-base-35, i.e. Obsidian's
-     --background-modifier-border-HOVER.  Its four consumers (base, chrome,
-     editor, search) were never measured against Obsidian and are left alone;
-     only the tree ring, which was, takes this one. */
+     and measured live as exactly #555555 in its tree's keyboard ring
+     (`.tree-item-self.has-focus`, :10454).  --border-focus above is the
+     form-field edge (chrome, search, find), and its #3f3f3f is --color-base-35,
+     Obsidian's border-HOVER; this one is the tree's keyboard ring. */
   --bg-modifier-border-focus: #5a6b84;  /* [C] Oceanic. Was [S] --color-base-40 #555555 */
 
   /* ---- accent ---------------------------------------------------------- */
@@ -166,20 +164,18 @@
      older Obsidian, the same version drift the reference PNG carries for the
      tab's ring (§0.6 E8, spike N §9.1).  MEASURED against it: the resize
      handle on the user's screen reads (138,92,246), which is (0,0,1) from this
-     value and (-1,-16,+7) from the old one.  Three consumers: the resize
-     handle, the inline-edit focus ring and the modal's primary button. */
+     value and (-1,-16,+7) from the old one. */
   --accent:         #6ba8d9;  /* [C] Oceanic ice-blue. Was [M+S] --color-accent #8a5cf5 */
 
   /* ---- elevation ------------------------------------------------------- */
-  --shadow-popover: 0 2px 8px rgba(0,0,0,.35);  /* [C] §5.1 — the one permitted shadow */
+  --shadow-popover: 0 2px 8px rgba(0,0,0,.35);  /* [C] §5.1 */
   /* [S] §0.27 E67 — Obsidian's own `--shadow-s`, dark theme (app.css:3001),
      verbatim, and `--menu-shadow: var(--shadow-s)` (app.css:2471) is how its
      `.menu` reaches it.  Three layers, not one: the 15px/30px layer is the one
      that reads as a shadow at all, and `--shadow-popover`'s single `0 2px 8px`
      falls off inside 8px where Obsidian's is still visible at 30.
-     `--shadow-popover` is UNCHANGED and still §5.1's: modal.ts and main.ts's
-     delete-failure dialog are its remaining consumers, Obsidian puts
-     `--shadow-l` on ITS modal, and nobody has measured that one. */
+     `--shadow-popover` is Cairn's own: the find bar, the inline name message and
+     the fallback name dialog.  The modal takes `--shadow-l`, as Obsidian's does. */
   --shadow-s: 0 1px 2px rgba(0,0,0,.121), 0 3.4px 6.7px rgba(0,0,0,.179),
                0 15px 30px rgba(0,0,0,.3);
   --menu-shadow: var(--shadow-s);
@@ -253,14 +249,7 @@
   --scrollbar-thumb:       #6e7d90;  /* [C] Oceanic steel. Was [S] #808080 */
   --scrollbar-thumb-hover: #8fa0b5;  /* [C] Oceanic lighter-on-hover. Was #595a5b */
   --scrollbar-track:    transparent;
-  /* [M] §5.1/§5.2 X6 — the ONE reserved gutter, for BOTH the editor and the
-     sidebar.  Load-bearing twice over: it is the 8px that turns a 1442px content
-     column into the 1434px code box (§5.3; was 1440->1432 at the pre-spike-Q
-     33px inset), and under §5.12.4.2 an 8px
-     STYLED scrollbar is what holds the compositing multiplier at 1.00x instead
-     of 1.57x.  Do not "tidy" it away; G5d fails if it regresses.
-
-     8px IS THE SIDEBAR'S, AND ONLY THE SIDEBAR'S — §0.37 E84, 2026-09-12.
+  /* 8px IS THE SIDEBAR'S, AND ONLY THE SIDEBAR'S — §0.37 E84, 2026-09-12.
      Obsidian's `--scrollbar-width` is 12px (app.css:2623) with the thumb inset
      by a `3px 3px 3px 2px` transparent border under `background-clip:
      padding-box` (9664-9670) — a 7px VISIBLE thumb whose right edge sits 3px
@@ -314,7 +303,7 @@
 
   /* ---- radii ----------------------------------------------------------- */
   --radius-s:  4px;               /* [M] code block, buttons, tree row fill     */
-  --radius-m:  8px;               /* [D] active tab top corners, menus          */
+  --radius-m:  8px;               /* [D] menus, cards                           */
   --radius-l: 12px;               /* [O] the modal box (delete confirm)         */
   /* [S] 2026-09-15 — Obsidian's `.mod-macos { --corner-shape: superellipse(1.33) }`
      (app.css:3020), applied through `.tree-item-self { corner-shape:
@@ -484,9 +473,7 @@
    * and measured a 4px error off two same-scale screenshots (Cairn's
    * "Properties" ink at 201 against Obsidian's 205) before finding this line
    * already here.  A value read off the running app and a value derived from
-   * the stylesheet agreeing is worth more than either alone.
-   *
-   * `--h1-space-after` is UNCHANGED at 10px and still governs `.nc-h1`. */
+   * the stylesheet agreeing is worth more than either alone. */
   --inline-title-space-after: 12.944px;   /* [M] Obsidian 1.13.7, computed */
   --h2-size: 1.462em; --h2-weight: 680; --h2-lh: 1.2; --h2-ls: -0.011em; /* [M] 23.392px */
   --h3-size: 1.318em; --h3-weight: 660; --h3-lh: 1.3; --h3-ls: -0.008em; /* [M] 21.088px */
@@ -598,7 +585,7 @@
 
   /* app.css:2852 --text-highlight-bg = rgba(--text-highlight-bg-rgb, 0.4), and
      --text-highlight-bg-rgb is `255, 208, 0` (2851).  --text-highlight above is
-     the SEARCH match at .28 and is a different token with the same hue: §5.1's
+     the SEARCH match at .30 and is a different token with the same hue: §5.1's
      ruling picked yellow for search precisely because it is Obsidian's
      highlight colour, and `==this==` is where that colour actually comes from. */
   --highlight-bg: rgba(255,208,0,.42);  /* [C] Oceanic. Was [S] .4 yellow */
@@ -737,9 +724,7 @@
   --gx0:        24px;             /* [M] guides at device 30/51/72 at dpr 1.25.
                                      WAS 23 (§0.48 E96)                         */
 
-  /* §0.49 E97 — ONE PIXEL AS CHROMIUM ACTUALLY RENDERS IT.  Two consumers.
-     (It was `--guide-w` for one pass; the name described its first caller and
-     not the thing, which is why it is `--hairline` now.)
+  /* §0.49 E97 — ONE PIXEL AS CHROMIUM ACTUALLY RENDERS IT.
      Obsidian draws each guide as a real `border-inline-start: 1px`, and
      Chromium SNAPS a used border to `floor(dpr)/dpr` CSS px — 0.8 at dpr 1.25,
      1.0 at dpr 1 and 2 (§0.26.2 E66's rule). Cairn draws its guides as
@@ -752,8 +737,7 @@
      `chrome.ts` overwrites this with the snapped value at boot; 1px is the
      correct FALLBACK because it is already right at dpr 1 and 2.
 
-     THE SECOND CONSUMER IS `--row-indent` BELOW, AND IT IS THE REASON THIS IS
-     NOT CALLED `--guide-w` ANY MORE.  Obsidian's indent step is THREE terms —
+     `--row-indent` ABOVE NEEDS IT TOO.  Obsidian's indent step is THREE terms —
      `margin 12 + border 1 + padding 4` — and only the border snaps, so its
      RENDERED step is 16.8 at dpr 1.25 and 17 at dpr 1 and 2.  Cairn collapses
      all three into one `padding-left`, and a padding does not snap, so the step
@@ -787,7 +771,7 @@
      two independent scales off the reference: 39.0 of fill, 40.1 total.
      `.titlebar` therefore carries `border-bottom: 1px` and the fill is STILL 39,
      so nothing inside the strip moves; everything BELOW it moves down 1px,
-     because base.css:68 insets `.app` by exactly this token.  spike-N §8. */
+     because base.css's `.app` is inset by exactly this token.  spike-N §8. */
   --titlebar-h:     40px;
   /* [M] §5.5 — the sidebar's DEFAULT width, and still the measured one.  It is
      no longer FIXED: §0.7 E9 makes the sidebar resizable and overturns M60, so
@@ -796,7 +780,8 @@
      `.titlebar-left` and `.sidebar` — and `.tab-strip` / `.editor` are both
      `flex: 1 1 auto`, so the whole layout follows from this one number.
      EVERY gate row still measures 412, because the default did not move and
-     `--pixeltest` never injects a persisted width (lib.rs). */
+     `--pixeltest` never injects a persisted width
+     (app-main.mjs `persistedSidebarW`). */
   --sidebar-w:     412px;
   --divider-w:       3px;         /* [M+S] §0.7 E9 — Obsidian --divider-width-hover,
                                      and the handle measures 3.07 CSS px on the
@@ -812,7 +797,7 @@
      "unexplained 3px" ink-centre residual exactly.  Full derivation — including
      why three of the PNG's four edges are a 20% white wash OVER content and not
      a frame — is in chrome.css's `.vault-bar` comment.  Read it before touching
-     this.  Moving this moves the tree band: 958 - 40 - 43 = 875, rule at y915. */
+     this.  Moving this moves the tree band: 964 - 40 - 43 = 881, rule at y921. */
   --vaultbar-h:     43px;
   /* [M] Obsidian's own --file-margins-x / -y, BOTH `var(--size-4-8)` = 32px
      (app.css:2243-2244 + :2662).  WERE 33 and 30, both marked [M], and NEITHER
@@ -853,9 +838,7 @@
      here, because the tab is anchored to the strip's BOTTOM, not its top. */
   --tab-top:         7px;
   --tab-radius:      6px;         /* [S] Obsidian --tab-radius-active: 6px 6px 0 0.
-                                     NOT --radius-m: that token is 8px and its
-                                     "[D] active tab top corners" was a derivation
-                                     off the radius ladder.  Obsidian gives the tab
+                                     NOT --radius-m, which is 8px.  Obsidian gives the tab
                                      its own 6px and keeps an 8px --radius-m for
                                      menus, which is exactly what we do now.    */
   --tab-curve:       6px;         /* [S] the outward shoulder's radius          */
@@ -882,10 +865,8 @@
      from the pinned stylesheet's own cascade rather than off a screenshot the
      border's dpr-1.25 snapping could blend at its edge. */
   --divider-color: #334052;  /* [C] Oceanic. Was [S] --color-base-30 #333333 */
-  --macos-tl-inset: 88px;         /* [D] §5.6 — traffic-light reserve.  NOT 89: the
-                                     discs span content x 21..73, so 89 leaves 16px
-                                     not 23, and 88 puts the search button's centre
-                                     on content x 103 as §5.1 requires.
+  --macos-tl-inset: 88px;         /* [D] §5.6 — traffic-light reserve: the discs span
+                                     content x 21..73.
                                      SPIKE N §4 DECOMPOSED IT: Obsidian computes the
                                      same quantity as `--size-4-2 + --frame-left-space`
                                      = 8 + (80 - ribbon), and with the ribbon hidden
@@ -909,11 +890,9 @@
  * which is the safe direction because macOS is what every gate measures.
  * ══════════════════════════════════════════════════════════════════════════ */
 :root[data-os="linux"] {
-  /* Linux has no traffic lights, so the 80px reserve is dead space — measured
-     at 88px of it in the shipped Debian build, which put the search button's
-     centre on 103 where the reference has 25.  Obsidian zeroes the same term:
-     `.mod-windows, .mod-linux { --frame-left-space: 0px }`, leaving the strip's
-     own `--size-4-2` padding of 8px.  Spike N §4.  [S] */
+  /* Linux has no traffic lights, so the 80px reserve is dead space.  Obsidian
+     zeroes the same term: `.mod-windows, .mod-linux { --frame-left-space: 0px }`,
+     leaving the strip's own `--size-4-2` padding of 8px.  Spike N §4.  [S] */
   --macos-tl-inset: 8px;
   /* Obsidian's own default, app.css:2603 — `round` needs no declaration, but
      naming it here means a Linux build never inherits the macOS override by

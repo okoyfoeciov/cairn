@@ -4,13 +4,14 @@
  * §0.12 E14 (there is NO nav toolbar), §5.10 R2 (the vault bar), §3.3 (the cap
  * banners), §5.5 (window geometry), §7.4 (the empty state's element).
  *
- * The 39px title strip, the tab, the sidebar frame, the vault bar and the three
+ * The title strip, the tab, the sidebar frame, the vault bar and the three
  * banners (§7.3 case 8's vault-lost, §7.3 case 16's watcher-degraded and §3.3's
  * truncation caps).  DECLARES NO CUSTOM PROPERTY (CONTRACT §5.1).
  *
- * Every absolute number below is a content coordinate at the 1918x958 GATE
+ * Every absolute number below is a content coordinate at the 1920x964 GATE
  * window (CONTRACT §5.5) and is asserted by tools/verify-geometry.js.  The
- * shipped default is 1280x700 (min 900x520); only the sidebar's 412px is fixed.
+ * shipped window starts at 1000x700 and maximizes, and the sidebar's 412px is
+ * its default width.
  * ======================================================================== */
 
 /* ---- 1. title / tab strip — border box y 0..39, height 40 [M+S, §0.6 E8] --
@@ -35,23 +36,14 @@
   align-items: center;
 }
 
-/* Exactly --sidebar-w wide, so it ends on the sidebar's right edge.
- * §9 E4a: the `panel-left` button spec-01 §8.1 drew at content x 374..404 is
- * OMITTED — nothing in CONTRACT.md ever bound it, §5.5 fixes the sidebar at
- * 412px with no splitter, and E4's principle is "no inert decoration".  Omitting
- * it moves NOTHING, because the button sat at the end of a flex spacer inside a
- * width-fixed box: the tab strip's origin, the 88px traffic-light reserve and
- * both remaining buttons (search at 103, folder-open at 141) are unchanged, and
- * no gate row moves.  chrome.ts removes the element; `.at-edge` went with it. */
+/* Reserves --sidebar-w, so the tab strip starts at the sidebar's edge. */
 .titlebar-left {
   width: var(--sidebar-w);
   flex: 0 0 var(--sidebar-w);
   height: 100%;
   display: flex;
   align-items: center;
-  /* [D] §5.6 — the traffic-light reserve.  88, not 89: the discs span content
-     x 21..73 (right edge 73) and hit targets x 20..74, so an 88px reserve leaves
-     16px and puts the search button's centre on content x 103 exactly. */
+  /* [D] §5.6 — the traffic-light reserve: the discs span content x 21..73. */
   padding-left: var(--macos-tl-inset);
   gap: 8px;                              /* [M] 30px buttons on a 38px pitch */
 }
@@ -116,7 +108,7 @@
   /* The ring, all four sides, exactly as Obsidian writes it.  The BOTTOM side
      lands at y 40..41, below the strip — and it is never seen, because `.app`
      is the later of two positioned siblings with `z-index: auto` and therefore
-     paints over it (index.html order; base.css:66-71 insets `.app` by
+     paints over it (index.html order; base.css insets `.app` by
      --titlebar-h).  Obsidian hides the same 1px with `overflow: auto` on an
      inner scroller, which is NOT available here: §5.12.4.3 forbids a third
      scroller outright and chrome-ui.test.mjs greps this file for it. */
@@ -221,8 +213,8 @@
      rule (app.css:3134) puts on everything and which
      `.workspace-tab-header-inner-title` inherits — measured on the live app,
      its computed line-height is 16.9px.  base.css puts `--lh-ui: 1` on Cairn's
-     body, so without this line the label's box is a flat 13px.  Same literal,
-     same reason and the same "there is no token for it" as `.vault-name`'s.
+     body, so without this line the label's box is a flat 13px.  A literal,
+     although `--line-height-tight` has the same value.
      ── AND IT IS ONE OF THE TWO HALVES OF §0.26.2's HALF-PIXEL, so do not drop
      it as cosmetic.  Neither this nor the tab's own top edge moves the glyphs
      ALONE: measured on this machine at dpr 1.25, the label ink sits one device
@@ -313,7 +305,7 @@
   padding: 0;
   margin: 0;
   /* [S] spike N §3.4 — `--titlebar-text-color-focused`, i.e. --text-normal, not
-     the muted --icon-color the strip's other buttons use.  Obsidian really does
+     the muted --icon-color the app's icon buttons use.  Obsidian really does
      draw these brighter than the icons beside them, and at full opacity: there
      is no --icon-opacity on a titlebar button. */
   color: var(--text-normal);
@@ -326,16 +318,13 @@
 }
 
 /* ---- 2. the two panes ---------------------------------------------------
- * Horizontal split: sidebar x 0..411 (412px), editor x 412..1917 (1506px).
- * NO DIVIDER LINE — the colour change alone separates them (spec-01 §2).
- * Obsidian draws one and Cairn does not; §2b has the measurement and
- * `KNOWN-ISSUES.md` UI-3 has the open ruling. */
+ * Horizontal split: sidebar x 0..411 (412px), editor x 412..1919 (1508px).
+ * The 1px line between them is `.sidebar-resize`'s border, below. */
 .sidebar {
   position: relative;                    /* §0.7 E9 — the resize handle's origin */
   width: var(--sidebar-w);
-  flex: 0 0 var(--sidebar-w);            /* [M] FIXED. §5.5: it does not scale,
-                                            there is no splitter, M60 deleted
-                                            `sidebar_w` from state.json.       */
+  flex: 0 0 var(--sidebar-w);            /* [M] the default; `.sidebar-resize`
+                                            drags it.                          */
   background: var(--bg-secondary);
   /* [D] §5.2 — the 3px beyond the scroller that closes 409 -> 412.  The tree
      scroller's border box is x 0..409 and the reserved 8px gutter is its
@@ -477,8 +466,7 @@
  * banner does not scroll away and does not enter the tree's coordinate system.
  * Box height 24px border-box, 1px bottom rule.  Both can be present at once
  * (nodes AND depth), stacked in that order, for a maximum of 48px.  The tree
- * scroller is then 875 - 24 x (banners shown): 875 / 851 / 827 (§0.12 E14 — the
- * 842 / 818 / 794 this used to print predated both E8's 1px and E14's 40px).
+ * scroller is then 881 - 24 x (banners shown): 881 / 857 / 833.
  * The vault bar does not move.  No icon and no dismiss control: dismissing a
  * truth that is still true is a lie.
  *
@@ -501,10 +489,10 @@
 }
 
 /* ---- 5. the vault-switcher bar (§5.5, §5.10 R2) -------------------------
- * content y 915..957.  ONE 43px BORDER-BOX element whose `border-top` IS the
+ * content y 921..963.  ONE 43px BORDER-BOX element whose `border-top` IS the
  * 1px rule — not a 42px bar plus a separate 1px element.  A `height` that
  * excludes the border puts the rule one pixel low under border-box and makes the
- * sidebar column sum to 959.
+ * sidebar column one pixel too tall.
  *
  * IT WAS 37px, AND §5.10 R2 CALLED THAT NORMATIVE.  THE 37 WAS NEVER MEASURED:
  * it is `winH 958 - rule 921`, and the 958 is short.  The 43 is the reference
@@ -542,12 +530,6 @@
  * (8010-8022, 2352-2356).  1 + 8 + 26 + 8 = 43.  The user's own screenshot of
  * their running 1.13.7 measures 42.1 CSS px with its last row under the OS
  * taskbar, which is this 43 with one row hidden.  Three sources, one number.
- *
- * REPORTED AND NOT ACTED ON: `winH: 958` is 6 short of the reference's 964 and
- * `winW: 1918` is 2 short of its 1920.  Both are §5.5 gate constants and moving
- * either moves every row in tools/verify-geometry.js, so it needs a G9 run.
- * docs/PENDING-USER-ACTIONS.md carries it.  Nothing is broken at 958: the column
- * closes on itself (40 + 875 + 43 = 958).
  *
  * CAIRN OMITS THE `?` AND THE GEAR (§9 E4) AND STILL TAKES THE 43.  The switcher
  * alone is 24.9 and would give 41.9; E4 removes two CONTROLS, not the bar they
@@ -620,8 +602,8 @@
      make the line box 15.6 — under the 16px icon, so the icon would set the
      switcher's height and the hover box would come out 24 instead of 24.9.
      base.css puts `--lh-ui: 1` on Cairn's body, so without this line the name's
-     line box is a flat 13px and the same thing happens. A literal for the same
-     reason `font-weight: 500` is one: there is no token for it. */
+     line box is a flat 13px and the same thing happens. A literal, although
+     `--line-height-tight` has the same value. */
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -681,14 +663,7 @@
  * of padding.  §0.7 E9's lesson applies exactly: write the rule, not the answer.
  * The old box drew 28px rows at 15px in 12px padding with no glyph at all.
  *
- * COLOURS ARE CAIRN'S, NOT OBSIDIAN 1.12.7's, AND THAT IS A REPORTED CONFLICT,
- * NOT AN OVERSIGHT (§0.14.1), AND NO LONGER A CONFLICT.  The two "measurements"
- * were one build read two ways: docs/reference/obsidian-macos-window.png carries
- * an iCCP display profile (S27E390, gamma 1.961), so its bytes are framebuffer
- * values and decode to Obsidian 1.12.7's declared palette exactly.  The whole
- * palette now targets 1.13.7 — see tokens.css.
- * Repainting one box would leave it 4 units off every surface around it, so the
- * tokens stay and the palette question is escalated whole.
+ * Colours are Cairn's palette [C]; the box is Obsidian's.
  *
  * NO `overflow: auto` ANYWHERE IN THIS BLOCK, and no max-height paired with
  * scrolling.  §5.12.4.3: a menu MUST FIT OR CLIP — a floating box that scrolled

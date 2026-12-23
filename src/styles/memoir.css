@@ -406,7 +406,7 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-/* FOURTH EXEMPTION TO §5.1 RULE 5 (base.css: `animation: none !important`).
+/* AN EXEMPTION TO §5.1 RULE 5 (base.css: `animation: none !important`).
  * Reported frozen mid-frame by the user: the blanket ban stops the ink
  * ring/dot and the shimmer lines.  Scoped to these three selectors inside
  * `#memoir` only — `#memoir .mm-x` (1,1,0) outranks `*` (0,0,0), and
@@ -444,7 +444,7 @@
   .mm-frame { padding-bottom: 32px; }
 }
 
-/* Required, not cosmetic: CHECK at 0.26em tracking needs the narrower tracking
+/* Required, not cosmetic: CHECK at 0.12em tracking needs the narrower tracking
    in a narrow pane. */
 @media (max-width: 600px) {
   #mm-checkBtn { letter-spacing: 0.08em; }

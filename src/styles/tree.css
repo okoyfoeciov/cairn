@@ -5,23 +5,12 @@
  * §5.12.4 (why the scroller block is memory-load-bearing), §4.5 (the search
  * panel shares this box).
  *
- * 27px rows, indent guides, the chevron mask, and THE ONE
+ * 27px rows, indent guides, the chevron, and THE ONE
  * `.tree-scroller, .search-scroller` BLOCK, verbatim.  DECLARES NO CUSTOM
  * PROPERTY (CONTRACT §5.1).
  *
  * The row/menu/inline-rename BEHAVIOUR is owner 04's (src/tree.ts, menu.ts,
  * inline-edit.ts); this file draws, it does not act.
- *
- * OWNERSHIP NOTE, REPORTED NOT RESOLVED.  CONTRACT §6.4 (errata 2, Y13) puts
- * this file under owner 01, so that the grouped `.tree-scroller,
- * .search-scroller` rule below has exactly one declaring file.  This phase's
- * assignment handed the file to owner 04 instead.  Owner 04 has changed exactly
- * one block — the row-state selectors at the foot, renaming the scaffold's
- * `.tr.is-active` to spec-04 §5.4's `.a` and adding `.c`, because src/tree.ts's
- * 16-entry className table is indexed by those two bits.  NOTHING in the
- * scroller block, the row box model or the chevron block is touched: those are
- * §5.2 verbatim and are memory-load-bearing (G5d).  The ownership collision
- * itself is for the integrator, not for this file.
  * ======================================================================== */
 
 /* ---- the sidebar scroller (§5.2 X6) — MEMORY-LOAD-BEARING ---------------
@@ -59,7 +48,7 @@
  * `min-height: 45px` is Obsidian's too (9671) and it is not cosmetic: without it
  * the 3,600-note vault draws a 4px sliver you cannot grab. */
 .tree-scroller::-webkit-scrollbar-thumb, .search-scroller::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);            /* rgba(255,255,255,.1)        */
+  background: var(--scrollbar-thumb);
   border-radius: var(--radius-l);                /* 12px == Obsidian's          */
   background-clip: padding-box;
   border-left: 1px solid transparent;            /* 8px track -> 7px of ink     */
@@ -67,15 +56,16 @@
 }
 .tree-scroller::-webkit-scrollbar-thumb:hover,  .search-scroller::-webkit-scrollbar-thumb:hover,
 .tree-scroller::-webkit-scrollbar-thumb:active, .search-scroller::-webkit-scrollbar-thumb:active
-      { background: var(--scrollbar-thumb-hover) }               /* .1 -> .2    */
+      { background: var(--scrollbar-thumb-hover) }
 
 /* Horizontal geometry, content coords (§5.2): the sidebar is x 0..411; the
  * scroller's border box is x 0..409 with the sidebar's own 3px right padding
  * beyond it (chrome.css), so the reserved gutter is the scroller's rightmost
  * 8px at x 401..409 and the thumb paints there — reproducing the measured run
  * sx 402..410 within the +/-1 antialias spill.  Rows lay out in the remaining
- * 401px.  Vertically the band is 842 - 24 x (banners shown), taken from flex,
- * never from the constant: a banner appearing is an ordinary resize (§3.3). */
+ * 401px.  Vertically the band is the rest of the column, less any banner, taken
+ * from flex and never from a constant: a banner appearing is an ordinary resize
+ * (§3.3). */
 .tree-scroller, .search-scroller {
   flex: 1 1 auto;
   min-height: 0;
@@ -209,7 +199,7 @@
 .tr {
   position: absolute; left: 0; right: 0; top: 0;
   height: var(--row-h); line-height: var(--row-h);
-  padding-left: calc(var(--tx0) + var(--d) * var(--row-indent));   /* 35 + 17d */
+  padding-left: calc(var(--tx0) + var(--d) * var(--row-indent));   /* 36 + 17d */
   /* calc(17px − gutter) = 9px at the current 8px gutter, 2026-09-15 — WAS a
      flat 6px, and Obsidian's label always clips exactly 8px inside its FILL's
      own right edge, not the row's.  `.tr::before`'s right inset (below) is
@@ -255,9 +245,9 @@
   background-size: max(0px, calc((var(--d) - 0.5) * var(--row-indent))) 100%;
 }
 
-/* `.tr.d` is applied when isDir(i) && subtree[i] > 0 (M61): an EMPTY FOLDER
- * DRAWS NO CHEVRON.  A file carries the same padding-left, so a file and a
- * folder at the same depth share a text origin for free.
+/* `.tr.d` is every folder, empty or not, as in Obsidian.  A file carries the
+ * same padding-left, so a file and a folder at the same depth share a text
+ * origin for free.
  * Stroke-width 2, not 3: at S=16, sw:2 predicts sx 22 (matches) and sw:3
  * predicts 21.  The transform origin is the glyph's centre, 8px 13.5px in row
  * coordinates, not spec-04's 6px 13.5px.
@@ -301,7 +291,7 @@
  * and the running app computes `transform | 0.1s | ease-in-out`, sweeping
  * `matrix(0,-1,1,0,0,0)` -> `matrix(1,0,0,1,0,0)` over ~100ms.  Obsidian's
  * NEUTRAL orientation is the open one (chevron down) and it rotates -90deg to
- * close; Cairn's mask is right-pointing at rest and rotates +90deg to open.
+ * close; Cairn's glyph is right-pointing at rest and rotates +90deg to open.
  * Same 90-degree sweep, same duration, same easing, opposite sign because the
  * two base glyphs point different ways — do not "fix" the sign to match the
  * declaration, it would spin the arrow the wrong way.
@@ -322,7 +312,7 @@
  * rather than a second element to find and style.
  *
  * ── AND WHY `!important` ──────────────────────────────────────────────────
- * `base.css:51` is §5.1 rule 5's blanket `*, *::before, *::after { transition:
+ * base.css holds §5.1 rule 5's blanket `*, *::before, *::after { transition:
  * none !important }`.  Between two author `!important` declarations the cascade
  * falls back to SPECIFICITY, and `.tr.d > .chev` (0,3,0) outranks `*` (0,0,0)
  * — so this wins where a normal declaration would have been silently
@@ -390,10 +380,9 @@
  *   .c     — CURSOR: the keyboard focus row.  Its RING renders only under
  *            `.tree-scroller.kbd-focus:focus` — the ring rule below says why
  *            that is not `:focus-visible` any more.
- * The short names are not cosmetic: src/tree.ts precomputes a 32-entry
- * className table indexed by `chev | open<<1 | active<<2 | cursor<<3 | sel<<4`,
- * which is what removes string concatenation from the paint path (spec-04
- * §5.4).  The scaffold's `.tr.is-active` is renamed to `.a` here for that
+ * The short names are not cosmetic: src/tree.ts precomputes a className table
+ * (`CLS`) indexed by the state bits, which is what removes string concatenation
+ * from the paint path (spec-04 §5.4).  The scaffold's `.tr.is-active` is renamed to `.a` here for that
  * reason; no probe row and no other stylesheet referenced it
  * (`tools/verify-geometry.js` keys on `.tr` and `.tr.d` only).
  *
@@ -464,7 +453,7 @@
  * On Linux 1 + 12 = 13 -> 12..387: from app.css, NOT measured on Debian.
  *
  * The scrollbar itself is not changed: Cairn's thumb is still its styled 7px
- * #3e3e3e one, where Obsidian's macOS bar is the engine's 8px `gray`. */
+ * one, where Obsidian's macOS bar is the engine's 8px `gray`. */
 .tree-scroller.is-overflowing .tr::before {
   right: calc(12px - var(--scrollbar-gutter-w) - 3px + var(--nav-scrollbar-w));
 }
@@ -520,7 +509,7 @@
  * the drag inks below still win while live.  The tag keeps its own ink. */
 .tr.is-attachment { color: var(--text-attachment); }
 /* ---- drag-to-move (Obsidian's file-explorer drop, transcribed) --------------
- * app.css + app.js, 1.13.7, measured 2026-09-16 (`/tmp/obsidian-app.*`):
+ * [S] 1.13.7's app.css and app.js:
  *
  *     .tree-item-self.is-being-dragged-over {
  *       color: var(--nav-item-color-highlighted);  = var(--text-accent)
@@ -597,8 +586,7 @@ body.is-grabbing, body.is-grabbing *:not(.workspace-leaf-resize-handle) {
  * The native image is hidden (Obsidian's `NO(e)`: `setDragImage` on the 1x1
  * transparent GIF — a 0x0 node is ignored and the default feedback flies to
  * the cursor instead), so this is the only thing under the cursor. `z-index`
- * sits above menus (80) and the
- * modal (80): a drag can cross either. */
+ * is above the modal (80) and level with menus (100). */
 .drag-ghost {
   position: fixed;
   font-size: var(--fs-ui-small); /* [S] --font-ui-small: 13px */
@@ -746,7 +734,7 @@ body.is-grabbing, body.is-grabbing *:not(.workspace-leaf-resize-handle) {
  * the name, so not one glyph moves when the editor opens.  An <input> carrying
  * the form-field box `.inline-edit-input` gives it (chrome.css: a ground, a 1px
  * border, 4px of padding) would have shifted the name 5px right on open — so
- * inside a row it has none of them, and the 35 + 17d text origin above is the
+ * inside a row it has none of them, and the 36 + 17d text origin above is the
  * field's text origin too. */
 .tr.tr-edit .inline-edit-input {
   height: var(--row-h);
