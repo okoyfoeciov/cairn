@@ -8,9 +8,8 @@
  * shortcut.  Each flow is an ORDER of calls into the tree, the note tab, the
  * editor and the core, and nothing is kept here between two of them.  The vault
  * and the open note can change during any `await`: a flow asks again after it,
- * before it opens, deletes or re-keys anything.  NOT covered: a drop of several
- * rows.  `moveFlow` asks for each row anew, so after a switch the rows still
- * waiting are looked for in the new vault.
+ * before it opens, moves, deletes or re-keys anything.  A gesture on several rows
+ * belongs to the vault it started in: after a switch the rest of them are left.
  */
 
 import { forgetBookmarks, rekeyBookmarks } from './bookmarks'
@@ -358,16 +357,20 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
   function moveFlow(sources: Entry[], destParent: string): void {
     if (isLost()) return
     if (sources.length === 0) return
+    // F56: ONE answer for the whole drop.  Every path in it is relative, and the
+    // next vault may hold the same ones.
+    const here = stillIn()
     void (async () => {
       try {
         for (const s of sources) {
           try {
             // F35: one entry at a time, each on the editor's write chain (see
             // `renameFlow`'s commit above), handing the editor the move itself.
-            // F56: like the rename, a switch under the move leaves the editor
-            // and the expansion set alone.
-            const here = stillIn()
             const r = await runOnWriteChain(async () => {
+              // Asked when the turn comes, and again when the move lands: like the
+              // rename, a switch under it leaves the editor and the expansion set
+              // alone.
+              if (!here()) return null
               const moved = await moveEntry(s.path, destParent)
               if (!here()) return null
               adoptRenamedPath(s.path, moved.path)

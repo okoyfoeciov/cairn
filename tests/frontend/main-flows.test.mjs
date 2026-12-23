@@ -368,6 +368,41 @@ test('a rename or a move that lands after a vault switch touches nothing of the 
   }
 })
 
+test('a drop of several rows stops when its vault is switched or lost, and never goes on in the next one', async () => {
+  const rows = [{ path: 'a.md', isDir: false }, { path: 'b.md', isDir: false }, { path: 'c.md', isDir: false }]
+  // WHERE the vault goes: while the first move runs, or while the second waits
+  // its turn on the write chain.
+  for (const at of ['move', 'chain']) {
+    for (const how of ['switch', 'loss', 'nothing']) {
+      let go = null
+      const hold = (value) => new Promise((r) => { go = () => r(value) })
+      let turns = 0
+      const { calls, got, apply } = await bootMain({
+        './editor:runOnWriteChain': async (a) => {
+          if (at === 'chain' && ++turns === 2) await hold()
+          return a[0]()
+        },
+        './ipc:moveEntry': (a) => {
+          const moved = { path: a[1] + '/' + a[0], epoch: 2 }
+          return at === 'move' && a[0] === 'a.md' ? hold(moved) : Promise.resolve(moved)
+        },
+        'tree:expanded': () => [],
+      })
+      await apply(vaultInfo({ root: '/tmp/A' }))
+      calls.clear()
+      got.treeHost.onMoveRequest(rows, 'Dest')
+      await drain()
+      assert.equal(typeof go, 'function', `fixture: nothing waited (${at})`)
+      if (how === 'switch') await apply(vaultInfo({ root: '/tmp/B', name: 'B' }))
+      if (how === 'loss') got.chromeDeps.onVaultLost('/tmp/A')
+      go()
+      await drain()
+      assert.deepEqual(calls.argsOf('moveEntry').map((a) => a[0]), how === 'nothing' ? ['a.md', 'b.md', 'c.md'] : ['a.md'],
+        `${how} during the ${at}: the rows still waiting`)
+    }
+  }
+})
+
 /* ═══ a delete confirmed after the vault changed deletes nothing ══════════ */
 
 test('a Delete confirmed after a vault switch under the dialog deletes nothing', async () => {
