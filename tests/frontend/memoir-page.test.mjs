@@ -599,7 +599,7 @@ function journalMenu({ clip = '', probe = async () => clip } = {}) {
   globalThis.Event ??= class { constructor(type) { this.type = type } }
   // `openMenu` measures and places a box; `_minidom.mjs` has no layout.
   if (!('style' in AElement.prototype)) {
-    Object.defineProperty(AElement.prototype, 'style', { get() { return (this.box ??= {}) } })
+    Object.defineProperty(AElement.prototype, 'style', { configurable: true, get() { return (this.box ??= {}) } })
     AElement.prototype.offsetWidth = 100
     AElement.prototype.offsetHeight = 60
   }
