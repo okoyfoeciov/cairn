@@ -54,7 +54,15 @@ export function classifyHead(head: Uint8Array, eof: boolean): boolean | undefine
     /* Under 6 bytes a BOM and the fence may both still be arriving. */
     return eof || head.length >= BOM.length + FENCE.length ? false : undefined
   }
-  let { text } = normalise(head)
+  const { text } = normalise(head)
+  const verdict = classifyText(text, eof)
+  /* A copy, in a thread that lives long. */
+  if (text.buffer !== head.buffer) text.fill(0)
+  return verdict
+}
+
+function classifyText(whole: Uint8Array, eof: boolean): boolean | undefined {
+  let text = whole
   if (!eof) {
     /* A trailing `\r` may yet pair with a `\n`, so it does not end a line. */
     while (text.at(-1) === CR) text = text.subarray(0, -1)
@@ -85,23 +93,29 @@ export function isSecretHead(head: Uint8Array): boolean {
 export function secretVerdict(read: (into: Uint8Array) => number): boolean {
   let buf = new Uint8Array(FIRST_READ)
   let have = 0
-  for (;;) {
-    let eof = false
-    while (have < buf.length) {
-      const got = read(buf.subarray(have))
-      if (got === 0) {
-        eof = true
-        break
+  try {
+    for (;;) {
+      let eof = false
+      while (have < buf.length) {
+        const got = read(buf.subarray(have))
+        if (got === 0) {
+          eof = true
+          break
+        }
+        have += got
       }
-      have += got
+      const verdict = classifyHead(buf.subarray(0, have), eof)
+      if (verdict !== undefined) return verdict
+      if (eof || buf.length > MAX_HEAD) return false
+      /* One byte past the cap, so a file of exactly that size reaches its end. */
+      const grown = new Uint8Array(Math.min(buf.length * 2, MAX_HEAD + 1))
+      grown.set(buf)
+      buf.fill(0)
+      buf = grown
     }
-    const verdict = classifyHead(buf.subarray(0, have), eof)
-    if (verdict !== undefined) return verdict
-    if (eof || buf.length > MAX_HEAD) return false
-    /* One byte past the cap, so a file of exactly that size reaches its end. */
-    const grown = new Uint8Array(Math.min(buf.length * 2, MAX_HEAD + 1))
-    grown.set(buf)
-    buf = grown
+  } finally {
+    /* The core's thread, which asks this about every note, never ends. */
+    buf.fill(0)
   }
 }
 
