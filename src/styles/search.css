@@ -187,8 +187,8 @@
  *
  * DIRECTION: the tree's convention wins (§4.5 aligns the two sidebar views and
  * §8.1 requires "the same as a tree row's"): undecorated = pointing right =
- * collapsed, +90deg = pointing down = expanded. NO TRANSITION, as the tree has
- * none. */
+ * collapsed, +90deg = pointing down = expanded. NO TRANSITION: §5.1 rule 5
+ * exempts the tree's 100ms turn, not this one. */
 .sr-file--group .chev {
   position: absolute; top: 0; left: var(--cx0);
   width: var(--chev-w); height: var(--row-h);

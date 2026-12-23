@@ -348,10 +348,10 @@ export function windowIcon(name: WindowIconName): string {
  *  is unchanged).  Built as ELEMENTS rather than a string because it is not a
  *  `[data-icon]` host — every pooled tree row owns one and tree.css shows it on
  *  `.d` — and `chrome-ui.test.mjs`'s both-ways list over `G` must not have to
- *  know about rows that exist only after a vault opens.  `stroke` is left to
- *  tree.css (`var(--text-faint)`), which is the colour the mask's
- *  `background-color` used to supply.  Measured against the mask it replaces at
- *  dpr 1.25: 0 of 2,040 channels differ at rest. */
+ *  know about rows that exist only after a vault opens.  It names no `stroke`,
+ *  so a sheet that shows it must set one or nothing is painted: tree.css and
+ *  search.css do (`var(--text-faint)`).  Measured against the mask it replaces
+ *  at dpr 1.25: 0 of 2,040 channels differ at rest. */
 export const CHEVRON_PATH = 'm9 18 6-6-6-6'
 const SVG_NS = 'http://www.w3.org/2000/svg'
 export function chevron(doc: Document = document): SVGSVGElement {

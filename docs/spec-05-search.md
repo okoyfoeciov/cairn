@@ -1033,7 +1033,8 @@ and `search.css` is the source of truth for the rest:
   restate them. A rule that misses its real scroller leaves it on the engine's default scrollbar.
 * **A row is a block with padding, not a flex container.** `text-overflow: ellipsis` does not apply
   to an anonymous flex item, so a flex row would hard-clip long filenames instead of ellipsing them.
-  The badge floats; the chevron is a `::before`; snippets are clamped to two lines.
+  The badge floats; the chevron is the tree's inline `<svg>` (`icons.ts`'s `chevron()`), absolutely
+  placed; snippets are clamped to two lines.
 * **No transitions and no animations anywhere in this file** (CONTRACT.md §5.1). The group chevron's
   rotation is instant.
 
