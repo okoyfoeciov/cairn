@@ -478,7 +478,6 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
           anchor.setAttribute('href', '#' + targetId)
           anchor.setAttribute('data-ep-chapter', String(target))
           anchor.setAttribute('data-ep-target-id', targetId)
-          if (r.fragment) anchor.setAttribute('data-ep-fragment', r.fragment)
           linked = true
         }
       }
@@ -806,37 +805,6 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       updateFromScroll()
     }
     scroller.focus()
-  }
-
-  function goTo(
-    chapter: number,
-    fragment = '',
-    at: number | null = null,
-    takeFocus = true
-  ): void {
-    if (!book) return
-    showMode('read', takeFocus)
-    measure()
-    const target = Math.max(0, Math.min(book.chapters.length - 1, chapter))
-    const start = chapterTops[target] ?? 0
-    const height = chapterHeights[target] ?? 0
-    let top = start
-    if (at !== null && at >= 0) {
-      const text = book.chapters[target]?.text ?? ''
-      const ratio = text.length > 0 ? at / text.length : 0
-      top = start + Math.max(0, Math.min(1, ratio)) * height
-    } else if (fragment) {
-      const anchor = content.querySelector<HTMLElement>(
-        '[id="' + safeFragment(target, fragment) + '"]'
-      )
-      if (anchor) {
-        const base = scroller.getBoundingClientRect().top - scroller.scrollTop
-        top = anchor.getBoundingClientRect().top - base
-      }
-    }
-    scroller.scrollTop = Math.max(0, top)
-    updateFromScroll()
-    if (takeFocus) scroller.focus()
   }
 
   /* ── find ─────────────────────────────────────────────────────────────── */
@@ -1879,17 +1847,8 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       void deps.transport.openExternal(external).catch((err: unknown) => deps.onError(err, 'open-external'))
       return
     }
-    const chapter = Number(anchor.getAttribute('data-ep-chapter'))
-    if (!Number.isInteger(chapter)) return
     e.preventDefault()
-    const targetId = anchor.getAttribute('data-ep-target-id')
-    if (targetId) {
-      goToId(targetId)
-      return
-    }
-    const fragment = anchor.getAttribute('data-ep-fragment') ?? ''
-    if (fragment) goTo(chapter, fragment)
-    else goTo(chapter)
+    goToId(anchor.getAttribute('data-ep-target-id') ?? '')
   })
 
   function onKeyDown(ev: Event): void {

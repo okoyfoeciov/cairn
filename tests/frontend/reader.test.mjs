@@ -147,7 +147,7 @@ test('sanitiser: scripts and hostile link schemes never reach the document', asy
   assert.ok(anchors.every((a) => !String(a.getAttribute('href') ?? '').toLowerCase().startsWith('javascript:')))
   const internal = anchors.find((a) => a.getAttribute('data-ep-chapter') === '1')
   assert.ok(internal, 'a cross-chapter href resolves to the spine index')
-  assert.equal(internal.getAttribute('data-ep-fragment'), 'deep')
+  assert.equal(internal.getAttribute('data-ep-target-id'), 'ep-c1-deep')
   assert.equal(internal.getAttribute('href'), '#ep-c1-deep')
   reader.destroy()
 })
