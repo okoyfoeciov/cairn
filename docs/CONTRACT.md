@@ -4221,10 +4221,9 @@ The search panel **replaces** the file tree in the sidebar; the two do not stack
 is the only route in** (§0.6 E8 deleted the title-bar button). Row metrics are inherited from §5.2's
 tree tokens by reference — the panel MUST consume `--tx0`, `--cx0`, `--gx0`, `--chev-w`,
 `--row-indent`, `--row-h` and `--tree-fs`, never restate them, so the two views stay aligned when
-toggled. Its group-header chevron is INTENDED to be the same 16px box at the same `--cx0` as a tree
-row's — **and it is not, today: `src/styles/search.css` still masks it with the `--chev` token E98
-deleted, so it paints as a solid 16px block. That is a code bug, not a rule; the box geometry above
-is what it should consume.**
+toggled. Its group-header chevron is the tree row's: the same 16px glyph (`icons.ts`'s `chevron()`)
+at the same `--cx0`, in the same `--text-faint`, compared with it in the engine by
+`electron-shell/sidebar.test.mjs`.
 
 ## 5. Visual tokens, box models, window geometry, chrome
 

@@ -592,7 +592,10 @@ class ZipArchive {
       const flags = this.u16(at + 8)
       const method = this.u16(at + 10)
       if ((flags & 0x0001) !== 0 || (flags & 0x0040) !== 0 || method === 99) {
-        throw new EpubError('drm', 'This EPUB is encrypted at the ZIP level.')
+        throw new EpubError(
+          'drm',
+          'This EPUB is encrypted at the ZIP level. DRM-protected books are not supported.'
+        )
       }
       const compressedSize = this.u32(at + 20)
       const uncompressedSize = this.u32(at + 24)

@@ -408,10 +408,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       : err !== null && typeof err === 'object' && 'message' in err
         ? String((err as { message: unknown }).message)
         : String(err)
-    showMessage(
-      e?.code === 'drm' ? 'This book is protected' : 'This EPUB could not be opened',
-      detail + (e?.code === 'drm' ? ' DRM-protected books are not supported.' : '')
-    )
+    showMessage(e?.code === 'drm' ? 'This book is protected' : 'This EPUB could not be opened', detail)
   }
 
   function clearBook(): void {

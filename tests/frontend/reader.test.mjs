@@ -38,6 +38,17 @@ before(async () => {
       }
     }
   }
+  // Find joins the text nodes its marks split.
+  AElement.prototype.normalize = function normalize() {
+    for (let i = 0; i < this.childNodes.length; i++) {
+      const kid = this.childNodes[i]
+      if (kid.nodeType === 1) { kid.normalize(); continue }
+      while (this.childNodes[i + 1]?.nodeType === 3) {
+        kid.data += this.childNodes[i + 1].data
+        this.childNodes[i + 1].remove()
+      }
+    }
+  }
   Object.defineProperty(AElement.prototype, 'style', {
     configurable: true,
     get() {
@@ -412,6 +423,31 @@ const MARK = { chapter: 1, href: '', offset: 0.5, progress: 0.5 }
 const AT_MARK = 13.5
 const view = (scroller) => ({ concealed: scroller.classList.contains('ep-restoring'), top: scroller.scrollTop })
 
+test("open: a protected book's page says once that DRM is not supported, whichever way it is locked", async () => {
+  const encryption = `<?xml version="1.0"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData><enc:CipherData><enc:CipherReference URI="OEBPS/ch1.xhtml"/></enc:CipherData></enc:EncryptedData>
+</encryption>`
+  const pages = {}
+  for (const [name, bytes] of Object.entries({
+    zip: fixture([{ name: 'OEBPS/secret.xhtml', data: 'ciphertext', store: true, flags: 0x0801 }]),
+    spine: fixture([{ name: 'META-INF/encryption.xml', data: encryption }]),
+    damaged: new ArrayBuffer(8),
+  })) {
+    const { pane, reader } = mount(async () => bytes)
+    assert.equal(await reader.open('Books/Test.epub', null), true)
+    await settle()
+    assert.equal(pane.querySelector('.ep-message').hidden, false, name + ': no error page')
+    pages[name] = [pane.querySelector('.ep-message-title').textContent, pane.querySelector('.ep-message-detail').textContent]
+    reader.destroy()
+  }
+  assert.deepEqual(pages, {
+    zip: ['This book is protected', 'This EPUB is encrypted at the ZIP level. DRM-protected books are not supported.'],
+    spine: ['This book is protected', 'This EPUB encrypts its reading content. DRM-protected books are not supported.'],
+    damaged: ['This EPUB could not be opened', 'This file is too small to be an EPUB.'],
+  })
+})
+
 test('resume: a reopened book paints no frame at its top: it waits unpainted and focused, and saves nothing, until it is at its bookmark', async () => {
   const { reader, scroller, progress } = mount()
   scroller.scrollTop = 0
@@ -636,13 +672,13 @@ const PICK_CH1 = `<?xml version="1.0" encoding="utf-8"?>
 const PICK_CH2 = `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second part text.</p></body></html>`
 
-function pickBook(opf = PICK_OPF) {
+function pickBook(opf = PICK_OPF, ch1 = PICK_CH1) {
   return zip([
     { name: 'mimetype', data: 'application/epub+zip', store: true },
     { name: 'META-INF/container.xml', data: CONTAINER },
     { name: 'OEBPS/content.opf', data: opf },
     { name: 'OEBPS/nav.xhtml', data: PICK_NAV },
-    { name: 'OEBPS/ch1.xhtml', data: PICK_CH1 },
+    { name: 'OEBPS/ch1.xhtml', data: ch1 },
     { name: 'OEBPS/index_split_002.xhtml', data: PICK_CH2 },
   ])
 }
@@ -1101,13 +1137,70 @@ test('explain: find painting drops the mark and keeps the answer', async () => {
   }
 })
 
+// A match at the start, in the middle and at the end of its text node, three in
+// one node, one across a bold part of a word, one over collapsed white space.
+const MARKS_CH1 = `<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body>
+<p>Alpha came first, then gamma came along, and last came omega</p>
+<p>tick, tock, tick, tock, tick</p>
+<p>The li<b>gh</b>thouse stood on the cold
+   stone  of the quay.</p>
+</body></html>`
+
+test('find: a mark covers its match and not a character more, and clearing gives the text back', async () => {
+  const t = await mountPick(async () => pickBook(PICK_OPF, MARKS_CH1))
+  try {
+    const before = t.content.textContent
+    const textNodes = () => {
+      const walker = document.createTreeWalker(t.content)
+      let n = 0
+      while (walker.nextNode()) n++
+      return n
+    }
+    const nodesBefore = textNodes()
+    const texts = (sel) => t.content.querySelectorAll(sel).map((m) => m.textContent)
+    const paint = (query) => {
+      findQuery(t, query)
+      assert.equal(t.content.textContent, before, JSON.stringify(query) + ' changed the book text')
+      return texts('.cm-find-match')
+    }
+    assert.deepEqual({
+      start: paint('Alpha'), middle: paint('gamma'), end: paint('omega'),
+      several: paint('tick'), current: texts('.cm-find-current'),
+      acrossNodes: paint('lighthouse'), inOneWord: paint('house'),
+      space: paint('cold stone'), beforeSpace: paint('stone'), withSpace: paint('stone of'),
+      oneLetter: paint('m'),
+    }, {
+      start: ['Alpha'], middle: ['gamma'], end: ['omega'],
+      several: ['tick', 'tick', 'tick'], current: ['tick'],
+      acrossNodes: ['li', 'gh', 'thouse'], inOneWord: ['house'],
+      space: ['cold\n   stone'], beforeSpace: ['stone'], withSpace: ['stone  of'],
+      oneLetter: ['m', 'm', 'm', 'm', 'm', 'm'],
+    })
+    const input = findQuery(t, 'house')
+    input.dispatch('keydown', { key: 'Escape', preventDefault() {} })
+    await settle()
+    // In pieces the same letters are drawn a fraction of a pixel off.
+    assert.deepEqual(
+      { marks: texts('.cm-find-match'), text: t.content.textContent, nodes: textNodes() },
+      { marks: [], text: before, nodes: nodesBefore })
+    // The word the mark had cut is one word to a pick again.
+    await gesture(t, t.layout.at('thouse'))
+    assert.equal(marked(t), 'lighthouse')
+    assert.deepEqual(t.band.asks[0].items, [{ phrase: 'lighthouse', words: ['lighthouse'] }])
+  } finally {
+    t.reader.destroy()
+  }
+})
+
 test("explain: the passage is walked fresh after find split the text nodes", async () => {
   const t = await mountPick()
   try {
-    const input = findQuery(t, 'cold')
+    // A match at the start of its text: the mark takes the node itself.
+    const input = findQuery(t, 'It was a cold')
     input.dispatch('keydown', { key: 'Escape', preventDefault() {} })
     await settle()
-    // The mark is gone but its text is a node of its own now.
+    // The mark is gone and its text is back, in a new node.
     assert.ok(t.layout.at('cold'))
     await gesture(t, t.layout.at('cold'))
     assert.equal(t.band.asks[0].text, COLD_PASSAGE)
