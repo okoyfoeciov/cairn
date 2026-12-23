@@ -167,7 +167,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | E42 | `--inline-title-space-after` 12.944; first line top 116.0096 | §0.22.4 |
 | E43 | **Removed** — the G10 verdict; the capture lessons survive | §0.22.8 |
 | E44 | The active row is the hover value, as an inset rounded rect; `--row-h` is measured | §0.22.6 |
-| E45 | The watcher reads ctime, not mtime, and `full_rescan` is for `Any`/`Other` | §0.22.7 |
+| E45 | The watcher judges a replayed event by ctime, not mtime, and `full_rescan` is for `Any`/`Other` | §0.22.7 |
 | E46 | Obsidian runs live preview on a CM5 mode; no `@lezer/markdown` | §0.23.1 |
 | E47 | The construct set and the three-scope reveal rule | §0.23.2, §5.4.4 |
 | E48 | The reveal is gated on focus; `app-main.mjs` takes focus with three calls | §0.23.3 |
@@ -616,15 +616,16 @@ only one.
 
 #### §0.22.7 — The watcher, and FSEvents history (E45)
 
-`Epoch` is minted BEFORE `watch()` and drops any path whose inode has not moved since — because
-FSEvents reports the accumulated flag set for each path in its latency window, so a write from
-before the stream started arrives after it, indistinguishable from a live external edit. **It reads
-ctime, not mtime, and that is the design:** mtime is caller-controlled (`rsync -t`, `cp -p`,
-`tar -x`, a backup restore all set it backwards), so an mtime guard swallows exactly the file a user
-just restored; ctime cannot be set by any API. A vanished path is never guarded — a deletion must
-always propagate. `full_rescan` is reserved for `Any`/`Other` events, NOT `path == root`: FSEvents
-reports the watched directory itself whenever a child is added or removed, so the old rule cost a
-whole-tree rescan for every note created in the vault root.
+On macOS the watcher notes the time BEFORE it starts to watch, and drops an event about any path
+whose inode has not moved since — because FSEvents reports the accumulated flag set for each path in
+its latency window, so a write from before the stream started arrives after it, indistinguishable
+from a live external edit. **It reads ctime, not mtime, and that is the design:** mtime is
+caller-controlled (`rsync -t`, `cp -p`, `tar -x`, a backup restore all set it backwards), so an
+mtime guard swallows exactly the file a user just restored; ctime cannot be set by any API. A
+vanished path is never guarded — a deletion must always propagate. `full_rescan` is reserved for
+`Any`/`Other` events, NOT `path == root`: FSEvents reports the watched directory itself whenever a
+child is added or removed, so the old rule cost a whole-tree rescan for every note created in the
+vault root.
 
 #### §0.22.8 — Packaging scope, and two capture rules
 
