@@ -1,0 +1,128 @@
+/**
+ * electron-shell/sidebar.test.mjs -- the parts of the sidebar's look that only
+ * the engine can answer: what a glyph paints.
+ *
+ * The arrow of a search result group is the tree's own mark (CONTRACT §4.5), so
+ * the two are compared with each other, in computed style and in pixels.  The
+ * frontend tests see the element and its class, and both are right when nothing
+ * is drawn.
+ */
+
+import { strict as assert } from 'node:assert'
+import process from 'node:process'
+import { after, before, describe, test } from 'node:test'
+import { decodePng } from '../tools/png.mjs'
+import { launch, SKIP, sleep } from './cdp-drive.mjs'
+
+const MOD_SHIFT = (process.platform === 'darwin' ? 4 : 2) | 8
+
+const FILES = {
+  'Note.md': 'A note.\n',
+  'Archive/One.md': 'The river.\n',
+  'Folder/Two.md': 'Down the river.\n',
+  'Three.md': 'Up the river.\n',
+}
+
+describe('the sidebar, real engine', { skip: SKIP }, () => {
+  /** @type {any} */ let app
+
+  before(async () => { app = await launch({ files: FILES, note: 'Note.md' }) })
+  after(async () => { await app?.close() })
+
+  const until = async (what, expr) => {
+    for (let i = 0; i < 100; i++) {
+      if (await app.evaluate(expr)) return
+      await sleep(50)
+    }
+    throw new Error('never: ' + what)
+  }
+
+  /** One row's arrow: how it is drawn, where it sits in its row, and the point
+   *  a pointer would press. */
+  const arrow = (row) => app.evaluate(`(() => {
+    const row = ${row}
+    const svg = row.querySelector('.chev')
+    const s = getComputedStyle(svg)
+    const r = row.getBoundingClientRect()
+    const p = svg.querySelector('path').getBoundingClientRect()
+    const near = (n) => Math.round(n * 100) / 100
+    return {
+      look: {
+        path: svg.querySelector('path').getAttribute('d'),
+        stroke: s.stroke, width: s.strokeWidth, cap: s.strokeLinecap, join: s.strokeLinejoin, fill: s.fill,
+        opacity: s.opacity, turned: s.transform !== 'none' && s.transform !== 'matrix(1, 0, 0, 1, 0, 0)',
+        glyph: { left: near(p.left - r.left), top: near(p.top - r.top), w: near(p.width), h: near(p.height) },
+      },
+      row: { x: r.left, y: r.top, h: r.height },
+    }
+  })()`)
+
+  /** What is painted where a row's arrow goes: how much, and its middle in the
+   *  row.  Not pixel for pixel: a row is a fraction of a pixel tall, so the
+   *  tree's own arrows already differ from row to row. */
+  const ink = async ({ row }) => {
+    const { data } = await app.send('Page.captureScreenshot', { format: 'png' })
+    const png = decodePng(Buffer.from(data, 'base64'))
+    const n = png.data.length / (png.width * png.height)
+    const at = (x, y) => png.data[(Math.round(row.y + y) * png.width + Math.round(row.x + x)) * n + 1]
+    const ground = at(14, 4)
+    let sum = 0, x = 0, y = 0
+    for (let j = 4; j < 22; j++) {
+      for (let i = 14; i < 34; i++) {
+        const v = Math.max(0, at(i, j) - ground)
+        sum += v
+        x += v * i
+        y += v * (Math.round(row.y + j) - row.y)
+      }
+    }
+    return sum === 0 ? { sum } : { sum, x: x / sum, y: y / sum }
+  }
+
+  const treeRow = (name) => `[...document.querySelectorAll('.tr.d')].find((e) => !e.hidden && e.textContent === '${name}')`
+  const group = (rel) => `document.querySelector('.sr-file--group[data-rel="${rel}"]')`
+  const press = async (row, x) => {
+    const { row: r } = await arrow(row)
+    await app.click(r.x + x, r.y + r.h / 2)
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1190, y: 790 })
+    await app.frames()
+  }
+
+  test('a search result group draws the tree\'s arrow: same glyph, ink, place and direction', async (t) => {
+    await app.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false })
+    const folder = treeRow('Folder')
+    await until('the folder', `!!${folder}`)
+    await press(folder, 60)
+    await until('the folder to open', `${folder}.classList.contains('o') && !document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect.getComputedTiming().endTime))`)
+    const tree = { open: await arrow(folder), closed: await arrow(treeRow('Archive')) }
+    const treeInk = { open: await ink(tree.open), closed: await ink(tree.closed) }
+    assert.ok(treeInk.open.sum > 500 && treeInk.closed.sum > 500, 'fixture: the tree\'s own arrows are not in the picture')
+
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await app.send('Input.dispatchKeyEvent', { type, key: 'f', code: 'KeyF', windowsVirtualKeyCode: 70, nativeVirtualKeyCode: 70, modifiers: MOD_SHIFT })
+    }
+    await until('the search field', `!!document.querySelector('.search-panel:not([hidden]) input')`)
+    await app.send('Input.insertText', { text: 'river' })
+    await until('three groups', `document.querySelectorAll('.sr-file--group').length === 3`)
+    await sleep(300)
+    // The second press takes the cursor's fill off the first group.
+    const [one, two, three] = await app.evaluate(`[...document.querySelectorAll('.sr-file--group')].map((e) => e.dataset.rel)`)
+    await press(group(one), 24)
+    await press(group(two), 24)
+    assert.deepEqual(await app.evaluate(`[${group(one)}, ${group(two)}, ${group(three)}].map((e) => [e.classList.contains('is-collapsed'), e.classList.contains('is-cursor')])`),
+      [[true, false], [true, true], [false, false]], 'fixture: a press on the arrow did not fold its group')
+    const found = { open: await arrow(group(three)), closed: await arrow(group(one)) }
+
+    assert.deepEqual({ open: found.open.look, closed: found.closed.look }, { open: tree.open.look, closed: tree.closed.look })
+    assert.deepEqual([tree.open.look.turned, tree.closed.look.turned], [true, false])
+    for (const state of ['open', 'closed']) {
+      const a = await ink(found[state])
+      const b = treeInk[state]
+      t.diagnostic(`${state}: ink ${a.sum} against the tree's ${b.sum}, its middle ${(a.x - b.x).toFixed(2)}, ${(a.y - b.y).toFixed(2)} px away`)
+      assert.ok(Math.abs(a.x - b.x) < 0.25 && Math.abs(a.y - b.y) < 0.25 && Math.abs(a.sum / b.sum - 1) < 0.25,
+        `the ${state} arrow is not the tree's: ` + JSON.stringify([a, b]))
+    }
+    // The closed arrow's tip, so the press lands on the drawn line itself.
+    await press(group(one), 26)
+    assert.equal(await app.evaluate(`${group(one)}.classList.contains('is-collapsed')`), false, 'a press on the arrow\'s own line did not fold')
+  })
+})

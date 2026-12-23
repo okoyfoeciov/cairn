@@ -192,7 +192,7 @@
 .sr-file--group .chev {
   position: absolute; top: 0; left: var(--cx0);
   width: var(--chev-w); height: var(--row-h);
-  color: var(--text-faint);
+  stroke: var(--text-faint);             /* the glyph names no stroke of its own */
   transform-origin: calc(var(--chev-w)/2) calc(var(--row-h)/2);   /* 8px 13.5px */
 }
 .sr-file--group:not(.is-collapsed) .chev { transform: rotate(90deg); }
