@@ -81,7 +81,7 @@
  *     interior centre — is reproduced by no model, spec-01's or spec-04's, and §5.10 explicitly
  *     de-gates it. A measurement no model derives is not a gate row. The bar's BOX is asserted.
  *   - any 2x figure. This display is 1x and every 2x number in the contract is a projection
- *     (§5.12.9 list B). Memory lives in tools/measure-memory.sh --layers (G5d), not here.
+ *     (§5.12.9 list B).
  *   - the four omitted UI elements (§9 E4): the two far-right title-bar icons, the ?/gear in the
  *     vault bar, code-block syntax highlighting, and the fullscreen traffic-light hole. There is no
  *     row for them because they do not exist; `cm.code.fence` asserts the *absence* of the third.
@@ -1078,15 +1078,9 @@
     ]);
 
     /* ---- 10. THE LAYER ARCHITECTURE (§5.12) ------------------------------ */
-    /* The flag route ships: one WebKit preference (AsyncOverflowScrollingEnabled = NO) set once at
-       startup, with NO DOM change, NO CSS change and NO JavaScript. So this row does not assert a
-       different scroller — it asserts that the shipping document still has EXACTLY the two the
-       contract allows. The promotion rule, established by a 24-candidate sweep with the layer tree
-       read directly after every variant: "a box gets its own compositing surface if and only if it
-       is scrollable AND its content overflows. Nothing else about the box matters." So a third
-       scrollable box is a ~23.5 MB regression at 2x, and it fails HERE as well as at G5d — which is
-       the only reason a geometry probe carries a memory row at all. Nothing below reads a byte
-       count or devicePixelRatio: the memory measurement lives in measure-memory.sh --layers. */
+    /* The document has EXACTLY the two scrollers the contract allows. The rule: "a box gets its own
+       compositing surface if and only if it is scrollable AND its content overflows. Nothing else
+       about the box matters." So a third scrollable box costs a surface of its own, and fails here. */
     row('layers.scrollers', 'every RENDERED element in the document', function () {
       var all = document.querySelectorAll('*'), hits = [];
       for (var i = 0; i < all.length; i++) {
