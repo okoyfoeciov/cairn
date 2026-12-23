@@ -75,11 +75,23 @@ import {
   type FlushReason,
 } from './editor'
 import {
+  bookmarkOf,
+  forgetBookmarks,
+  loadBookmarks,
+  rekeyBookmarks,
+  rememberBookmark,
+} from './bookmarks'
+import {
   absolutePath,
   basename,
   displayName,
+  isBookPath,
+  isNotePath,
+  isUnderPath,
+  kindOf,
   messageOf,
   parentOf,
+  rebasePath,
   splitExt,
 } from './inline-edit'
 import { bookRowMenu, emptySpaceMenu, fileRowMenu, folderRowMenu, openMenu } from './menu'
@@ -126,12 +138,24 @@ import {
   writeNote,
   currentVault,
 } from './ipc'
-import type { EpubBookmark, VaultInfo } from './ipc'
+import type { VaultInfo } from './ipc'
 import { modalIsOpen, openModal } from './modal'
 import { promptForName } from './name-prompt'
 import { mountFind, type FindPanel } from './find'
 import type { DraftBody, DraftKind, HeldDraft } from './draft'
 import { mountSearch, type SearchPanel } from './search'
+import {
+  isLost,
+  lostRoot,
+  reportError,
+  sameVault,
+  stillIn,
+  vaultApplied,
+  vaultInfo,
+  vaultLost,
+  vaultReleased,
+  vaultRoot,
+} from './session'
 import { configurePersist, discardPendingUi, flushUi, patchUi } from './state'
 import { createTabStrip, type TabId, type TabStrip } from './tabstrip'
 import { mountMemoir, type MemoirView } from './memoir'
@@ -145,16 +169,10 @@ import { SECRET_TEMPLATE, registerSecretsHost } from './secrets'
 import { createVaultBar, type VaultBar } from './vaultbar'
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * 1.  The session's model.  Three values, and every one of them is a cache of
- *     something Rust owns — nothing here is a source of truth.  (It was four
- *     until §0.12 E14 deleted `sortMode`: it existed only so the sort menu could
- *     tick the current row without a round trip, and there is no sort menu.)
+ * 1.  The parts `boot()` puts together, and what the page last told the core.
+ *     Which vault is open is `session.ts`'s.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-let vault: VaultInfo | null = null
-/** §7.3 case 8.  Non-null while `nc://vault-lost` is outstanding: the tree is
- *  frozen, the buffer is read-only, and no mutation may be attempted. */
-let vaultLostPath: string | null = null
 /** §5.11: the probe runs ONCE, on the first frame after the fixture is up. */
 let probeDone = false
 
@@ -168,9 +186,8 @@ let chromeHandle: ChromeHandle
  *  Null until the boot path mounts it beside `#ed`. */
 let memoir: MemoirView | null = null
 let memoirPane: HTMLElement | null = null
-/** §0.55 E108 — the EPUB reader and the current vault's bookmark map. */
+/** §0.55 E108 — the EPUB reader. */
 let reader: ReaderView | null = null
-let bookmarks: Record<string, EpubBookmark> = {}
 /** E112 — the preview of a file that is neither a note nor a book.  It lives
  *  in the note tab like a book, and like the reader it is dereferenced with
  *  `?.`: the harnesses that boot this file without a pane never mount it. */
@@ -182,29 +199,6 @@ let surfaceSeq = 0
  *  while no vault is applied. */
 let lastNoteSent: string | null | undefined
 
-function reportError(err: unknown, context: string): void {
-  // There is no error console in the shipped chrome, and inventing one here
-  // would be a surface no section describes.  §7.3 gives every user-visible
-  // failure its own affordance (the conflict bar, the vault-lost bar, the
-  // inline-editor message); what reaches this function is the residue, and it
-  // goes where a developer can find it.
-  console.error('cairn[' + context + ']:', messageOf(err))
-}
-
-/** Take this before an `await` and ask it after: is the same vault still open?
- *  A vault that is merely LOST is the same vault; it still shows its tree. */
-function sameVault(): () => boolean {
-  const root = vault?.root ?? null
-  return () => (vault?.root ?? null) === root
-}
-
-/** `sameVault`, and not lost either: may a path from before the `await` still
- *  be acted on? */
-function stillIn(): () => boolean {
-  const same = sameVault()
-  return () => same() && vaultLostPath === null
-}
-
 /**
  * §0.55 E108 — `Import EPUB`, on a folder row or the empty space at the root.
  * The picker is the MAIN process's; this side only names the destination folder.
@@ -215,7 +209,7 @@ function stillIn(): () => boolean {
  * error, no state change.
  */
 async function importEpubInto(parent: string): Promise<void> {
-  if (vaultLostPath !== null) return
+  if (isLost()) return
   const here = stillIn()
   try {
     const r = await importEpub(parent)
@@ -263,21 +257,6 @@ async function refreshTree(): Promise<void> {
   }
 }
 
-/** §0.55 E108.  A book is a tree file whose trailing `.epub` is ASCII-case
- *  insensitive, exactly as `core/src/path.rs` scans it. */
-function isBookPath(path: string): boolean {
-  return path.length > 5 && path.slice(-5).toLowerCase() === '.epub'
-}
-
-/** E112.  Only a note reaches the editor: a name ending `.md`, ASCII case-
- *  insensitive and longer than the extension, exactly `core/src/path.rs`'s
- *  `is_md`.  Everything else in the tree that is not a book is an attachment,
- *  and the core refuses to read or write one as a note. */
-function isNotePath(path: string): boolean {
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  return name.length > 3 && name.slice(-3).toLowerCase() === '.md'
-}
-
 /** What the note tab currently holds, whichever surface owns it.  The editor's
  *  `currentPath()` is null while a book or a preview is up, and several
  *  cross-module flows (delete, restore, tab switching) need one answer. */
@@ -319,49 +298,6 @@ function reassertOpenDocument(): void {
   void flushUi()
 }
 
-/** Persist one book's position.  The whole map is the wire value (§0.55). */
-function rememberBookmark(path: string, position: EpubBookmark): void {
-  bookmarks = { ...bookmarks, [path]: position }
-  patchUi({ bookmarks })
-}
-
-function isUnderPath(path: string, base: string): boolean {
-  return path === base || path.startsWith(base + '/')
-}
-
-function rebasePath(path: string, oldPath: string, newPath: string): string {
-  return path === oldPath ? newPath : newPath + path.slice(oldPath.length)
-}
-
-/** A rename/move keys the SAME bookmark under the new vault path.  A folder
- *  rebases every descendant key, not just the folder's own (which does not
- *  exist as a book). */
-function rekeyBookmark(oldPath: string, newPath: string): void {
-  if (oldPath === newPath) return
-  let changed = false
-  const next: Record<string, EpubBookmark> = {}
-  for (const [key, value] of Object.entries(bookmarks)) {
-    const moved = isUnderPath(key, oldPath)
-    next[moved ? rebasePath(key, oldPath, newPath) : key] = value
-    if (moved) changed = true
-  }
-  if (!changed) return
-  bookmarks = next
-  patchUi({ bookmarks: next })
-}
-
-function forgetBookmarks(path: string): void {
-  let changed = false
-  const next: Record<string, EpubBookmark> = {}
-  for (const [key, value] of Object.entries(bookmarks)) {
-    if (isUnderPath(key, path)) changed = true
-    else next[key] = value
-  }
-  if (!changed) return
-  bookmarks = next
-  patchUi({ bookmarks: next })
-}
-
 /** Follow a renamed/moved book or attachment, or one inside a renamed/moved
  *  folder: the reader and the preview hold the note tab's document the same
  *  way, and only one of them holds it at a time. */
@@ -394,7 +330,7 @@ function adoptReaderPath(oldPath: string, newPath: string): void {
  * choice for neither.
  */
 function newNoteIn(parent: string): void {
-  if (vaultLostPath !== null) return
+  if (isLost()) return
   void (async () => {
     try {
       // `null` asks the backend for its own unique default, so two rapid
@@ -422,7 +358,7 @@ function focusInlineTitle(): void {
 }
 
 function newFolderIn(parent: string): void {
-  if (vaultLostPath !== null) return
+  if (isLost()) return
   const handle = tree.beginCreate(parent, {
     initial: 'Untitled',
     select: 'all',
@@ -437,7 +373,7 @@ function newFolderIn(parent: string): void {
   // only path.
   if (!handle) {
     promptForName({
-      title: 'New folder in ' + (parent === '' ? vault?.name ?? 'vault' : parent),
+      title: 'New folder in ' + (parent === '' ? vaultInfo()?.name ?? 'vault' : parent),
       initial: 'Untitled',
       async commit(name) {
         await createFolder(parent, name)
@@ -460,7 +396,7 @@ function newFolderIn(parent: string): void {
  * `Untitled 3.md` the user never asked for.
  */
 function newSecretIn(parent: string): void {
-  if (vaultLostPath !== null) return
+  if (isLost()) return
   const handle = tree.beginCreate(parent, {
     initial: 'Untitled',
     select: 'all',
@@ -477,7 +413,7 @@ function newSecretIn(parent: string): void {
   // fallback `newFolderIn` keeps for the same reason.
   if (!handle) {
     promptForName({
-      title: 'New secret file in ' + (parent === '' ? vault?.name ?? 'vault' : parent),
+      title: 'New secret file in ' + (parent === '' ? vaultInfo()?.name ?? 'vault' : parent),
       initial: 'Untitled',
       suffix: '.md',
       async commit(name) {
@@ -567,7 +503,7 @@ function rekeyExpanded(oldPath: string, newPath: string): void {
  *   - a partial selection.  `sm(innerEl)` selects the lot.
  */
 function renameFlow(path: string, isDir: boolean): void {
-  if (vaultLostPath !== null) return
+  if (isLost()) return
   // A folder shows its whole name; a note and a book show the STEM the row
   // drew (`displayName` strips both extensions).  `inline-edit.ts` always
   // appends `suffix`, so passing a book's full `Book.epub` would commit
@@ -598,7 +534,7 @@ function renameFlow(path: string, isDir: boolean): void {
       if (!here()) return
       adoptRenamedPath(path, r.path)
       rekeyExpanded(path, r.path)
-      rekeyBookmark(path, r.path)
+      rekeyBookmarks(path, r.path)
       adoptReaderPath(path, r.path)
     })
     await refreshTree()
@@ -640,7 +576,7 @@ function renameFlow(path: string, isDir: boolean): void {
  * the rest continue (there is no cancel on a drop, unlike `deleteTargets`).
  */
 function moveFlow(sources: { path: string; isDir: boolean }[], destParent: string): void {
-  if (vaultLostPath !== null) return
+  if (isLost()) return
   if (sources.length === 0) return
   void (async () => {
     try {
@@ -659,7 +595,7 @@ function moveFlow(sources: { path: string; isDir: boolean }[], destParent: strin
           })
           if (r !== null) {
             rekeyExpanded(s.path, r.path)
-            rekeyBookmark(s.path, r.path)
+            rekeyBookmarks(s.path, r.path)
             adoptReaderPath(s.path, r.path)
           }
         } catch (err) {
@@ -748,10 +684,7 @@ function moveFlow(sources: { path: string; isDir: boolean }[], destParent: strin
  * the exact data-loss path the flag exists to prevent.
  */
 async function reportDeleteFailure(path: string, isDir: boolean, err: unknown): Promise<void> {
-  const kind =
-    err !== null && typeof err === 'object' && 'kind' in err
-      ? String((err as { kind: unknown }).kind)
-      : ''
+  const kind = kindOf(err)
   // Only claim the entry survived where that is actually known to be true.
   // `trashUnavailable` is the refusal `dl_27` pins: the note is byte-unchanged
   // and still in the vault.  `notFound` is the opposite — it is already gone —
@@ -828,7 +761,7 @@ async function confirmDeleteSecret(label: string): Promise<boolean> {
  * `'deleted'` and `'failed'` (reported on its own dialog) both continue.
  */
 async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'failed' | 'cancelled'> {
-  if (vaultLostPath !== null) return 'cancelled'
+  if (isLost()) return 'cancelled'
 
   // F56: the confirm is an await — a vault switch under the dialog must not
   // retarget the pending relative path into the new vault.
@@ -1017,10 +950,10 @@ async function copyFileContent(path: string): Promise<void> {
  * uncaught error and the cost of the guard is three lines.
  */
 function copyAbsolutePath(rel: string): void {
-  const root = vault?.root
+  const root = vaultRoot()
   // No vault open: the menu is unreachable in that state (there is no tree to
   // right-click), so this is a guard against a future caller, not a live case.
-  if (root === undefined) return
+  if (root === null) return
   try {
     void navigator.clipboard
       .writeText(absolutePath(root, rel))
@@ -1127,7 +1060,7 @@ function hideFind(): void {
  * than dismissing the bar it just opened.  Esc and × are the closes.
  */
 function toggleFind(): void {
-  if (vaultLostPath !== null) return
+  if (isLost()) return
   if (reader !== null && reader.visible()) {
     reader.toggleSearch()
     return
@@ -1141,7 +1074,7 @@ function toggleFind(): void {
 }
 
 async function openNoteAt(path: string): Promise<boolean> {
-  if (vaultLostPath !== null) return false
+  if (isLost()) return false
   if (path === MEMOIR_PATH) return openMemoir()
   if (isBookPath(path)) return openBookAt(path)
   // E112: the one gate in front of the editor.  A path that is not a note
@@ -1203,7 +1136,7 @@ async function noteIsWritten(context: string): Promise<boolean> {
  * the editor's.
  */
 async function openBookAt(path: string): Promise<boolean> {
-  if (vaultLostPath !== null || reader === null) return false
+  if (isLost() || reader === null) return false
   const seq = ++surfaceSeq
   const here = stillIn()
   preview?.cancelOpen()
@@ -1215,7 +1148,7 @@ async function openBookAt(path: string): Promise<boolean> {
   }
   let ok = false
   try {
-    ok = await reader.open(path, bookmarks[path] ?? null)
+    ok = await reader.open(path, bookmarkOf(path))
   } catch (err) {
     reportError(err, 'open-book')
   }
@@ -1258,7 +1191,7 @@ async function openBookAt(path: string): Promise<boolean> {
  * aborts with the buffer still on screen.  The preview itself writes nothing.
  */
 async function openPreviewAt(path: string): Promise<boolean> {
-  if (vaultLostPath !== null || !preview) return false
+  if (isLost() || !preview) return false
   const seq = ++surfaceSeq
   const here = stillIn()
   reader?.cancelOpen()
@@ -1324,7 +1257,7 @@ async function openMemoir(): Promise<boolean> {
   ++surfaceSeq
   reader?.cancelOpen()
   preview?.cancelOpen()
-  if (vaultLostPath !== null || vault === null || memoir === null || memoirPane === null) return false
+  if (isLost() || vaultRoot() === null || memoir === null || memoirPane === null) return false
   if (memoir.visible()) return true
   hideFind()
   // The book keeps its position and its rendered text; switching to the journal
@@ -1379,7 +1312,7 @@ async function closeMemoir(): Promise<boolean> {
  */
 function switchTab(which: TabId): void {
   void (async () => {
-    if (vaultLostPath !== null || vault === null || memoir === null) return
+    if (isLost() || vaultRoot() === null || memoir === null) return
     const cur: TabId = memoir.visible() ? 'memoir' : 'note'
     if (cur === which) return
     if (which === 'memoir') {
@@ -1412,10 +1345,7 @@ function saveAsPrompt(): void {
       try {
         await saveAs(dest)
       } catch (e) {
-        const kind = e !== null && typeof e === 'object' && 'kind' in e
-          ? String((e as { kind: unknown }).kind)
-          : ''
-        if (!parentGone && parent !== '' && kind === 'notFound') {
+        if (!parentGone && parent !== '' && kindOf(e) === 'notFound') {
           parentGone = true
           throw new Error('The folder "' + parent + '" no longer exists. Save at the top of the vault instead?')
         }
@@ -1510,7 +1440,7 @@ async function releaseVault(reason: string): Promise<void> {
   reader?.flushProgress()
   reader?.reset()
   preview?.reset()
-  bookmarks = {}
+  loadBookmarks({})
   // 2. Persist state.json for the OUTGOING vault, then stop accepting patches
   //    for it — anything steps 3-5 produce belongs to a vault that is closing
   //    and would be filed under the incoming vault's key.  The tree debounces
@@ -1542,7 +1472,7 @@ async function releaseVault(reason: string): Promise<void> {
   // Steps 3-5 queued patches of their own (`showEmpty`'s `{ lastNote: null }`
   // above all); they belong to the closing vault, which step 2 already wrote.
   discardPendingUi()
-  vault = null
+  vaultReleased()
   lastNoteSent = undefined
   probeDone = true // never re-run the §5.11 probe across a switch
 }
@@ -1555,7 +1485,7 @@ async function releaseVault(reason: string): Promise<void> {
 let heldDrafts: HeldDraft[] = []
 
 const sendDraft = (kind: DraftKind) => (d: DraftBody | null): void =>
-  emitDraft(kind, d === null ? null : { ...d, root: vaultLostPath ?? vault?.root ?? null })
+  emitDraft(kind, d === null ? null : { ...d, root: lostRoot() ?? vaultRoot() })
 
 /** Put back the text of a crashed page, for the vault at `root`.  `note` says the
  *  note is in the editor, so the caller must not open another over it.  Text that
@@ -1592,21 +1522,20 @@ async function offerStuckText(stuck: HeldDraft[]): Promise<void> {
 }
 
 async function applyVaultInfo(info: VaultInfo): Promise<void> {
+  const switched = vaultRoot() !== info.root
   // Asked after every `await`: a slow reply must not put this vault's scroll,
   // note or sort into the one opened meanwhile.  A rescan keeps the root, so it
   // stops nothing.
-  const replaced = (): boolean => vault?.root !== info.root
-  const switched = vault === null || vault.root !== info.root
+  const replaced = (): boolean => vaultRoot() !== info.root
   // The vault whose loss this page is showing: its note may still be held here.
-  const cameBack = vaultLostPath === info.root
-  vault = info
+  const cameBack = lostRoot() === info.root
+  vaultApplied(info)
   if (switched) lastNoteSent = info.lastNote
   // §0.55 E108's READ PATH.  `info.bookmarks` is already sanitised by Rust and
   // is per-vault keyed; the reader hands positions back through `patchUi`.
-  if (switched) bookmarks = { ...info.bookmarks }
+  if (switched) loadBookmarks(info.bookmarks)
 
   chromeHandle.vaultRestored()
-  vaultLostPath = null
   // §3.3: both banners, both independent bits.  They are siblings of the
   // scroller and shorten it; the vault bar does not move.
   setCapBanners(info.truncated, info.truncatedDepth)
@@ -1844,10 +1773,7 @@ async function flushMemoirForClose(): Promise<{ ok: true } | { ok: false; kind: 
   try {
     await memoir.flush()
   } catch (e) {
-    const kind = e !== null && typeof e === 'object' && 'kind' in e
-      ? String((e as { kind: unknown }).kind)
-      : 'io'
-    return { ok: false, kind }
+    return { ok: false, kind: kindOf(e, 'io') }
   }
   if (memoir.isDirty()) return { ok: false, kind: 'conflict' }
   return { ok: true }
@@ -2030,9 +1956,9 @@ function boot(): void {
     onRenameRequest: renameFlow,
     onDeleteRequest: (p, d) => { void deleteTargets(deleteSubject(p, d)) },
     onMoveRequest: (sources, destParent) => moveFlow(sources, destParent),
-    getVaultName: () => vault?.name ?? 'vault',
+    getVaultName: () => vaultInfo()?.name ?? 'vault',
     onEscape: () => focusEditor(),
-    isFrozen: () => vaultLostPath !== null,
+    isFrozen: isLost,
   })
 
   /* ── search.  The panel REPLACES the tree in the same band; the two are
@@ -2113,7 +2039,7 @@ function boot(): void {
     saveSidebarW: (w) => patchUi({ sidebarW: w }),
     pickVault: () => { void bar.pickAndSwitch() },
     reopenVault: () => {
-      const root = vaultLostPath ?? vault?.root
+      const root = lostRoot() ?? vaultRoot()
       if (root) void openVault(root).catch((e: unknown) => reportError(e, 'reopen'))
     },
     flushNow: (reason) => editorFlush(reason as FlushReason),
@@ -2128,7 +2054,7 @@ function boot(): void {
     onVaultLost: (path) => {
       // §7.3 case 8, the half that is not chrome's: stop autosave and mark the
       // buffer read-only.  The tree freezes through `isFrozen` above.
-      vaultLostPath = path
+      vaultLost(path)
       hideFind()
       markVaultLost()
     },

@@ -4902,9 +4902,11 @@ src/explain-types.ts     03  the reader/band seam, types only
 src/menu.ts              01  the one menu primitive
 src/vaultbar.ts          01  the switcher and its recents popover
 src/search.ts            05  the search panel
-src/inline-edit.ts       04  the shared inline editor
+src/inline-edit.ts       04  the shared inline editor; the vault-path helpers and the error texts
 src/name-prompt.ts       01  the centred name dialog, for a name with no tree row to host its field
 src/state.ts             02  the frontend's state.json mirror
+src/session.ts           01  which vault is open and whether it is lost; only main.ts writes it
+src/bookmarks.ts         01  the open vault's book positions, by path (E108)
 src/icons.ts             --  the inline SVG literals; the ONE innerHTML-adjacent sink (§6.1)
 src/styles/tokens.css    01  the only declaration site (§5.1)
 src/styles/tree.css      01  declares the grouped .tree-scroller/.search-scroller rule; search.css consumes it

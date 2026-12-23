@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import * as esbuild from 'esbuild'
-import { ROOT } from './_bundle.mjs'
+import { importBundle, ROOT } from './_bundle.mjs'
 
 const ENTRY = 'src/main.ts'
 
@@ -20,7 +20,7 @@ const ENTRY = 'src/main.ts'
  * module added here: as a stub it would only record that it was called, and
  * tests of the flow could pass without running a line of it.
  */
-export const APP_MODULES = [ENTRY, 'src/name-prompt.ts']
+export const APP_MODULES = [ENTRY, 'src/bookmarks.ts', 'src/name-prompt.ts', 'src/session.ts']
 
 /**
  * Every module `src` imports, and the names it takes from each — parsed out of
@@ -120,6 +120,14 @@ const WIRED = {
   './tree:createTree': 'treeHost',
 }
 
+/**
+ * `inline-edit.ts` is a stub, but the flows BRANCH on its pure rules: with an
+ * `undefined` for "is this path under that folder", a test could pass without
+ * the flow doing anything.  So a stub of one of these answers with the real one.
+ */
+const PURE_RULES = ['isBookPath', 'isNotePath', 'isUnderPath', 'kindOf', 'rebasePath']
+const INLINE_EDIT = await importBundle(`export { ${PURE_RULES.join(', ')} } from './src/inline-edit.ts'`)
+
 const resolved = () => Promise.resolve()
 
 /** What `boot()` needs back from its siblings to get through at all.  §7.5: the
@@ -138,6 +146,7 @@ const BOOT_RETURNS = {
   './ipc:treeSnapshot': () => Promise.resolve(new ArrayBuffer(64)),
   './ipc:showMainWindow': resolved,
   './editor:isDirty': () => false,
+  ...Object.fromEntries(PURE_RULES.map((name) => [`./inline-edit:${name}`, (args) => INLINE_EDIT[name](...args)])),
 }
 
 let bootSeq = 0

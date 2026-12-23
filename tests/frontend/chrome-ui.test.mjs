@@ -157,6 +157,13 @@ test('path helpers agree with §1.1 (vault-relative, "" is the root) and §3.6 (
   assert.equal(M.displayName('a/b/Book.epub'), 'Book')   // E108: same strip as a note
   assert.equal(M.displayName('a/b/Book.EPUB'), 'Book')
   assert.equal(M.displayName('.epub'), '.epub')
+  // What decides which surface opens a path.
+  assert.deepEqual(['a/B.EPUB', '.epub', 'a.md'].map(M.isBookPath), [true, false, false])
+  assert.deepEqual(['a/N.MD', 'a/.md', 'x.md.bak', 'B.epub'].map(M.isNotePath), [true, false, false, false])
+  // What a rename or a delete of `Shelf` touches: itself and what is in it.
+  assert.deepEqual(['Shelf', 'Shelf/a.md', 'Shelfish/a.md', 'Shel'].map((p) => M.isUnderPath(p, 'Shelf')), [true, true, false, false])
+  assert.equal(M.rebasePath('Shelf', 'Shelf', 'Books/Old'), 'Books/Old')
+  assert.equal(M.rebasePath('Shelf/x/a.md', 'Shelf', 'Books/Old'), 'Books/Old/x/a.md')
 })
 
 test('§0.12 E14 — absolutePath joins the vault root to a vault-relative path', () => {

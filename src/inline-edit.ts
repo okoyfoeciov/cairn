@@ -130,7 +130,7 @@ function eqAsciiIgnoreCase(a: string, b: string): boolean {
   return true
 }
 
-/* ── basename helpers, shared with tabstrip.ts and the row menus ───────────── */
+/* ── vault-path helpers: the only copies in the app ────────────────────────── */
 
 /** The final component of a vault-relative path.  `""` (the vault root) has no
  *  basename and returns `""`. */
@@ -155,6 +155,31 @@ export function splitExt(name: string): { stem: string; ext: string } {
 export function parentOf(rel: string): string {
   const i = rel.lastIndexOf('/')
   return i < 0 ? '' : rel.slice(0, i)
+}
+
+/** Is `path` the entry `base`, or inside it when that is a folder? */
+export function isUnderPath(path: string, base: string): boolean {
+  return path === base || path.startsWith(base + '/')
+}
+
+/** `path`, which is under `oldPath`, once `oldPath` has become `newPath`. */
+export function rebasePath(path: string, oldPath: string, newPath: string): string {
+  return path === oldPath ? newPath : newPath + path.slice(oldPath.length)
+}
+
+/** §0.55 E108.  A book is a tree file whose trailing `.epub` is ASCII-case
+ *  insensitive, exactly as `core/src/path.rs` scans it. */
+export function isBookPath(path: string): boolean {
+  return path.length > 5 && path.slice(-5).toLowerCase() === '.epub'
+}
+
+/** E112.  Only a note reaches the editor: a name ending `.md`, ASCII case-
+ *  insensitive and longer than the extension, exactly `core/src/path.rs`'s
+ *  `is_md`.  Everything else in the tree that is not a book is an attachment,
+ *  and the core refuses to read or write one as a note. */
+export function isNotePath(path: string): boolean {
+  const name = basename(path)
+  return name.length > 3 && name.slice(-3).toLowerCase() === '.md'
 }
 
 /** A file's display name: the basename with a case-insensitive `.md` or
@@ -494,6 +519,11 @@ export function clampPopup(
   if (oy + h > vh - M) oy = vh - M - h
   if (oy < M) oy = M
   return { x: ox, y: oy }
+}
+
+/** The `kind` of a VaultError (§1.5), or `fallback` for anything without one. */
+export function kindOf(err: unknown, fallback = ''): string {
+  return err !== null && typeof err === 'object' && 'kind' in err ? String(err.kind) : fallback
 }
 
 /** A VaultError (§1.5) or an Error, rendered as one line.  The frontend
