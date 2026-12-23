@@ -1,8 +1,8 @@
 // Owner: 03.  `node --test tests/frontend/clip.test.mjs`.
 //
 // `src/clip.ts`: the browser's clipboard and the shell's, in one order.  Its
-// callers' half — which menu, which error text — is `memoir-page.test.mjs` for
-// the journal and `electron-shell/image-copy.test.mjs` for the note.
+// callers' half — which menu, which error text — is `note-menu.test.mjs` for the
+// note and `memoir-page.test.mjs` for the journal.
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'

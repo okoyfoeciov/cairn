@@ -23,7 +23,8 @@ const VIEW_SHIM = `
   export class EditorView {
     constructor(config) {
       this.state = config.state
-      this.dom = { classList: { add() {}, remove() {} } }
+      // A test that needs the view's own DOM listeners mounts with one.
+      this.dom = config.parent?.viewDom ?? { classList: { add() {}, remove() {} } }
       this.contentDOM = this.dom
       this.scrollDOM = { scrollTop: 0, addEventListener() {} }
       this.hasFocus = false
