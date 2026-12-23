@@ -1270,8 +1270,13 @@ test('every way to close the window goes through the flush, and the page answers
   assert.match(commands, /confirm_close: .*core\.confirmClose\(ok, reason \?\? null\)/)
   assert.equal(client.CLOSE_DEADLINE_MS, 2_000)
 
-  const calls = `${shell}\n${commands}`.matchAll(/\baddon\.(\w+)\(/g)
-  const missing = [...calls].map(([, name]) => name ?? '').filter((name) => {
+  const calls = [shell, commands].map((source) =>
+    [...source.matchAll(/\bcore\.(\w+)\(/g)].map(([, name]) => name ?? '')
+  )
+  /* With another name for the core, the search would find nothing and pass. */
+  assert.ok(calls[0]?.includes('beginClose'), 'no call to the core found in the shell')
+  assert.ok(calls[1]?.includes('confirmClose'), 'no call to the core found in the commands')
+  const missing = calls.flat().filter((name) => {
     return typeof (client as Record<string, unknown>)[name] !== 'function'
   })
   assert.deepEqual(missing, [], 'the shell calls what the core does not have')
