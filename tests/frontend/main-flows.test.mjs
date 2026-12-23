@@ -906,7 +906,7 @@ async function bootWithNote(extra = {}, preview, reader) {
   return booted
 }
 
-/** What reached Rust after the abandoned open: the `lastNote` patches, and
+/** What reached the core after the abandoned open: the `lastNote` patches, and
  *  whether a flush followed the last of them. */
 function reasserted(calls) {
   const seq = calls.log.filter((c) => c.name === 'flushUi' || (c.name === 'patchUi' && 'lastNote' in c.args[0]))
