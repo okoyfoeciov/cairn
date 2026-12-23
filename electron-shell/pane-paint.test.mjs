@@ -84,7 +84,7 @@
  * Mac as (emulation only / with the switch) 1.1875 / 1.2000 at 1.25, and
  * 1.1875 / 1.1979167 at 1.5.
  *
- * app-main.mjs records (§0.19.1) that a Wayland compositor overrides that
+ * harness/capture.mjs records (§0.19.1) that a Wayland compositor overrides that
  * switch through `wp_fractional_scale`. That was measured for `=1` on a 1.25
  * desktop; on Debian the first rung below asks for 1.25, the desktop's own
  * scale, so switch, emulation and compositor all agree. A rung where the

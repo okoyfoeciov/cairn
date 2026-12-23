@@ -224,7 +224,7 @@ test('§0.44 E90 the children HOLD their positions and the row below slides — 
     'the row below the folder must be pushed down by the band, got ' + travel)
   // Exact where it can be: the fold must END on a whole number of rows.  A
   // small tolerance, not `=== 0`: `yOf()`'s reading is itself rounded to 2
-  // decimals (app-main.mjs's `num()`), which a non-integer ROW_H can put a
+  // decimals (harness/fold.mjs's `num()`), which a non-integer ROW_H can put a
   // few thousandths off an exact multiple.
   assert.ok(NEAR(yOf(last, 'zz-after'), ROW_H),
     'the fold settled on a fractional row: ' + yOf(last, 'zz-after') + ' (rowH ' + ROW_H + ')')

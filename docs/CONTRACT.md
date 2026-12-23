@@ -791,9 +791,11 @@ the cell as well applied the em twice and every value compounded to 12.25px. The
 #### §0.24.10 — The template-literal trap
 
 A backtick inside a comment in a page script passed to `executeJavaScript` ends the template
-literal and makes `app-main.mjs` a `SyntaxError` at load, presenting as a launch that hangs with no
-output. `tests/frontend/shell-syntax.test.mjs` runs `node --check` over every `.mjs` / `.cjs` in
-`electron-shell/`, in about 40 ms, and fails with the diagnosis rather than with a timeout.
+literal and makes its file a `SyntaxError` at load. The page scripts are the probes in
+`electron-shell/harness/`: `app-main.mjs` names the probe that did not load and exits 1. In a file
+`app-main.mjs` imports itself the same mistake presents as a launch that hangs with no output.
+`tests/frontend/shell-syntax.test.mjs` runs `node --check` over every `.mjs` / `.cjs` in
+`electron-shell/` and its `harness/`, in about 40 ms a file, and fails with the diagnosis.
 
 
 
@@ -1783,7 +1785,7 @@ only at 1.25. On a dpr-1 host, CDP `Emulation` alone lays a 1.2px box out at **1
 grid) and `contain: paint` against `none` differ in **0 of 2,892,000 px**; with the real
 `--force-device-scale-factor` the box is 1.2000000477 and they differ by **8,372 px**. Tests that
 depend on snapping launch with the REAL switch and assert the rasterisation scale, not merely
-`devicePixelRatio`. `app-main.mjs`'s `CAIRN_CAPTURE_DPR` comment claiming emulation *"is the better
+`devicePixelRatio`. `harness/capture.mjs`'s `CAIRN_CAPTURE_DPR` comment claiming emulation *"is the better
 lever here"* was stale for any capture whose scale differs from the host's; it is struck in place.
 **E100 is measured working on macOS** — §0.52.5's predicate says which (dpr, sidebar) pairs
 separate, and the test pre-flights one.
@@ -3430,7 +3432,7 @@ One namespace: **`nc://`**. `vault://`, `note://` and `tree:` are STRUCK everywh
 | `reload-ready` | `{ ok: boolean, detail?: string }` | the page's answer to `nc://flush-for-reload` | `electron-shell/app-main.mjs` |
 | `draft` | `{ kind: "note" \| "memoir", draft: Draft \| null }` | unsaved text, for main to hold in memory; `null` once it is safe (§0.64 E117). Never logged, `CAIRN_DIAG` included | `electron-shell/app-main.mjs` |
 | `nc://window-state` | `{ maximized: boolean }` | the WM maximizes/unmaximizes, or the app toggles it | chrome (§0.5 E7) |
-| `geometry-report` | the probe result object | `--pixeltest` only | `electron-shell/app-main.mjs` — §5.11 |
+| `geometry-report` | the probe result object | `--pixeltest` only | `electron-shell/harness/pixeltest.mjs` — §5.11 |
 | `bench-mark` | `{ mark: string, epoch_ms: number }` | only under `window.__CAIRN_BENCH__` | **none on this shell** — `src/bench.ts` still emits it and nothing consumes it; the memory harness is retired. Treated as dead code |
 
 `nc://tree-changed` carries **the epoch and nothing else**. `dirs` and `total` are STRUCK: the
@@ -4919,11 +4921,13 @@ src/styles/*             05  search.css; the rest are 01/03/04 by module
 core/src/*               02  fsops, tree, scan, watcher, search, prefs, note_frame, error, app
 core/napi/src/lib.rs     07  the binding layer — no logic, no wire types (§6.2)
 core/tests/*             02  vault_ops, dataloss, path_safety, search_int, frame_fixtures, …
-electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112), capture probes
+electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112)
+electron-shell/harness/*.mjs   07  the test probes, loaded only when a CAIRN_* harness variable asks; index.mjs is the table
 electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
 electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text and the crash-loop count; no electron import
 electron-shell/preload.cjs    07  the page bridge
 electron-shell/native.mjs     07  the addon loader and the value envelope
+electron-shell/shell-files.mjs 07  the one list of shell files the package ships
 electron-shell/build-app.mjs  07  the frontend build (§6.3)
 electron-shell/build-native.mjs 07  core/cairn.node, release by default
 electron-shell/app-chrome.css 07  the drag region (§5.7)

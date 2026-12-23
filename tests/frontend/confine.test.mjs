@@ -261,12 +261,12 @@ function liftVaultCommands({ dialogResult, gate }) {
     noteOpened: (p) => gate.noteOpened(p),
     allows: (p) => gate.allows(p),
   }
-  const injectProbe = async () => { log.push('probe') }
+  const harness = { beforeOpenVault: async (w) => { assert.equal(w, win); log.push('probe') } }
   const openVaultNative = async (args) => { log.push('native:' + JSON.stringify(args)); return { root: args.path } }
   const fakeConsole = { error: (...a) => errors.push(a.join(' ')) }
   // eslint-disable-next-line no-new-func
-  const fns = new Function('dialog', 'win', 'vaultGate', 'injectProbe', 'openVaultNative', 'console', body)(
-    dialog, win, fakeGate, injectProbe, openVaultNative, fakeConsole,
+  const fns = new Function('dialog', 'win', 'vaultGate', 'harness', 'openVaultNative', 'console', body)(
+    dialog, win, fakeGate, harness, openVaultNative, fakeConsole,
   )
   return { ...fns, log, errors }
 }

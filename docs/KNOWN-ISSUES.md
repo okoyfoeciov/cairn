@@ -990,7 +990,7 @@ These are their edges, recorded so nobody mistakes them for regressions or for c
 
 ### V-4 · The hit-test probe samples 30px into a text rect, which can land on a glyph midpoint
 
-`app-main.mjs`'s `CAIRN_LP_PROBE` hit-test phase (the guard for §0.26 E62) picks its sample point as
+`harness/live-preview.mjs`'s hit-test phase (the guard for §0.26 E62) picks its sample point as
 `x = rect.left + min(30, rect.width / 2)`. That is an arbitrary offset into the row, and on some
 strings it lands within half a glyph of a character boundary — where `caretRangeFromPoint` and
 `posAtCoords` round to opposite sides and the row reports a mismatch of ONE position.

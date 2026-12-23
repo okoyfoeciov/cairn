@@ -177,3 +177,37 @@ test('both threads of the packaged TypeScript core start', { skip: SKIP }, () =>
     rmSync(work, { recursive: true, force: true })
   }
 })
+
+/** Runs the packaged binary on its own vault and state, and gives back what it printed. */
+function runPackaged(env) {
+  const work = mkdtempSync(join(tmpdir(), 'cairn-pkg-'))
+  try {
+    const vault = join(work, 'vault')
+    mkdirSync(vault)
+    writeFileSync(join(vault, 'Welcome.md'), 'Body line one, deliberately not a heading.\n')
+    return spawnSync(join(STAGE, 'cairn'), [], {
+      env: { ...process.env, CAIRN_HEADLESS: '1', CAIRN_VAULT: vault, CAIRN_STATE_DIR: work, ...env },
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+test('gate G9 can be asked of the PACKAGED app', { skip: SKIP }, () => {
+  const r = runPackaged({ CAIRN_PIXELTEST: '1', CAIRN_PIXELTEST_NOTE: 'Welcome.md', CAIRN_ELECTRON_GEOM: '' })
+  const line = (r.stdout ?? '').split('\n').filter((l) => l.startsWith('{')).pop()
+  assert.ok(line, `no report\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`)
+  const report = JSON.parse(line)
+  // Not its verdict: this vault has no folders, so the tree rows it wants are not there.
+  assert.equal(report.error, undefined, 'the probe never reached a verdict')
+  assert.equal(report.inner, '1920x964')
+  assert.ok(report.results.length > 50, 'the report has no rows')
+})
+
+test('a probe the package does not carry is refused at once, by name', { skip: SKIP }, () => {
+  const r = runPackaged({ CAIRN_TOTP_PROBE: '1', CAIRN_ELECTRON_GEOM: '' })
+  assert.equal(r.status, 1, `it did not stop\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`)
+  assert.match(r.stderr, /CAIRN_TOTP_PROBE: harness\/totp\.mjs did not load/)
+})

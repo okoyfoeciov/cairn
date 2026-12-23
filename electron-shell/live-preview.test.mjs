@@ -22,7 +22,7 @@
  *      past `ignoreEvent`, and back out as a REBUILT widget carrying the other
  *      state. Nothing about that is observable without an engine.
  *
- * The probe is `CAIRN_LP_PROBE=1` in `app-main.mjs`. It reports; every
+ * The probe is harness/live-preview.mjs (`CAIRN_LP_PROBE=1`). It reports; every
  * assertion is here.
  *
  * ===========================================================================
@@ -916,7 +916,7 @@ test('PR-1: blur is where the control goes back to what the file says',
     const pr1 = edit.pr1
     assert.ok(pr1)
     assert.equal(pr1.hadRealFocus, false,
-      'the probe runs offscreen, so the blur is DISPATCHED — see app-main.mjs P8')
+      'the probe runs offscreen, so the blur is DISPATCHED — see harness/live-preview.mjs P8')
     assert.equal(pr1.valueAfterBlur, 'status',
       'on blur a refused rename must revert — this IS the defect')
     assert.equal(pr1.docAfterBlur, pr1.docBefore, 'and still without writing anything')
