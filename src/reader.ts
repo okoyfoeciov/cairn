@@ -34,7 +34,7 @@
  */
 
 import { EpubBook, EpubError, UNTITLED_BOOK, imageSize, openEpub } from './epub'
-import { findMatches, mountFind, type FindPanel } from './find'
+import { mountFind, type FindPanel } from './find'
 import type { EpubBookmark } from './ipc'
 import {
   MAX_WORDS,
@@ -57,6 +57,7 @@ import {
   type TextSpan,
 } from './booktext'
 import type { ExplainHooks, ExplainPanel, MountExplain } from './explain-types'
+import { createBookMarks, lastAtOrBefore } from './reader-marks'
 import { RASTER, imagePaths, renderChapters, type BookImages, type LoadedImage } from './reader-render'
 
 export interface ReaderTransport {
@@ -166,23 +167,6 @@ const MAX_HEADING = 300
 type Place = Pick<EpubBookmark, 'chapter' | 'offset' | 'progress'>
 const TOP: Place = { chapter: 0, offset: 0, progress: 0 }
 
-/** Index of the last value <= `x` in an ascending list; 0 when there is none. */
-function lastAtOrBefore(sorted: readonly number[], x: number): number {
-  let lo = 0
-  let hi = sorted.length - 1
-  let ans = 0
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1
-    if (sorted[mid]! <= x) {
-      ans = mid
-      lo = mid + 1
-    } else {
-      hi = mid - 1
-    }
-  }
-  return ans
-}
-
 export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   const doc = pane.ownerDocument
 
@@ -232,13 +216,6 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   let restoring = false
   let frame = 0
   let saveTimer: ReturnType<typeof setTimeout> | null = null
-  /** Flattened searchable text, `\n\n` between chapters; offsets are global. */
-  let bookText = ''
-  let chapterStarts: number[] = []
-  let chapterTexts: ChapterText[] = []
-  let paintKey = ''
-  let paintGroups: { from: number; marks: HTMLElement[] }[] = []
-  let currentMark: HTMLElement | null = null
   let find: FindPanel | null = null
   /** The `from` offset last revealed by find, or null when no find is live. */
   let findTarget: number | null = null
@@ -246,6 +223,8 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   let openSeq = 0
   /** The row vanished externally: keep the text, stop pretending it saves. */
   let orphaned = false
+
+  const marks = createBookMarks(content, dropPickHighlights)
 
   /* E109 pick state.  `shown` is the last pick the band started or placed;
    * `staged` is a pick waiting for a half (E110).  The mark paints
@@ -475,164 +454,12 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
 
   /* ── find ─────────────────────────────────────────────────────────────── */
 
-  /** The search projection is the RENDERED DOM, not the XML text.  Both the
-   *  count (`bookText`) and the marks then come from one string with one set of
-   *  offsets, so a query cannot match in one and vanish in the other. */
-  function buildSearchIndex(): void {
-    chapterStarts = []
-    chapterTexts = []
-    const parts: string[] = []
-    let at = 0
-    for (const section of content.querySelectorAll<HTMLElement>('.ep-chapter')) {
-      const ct = chapterText(section)
-      chapterTexts.push(ct)
-      chapterStarts.push(at)
-      parts.push(ct.text)
-      at += ct.text.length + 2
-    }
-    bookText = parts.join('\n\n')
-  }
-
-  function chapterForOffset(at: number): number {
-    return lastAtOrBefore(chapterStarts, at)
-  }
-
-  function clearMarks(): void {
-    currentMark = null
-    paintKey = ''
-    paintGroups = []
-    const marks = content.querySelectorAll<HTMLElement>('mark.cm-find-match')
-    if (marks.length > 0) dropPickHighlights()
-    for (const mark of marks) {
-      const text = doc.createTextNode(mark.textContent)
-      try {
-        mark.replaceWith(text)
-      } catch {
-        mark.remove()
-      }
-    }
-  }
-
-  /** Wrap one occurrence, one segment per text node.  Segments are processed
-   *  right-to-left so earlier offsets stay valid as nodes split. */
-  function wrapOccurrence(
-    runs: TextRun[],
-    from: number,
-    to: number
-  ): HTMLElement[] {
-    const marks: HTMLElement[] = []
-    for (let i = runs.length - 1; i >= 0; i--) {
-      const run = runs[i]!
-      if (run.end <= from) break
-      if (run.start >= to) continue
-      const node = run.node
-      if (!node.parentNode) continue
-      const normStart = Math.max(0, from - run.start)
-      const normEnd = Math.min(run.map.length, to - run.start)
-      if (normEnd <= normStart) continue
-      const rawStart = run.map[normStart] ?? node.data.length
-      const rawEnd =
-        normEnd < run.map.length ? run.map[normEnd]! : node.data.length
-      if (rawEnd <= rawStart) continue
-      try {
-        const mid = rawStart === 0 ? node : node.splitText(rawStart)
-        if (rawEnd < node.data.length) mid.splitText(rawEnd - rawStart)
-        const mark = doc.createElement('mark')
-        mark.className = 'cm-find-match'
-        mid.replaceWith(mark)
-        mark.appendChild(mid)
-        marks.unshift(mark)
-      } catch {
-        /* a detached node: the other segments still paint */
-      }
-    }
-    return marks
-  }
-
-  /** Paint every match in one chapter with the note viewer's own mark classes,
-   *  and strengthen the one at `localFrom` (the FindModel's current match). */
-  function paintMarks(
-    chapter: number,
-    rawQuery: string,
-    caseSensitive: boolean,
-    localFrom: number
-  ): void {
-    if (rawQuery === '') {
-      clearMarks()
-      return
-    }
-    const key = chapter + '\u0000' + rawQuery + '\u0000' + String(caseSensitive)
-    let painted = paintGroups
-    if (key !== paintKey) {
-      clearMarks()
-      dropPickHighlights()
-      const section =
-        content.querySelector<HTMLElement>('[id="ep-chapter-' + chapter + '"]') ??
-        content.querySelectorAll<HTMLElement>('.ep-chapter')[chapter] ??
-        null
-      if (section) {
-        // Marks split text nodes.  Clear them, merge the pieces, and rebuild
-        // THIS chapter's normalized index so its node references are live.
-        section.normalize?.()
-        chapterTexts[chapter] = chapterText(section)
-      }
-      const ct = chapterTexts[chapter]
-      if (!ct) return
-      const found = findMatches(ct.text, rawQuery, caseSensitive).matches
-      const groups: HTMLElement[][] = new Array(found.length)
-      for (let i = found.length - 1; i >= 0; i--) {
-        groups[i] = wrapOccurrence(ct.runs, found[i]!.from, found[i]!.to)
-      }
-      painted = []
-      for (let i = 0; i < groups.length; i++) {
-        if (groups[i]!.length > 0) painted.push({ from: found[i]!.from, marks: groups[i]! })
-      }
-      paintKey = key
-      paintGroups = painted
-    }
-    if (painted.length === 0) return
-    for (const group of painted) {
-      for (const mark of group.marks) mark.classList.remove('cm-find-current')
-    }
-    // The model and the paint use the same normalized string, so the exact
-    // `from` is normally present.  If a case fold or an edited DOM broke that,
-    // take the nearest painted match rather than nothing.
-    let pick = painted.find((p) => p.from === localFrom)
-    if (!pick) {
-      let best = 0
-      let distance = Number.MAX_SAFE_INTEGER
-      for (let i = 0; i < painted.length; i++) {
-        const d = Math.abs(painted[i]!.from - localFrom)
-        if (d < distance) {
-          distance = d
-          best = i
-        }
-      }
-      pick = painted[best]!
-    }
-    for (const mark of pick!.marks) mark.classList.add('cm-find-current')
-    currentMark = pick!.marks[0] ?? null
-  }
-
-  function setFindHighlight(
-    query: string,
-    caseSensitive: boolean,
-    from: number,
-    _to: number
-  ): void {
-    if (!book || query === '' || from < 0) {
-      clearMarks()
-      return
-    }
-    const chapter = chapterForOffset(from)
-    paintMarks(chapter, query, caseSensitive, from - (chapterStarts[chapter] ?? 0))
-  }
-
   /** Set the scroller so the current mark is vertically centred.  Returns
    *  false when there is no painted mark to measure. */
   function centerOnMark(): boolean {
-    if (!currentMark || !content.contains(currentMark)) return false
-    const mark = currentMark.getBoundingClientRect()
+    const current = marks.current()
+    if (!current || !content.contains(current)) return false
+    const mark = current.getBoundingClientRect()
     const box = scroller.getBoundingClientRect()
     const top =
       scroller.scrollTop + (mark.top - box.top) - (scroller.clientHeight - mark.height) / 2
@@ -663,10 +490,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     if (!centerOnMark()) {
       // No painted mark (a shim, or text the renderer had to drop): fall back
       // to the match's proportional position in its chapter, never the top.
-      const chapter = chapterForOffset(from)
-      const text = chapterTexts[chapter]?.text ?? ''
-      const local = Math.max(0, from - (chapterStarts[chapter] ?? 0))
-      const ratio = text.length > 0 ? Math.min(1, local / text.length) : 0
+      const { chapter, ratio } = marks.locate(from)
       measure()
       const start = chapterTops[chapter] ?? 0
       const height = chapterHeights[chapter] ?? 0
@@ -1146,12 +970,9 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     revokeResources()
     if (book) book.destroy()
     book = null
-    bookText = ''
-    chapterStarts = []
-    chapterTexts = []
     findTarget = null
     orphaned = false
-    clearMarks()
+    marks.reset()
     clearChildren(content)
     forgetGeometry()
     pendingPosition = null
@@ -1242,7 +1063,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       }
       renderBook()
       rendered = true
-      buildSearchIndex()
+      marks.index()
       scroller.classList.add('ep-restoring')
       showMode('read')
     } catch (err) {
@@ -1427,12 +1248,12 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
 
   find = mountFind(root, {
     placeholder: 'Find in book',
-    getText: () => (book ? bookText : null),
+    getText: () => (book ? marks.text() : null),
     // Book text is not selectable (E109), so there is nothing to prefill:
     // Ctrl-F opens empty.
     getSelection: () => '',
     reveal: revealFind,
-    setHighlight: setFindHighlight,
+    setHighlight: (query, caseSensitive, from) => marks.paint(book ? query : '', caseSensitive, from),
     focusEditor: () => scroller.focus(),
     // Book content is static for the life of an open book.
     onDocChanged: () => () => {},

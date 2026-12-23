@@ -4898,6 +4898,7 @@ src/draft.ts             03  E117: sends the unsaved text to main, spaced by wha
 src/epub.ts              02  the EPUB container, OPF/spine/TOC and image headers
 src/reader.ts            03  the EPUB reader surface: open and close, position, find, and the word pick (E109)
 src/reader-render.ts     03  the EPUB reader's sanitising renderer: the allow-list, ids and pictures
+src/reader-marks.ts      03  find in the book: its searchable text and the marks painted on it
 src/booktext.ts          03  a rendered chapter as one string and the way back to the DOM; read by find and the word pick
 src/find.ts              03  the find bar, shared by the note viewer and the reader
 src/preview.ts           03  E112's preview of an attachment: kind, sniff, banners, ZIP listing, release
