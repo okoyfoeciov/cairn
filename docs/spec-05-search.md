@@ -452,7 +452,7 @@ squirm while the user is reading it.
 
 ### 7.1 Why it is separate
 
-It touches no disk, so it is 100–500× faster than the content path and can run on every keystroke.
+It touches no disk, so it is always fast and can run on every keystroke.
 That is what makes the panel feel instant on a 5,000-note vault, and it is the mitigation for the
 cold-cache estimate in §2.6.
 

@@ -20,10 +20,10 @@ validation, case-only renames and moves (§7.1–§7.3), the tab strip (§7.4), 
 `state.json` (§7.6).
 
 **Boundaries.** Owner 01 owns `tokens.css`, the title strip, the sidebar frame and the vault bar's
-frame; owner 02 owns the Rust core (scan, watcher, sort comparator, filesystem mutations, `ipc.ts`,
-`prefs.rs`); owner 03 owns the editor and the tab strip — this spec calls `openNote(path)`,
-`showEmpty()`, `isDirty()`, `flushNow(reason)`, `saveAsPrompt()` and `focus()`; owner 05 owns the
-search panel. This spec owns none of their pixels and none of their commands.
+frame; owner 02 owns the core, `core-ts/` (scan, watcher, sort comparator, filesystem mutations,
+`prefs.ts`), and `src/ipc.ts`; owner 03 owns the editor and the tab strip — this spec calls
+`openNote(path)`, `showEmpty()`, `isDirty()`, `flushNow(reason)`, `saveAsPrompt()` and `focus()`;
+owner 05 owns the search panel. This spec owns none of their pixels and none of their commands.
 
 ---
 
@@ -65,7 +65,7 @@ plus slots each, plus 5,500 separately-allocated name strings, plus 500 child ar
 watcher refresh discards and re-allocates the lot, producing a 1.4 MB garbage spike every time the
 user saves a file.
 
-Instead the Rust core serialises the tree into one flat binary blob. The frontend creates typed-array
+Instead the core serialises the tree into one flat binary blob. The frontend creates typed-array
 *views* over it — no copy, no parse, no per-node allocation. A refresh swaps one ArrayBuffer for
 another; the GC frees exactly one object.
 
@@ -494,23 +494,21 @@ Four orders ship; the wire type is a `u8` 0..3 (CONTRACT §1.5). **The UI pins f
 sort menu does not exist, and the frontend only ever sends 0. The other three orders remain on the
 wire and command 7 still accepts them.
 
-**Created time (both directions) is cut**, and the reason is what decided it: `Metadata::created()`
-returns `Err(Unsupported)` on filesystems without a birthtime, and even where it exists a
-`git clone`, `rsync`, `cp` or a sync client rewrites it to the copy time. `st_ctime` is not a
-substitute — it moves on every write, chmod and rename, so the same menu item would silently mean
-two different things on two platforms. Cutting them also removes a `u64` per node from the arena and
-a stat field from the scan hot path.
+**Created time (both directions) is cut**, and the reason is what decided it: some filesystems have
+no birthtime, and even where it exists a `git clone`, `rsync`, `cp` or a sync client rewrites it to
+the copy time. `st_ctime` is not a substitute — it moves on every write, chmod and rename, so the
+same menu item would silently mean two different things on two platforms.
 
 Folders always sort **above** files, in every order, matching Obsidian.
 
-### 7.2 Sorting happens in Rust, never in JS
+### 7.2 Sorting happens in the core, never in the page
 
-The frontend contains **no comparator and no `Intl.Collator`**. Rust emits nodes already in order and
-the flattener just walks them.
+The frontend contains **no comparator and no `Intl.Collator`**. The core emits nodes already in order
+and the flattener just walks them.
 
 Why: a natural-order sort of 5,500 names via `Intl.Collator.prototype.compare` costs ~70,000 ICU
-comparisons at roughly 1 µs each — 70 ms of the cold start — plus an ICU collator instance in the
-heap. Rust does the same work in ~2 ms and the frontend never pays it again.
+comparisons at roughly 1 µs each — 70 ms of the cold start. The core has a cheaper comparator, runs it
+on its own thread, and the page never waits for it.
 
 The comparator itself is owner 02's. Its contract with this spec is only that the order is **total**
 (so the blob's preorder is reproducible) and that folders precede files at every level. Its
@@ -562,7 +560,7 @@ a centred name prompt; that fallback is never the first choice.
 
 ### 8.2 New note / new folder / new secret file
 
-**New note** creates `Untitled.md` immediately (Rust generates the unique name), refreshes the tree,
+**New note** creates `Untitled.md` immediately (the core generates the unique name), refreshes the tree,
 opens the note, and drops the caret into the **inline title** with the name selected — Obsidian's
 gesture, measured. There is no dialog and no second rename path.
 
@@ -585,7 +583,7 @@ await openNoteAt(path)                         // notes open immediately, like O
 focusInlineTitle()                             // the caret lands in the title, name selected
 ```
 
-**Collision on create.** Rust picks the name and the frontend never guesses: `Untitled`, then
+**Collision on create.** The core picks the name and the frontend never guesses: `Untitled`, then
 `Untitled 1`, `Untitled 2`, … The search is bounded, after which the command errors. Auto-numbering
 exists **only** for this system-generated name (CONTRACT §7.3 case 10); a user-typed name is never
 silently turned into `Ideas 1`.
@@ -639,14 +637,14 @@ in the cold-start path is not worth it for that.
 Trigger: `⌫` (macOS) / `Delete` (Linux) on the cursor row — applied to the whole shift-selection when
 one is live — or context menu → *Delete*.
 
-**Destination: the system trash**, via the `trash` crate (`trash::delete`), which uses
-`NSFileManager trashItemAtURL` on macOS and the freedesktop.org trash spec on Linux. Not a `.trash/`
-folder inside the vault: that would put a non-`.md` directory into a vault this project promises is a
-plain tree of `.md` files. Not a permanent `unlink` either — this is an app for someone's notes.
+**Destination: the system trash**: on macOS through Electron's `shell.trashItem`, which uses
+`NSFileManager trashItemAtURL`, and on Linux by `trash.ts`, which follows the freedesktop.org trash
+spec. Not a `.trash/` folder inside the vault: that would put a non-`.md` directory into a vault
+this project promises is a plain tree of `.md` files. Not a permanent `unlink` either — this is an
+app for someone's notes.
 
-Crate version and features: see CONTRACT.md §6.2. The default features are kept deliberately:
-dropping the implicit `chrono` removes the `.trashinfo` `DeletionDate` field, without which Linux
-file managers cannot restore properly.
+On Linux an item goes to the trash of the disk it is on, and its `.trashinfo` names the place it came
+from and the date, without which file managers cannot restore it properly.
 
 **Ordering when the target is the open note.** Normative: see CONTRACT.md §7.3 case 3. The tree
 invokes nothing until that sequence has run; in particular `activePath` is already cleared and both
@@ -675,8 +673,8 @@ goes to the empty state via `editor.showEmpty()` (CONTRACT §7.4).
 Drag-to-move (§6.1) reparents one or more entries with **command 24, `move_entry`** (CONTRACT §1.3).
 Refusals: dropping an entry into its own descendant, or a drop that would not move anything, is
 invalid and highlights nothing. A name collision at the destination is refused, not auto-numbered —
-`move_entry` answers `alreadyExists` and the row stays put. The open note's `open_note` is re-keyed
-by Rust in the same operation (CONTRACT §7.3 case 4), and the frontend re-keys `expandedPaths`,
+`move_entry` answers `alreadyExists` and the row stays put. The core follows the open note to its
+new path in the same operation (CONTRACT §7.3 case 4), and the frontend re-keys `expandedPaths`,
 `selPaths` and the cursor exactly as a rename does (§8.3).
 
 ---
@@ -736,7 +734,7 @@ The rows are §9.1's three tables; the individual subsections carry no separate 
 
 ### 10.1 Commands
 
-Normative: see CONTRACT.md §1.3 (the command table) and §1.5 (`src/ipc.d.ts`). `src/ipc.ts` is the
+Normative: see CONTRACT.md §1.3 (the command table) and §1.5 (`src/ipc-types.ts`). `src/ipc.ts` is the
 only frontend module that crosses the bridge, and it is **owner 02's**.
 
 The commands this spec calls are `tree_snapshot`, `set_sort`, `create_note`, `create_folder`,
@@ -776,7 +774,7 @@ What survives a refresh, and how:
 | Selection | `selPaths`; re-resolved per snapshot, vanished paths fall out |
 | Active note | `activePath`; if gone, `host.onActiveVanished()` — there is no `(deleted)` tab marker |
 | Scroll | pixel `scrollTop`, clamped |
-| Sort | held in Rust; the blob header echoes it |
+| Sort | held in the core; the blob header echoes it |
 | Open rename editor | **cancelled** — the row it pointed at may no longer exist |
 
 The last row is the one place a refresh can cost the user typing. It is accepted rather than solved:
@@ -804,13 +802,13 @@ constant height.
 ## 11. Persisted state
 
 Normative: see CONTRACT.md §7.6. One `state.json` under the app config directory, per-vault keyed,
-written by `prefs.rs` (owner 02) through `save_ui_state`.
+written by `prefs.ts` (owner 02) through `save_ui_state`.
 
 What the tree contributes to `UiPatch`, and when:
 
 `UiPatch`'s fields are **camelCase** on the wire, like every type that crosses the IPC boundary
 (CONTRACT §1.1, §1.5) — `scrollTop` and `lastNote`, not `scroll_top` / `last_note`. The `state.json`
-file on disk is **not** a wire type and keeps the snake_case schema CONTRACT §7.6 prints; `prefs.rs`
+file on disk is **not** a wire type and keeps the snake_case schema CONTRACT §7.6 prints; `prefs.ts`
 bridges the two.
 
 | Field | Written when |
@@ -820,9 +818,10 @@ bridges the two.
 | `lastNote` | when the active note changes |
 | `sort` | accepted on the wire; the UI pins A-Z and sends nothing else |
 
-Pruning of dead `expanded` entries is Rust's and happens in exactly one place: after a successful
-full scan (CONTRACT §3.4). The tree never prunes on a refresh — a `git checkout` can remove and
-restore a directory within seconds, and eager pruning would lose its expansion.
+CONTRACT §3.4 wants dead `expanded` entries pruned after a full scan, and no code does it
+(KNOWN-ISSUES X-24): a folder that is gone keeps its entry. The tree itself must never prune on a
+refresh — a `git checkout` can remove and restore a directory within seconds, and eager pruning
+would lose its expansion.
 
 Expansion persists across launches because that is the state Obsidian restores, and losing it on
 every launch would be the most visible regression against the reference.
@@ -950,7 +949,7 @@ modal naming the file, and the vault does not change. CONTRACT §1.6 makes quit 
 
 Opening `info.lastNote` (or the empty state) is owner 03's, driven from `VaultInfo.lastNote`.
 
-Because a switch drops one ArrayBuffer, one CM6 `EditorState` and one Rust arena and allocates their
+Because a switch drops one ArrayBuffer, one CM6 `EditorState` and the core's tree and allocates their
 replacements, it is the app's most leak-prone operation; the acceptance test in §14.2 covers it.
 Target: a switch completes, painted, in **< 300 ms** for a 5,000-note vault.
 
@@ -985,8 +984,7 @@ pane owns are named in CONTRACT's harness, not restated here. Colour is asserted
 3. Expanding a folder holding 4,000 notes paints in < 3 ms.
 4. An **empty** folder draws its chevron, is still focusable and still toggles.
 5. Renaming a folder in-app keeps its subtree expanded.
-6. Renaming a folder outside the app, then re-opening the vault, drops its stale `expanded` entry
-   (pruned after the full scan, CONTRACT §3.4) and leaves no phantom row.
+6. Renaming a folder outside the app, then re-opening the vault, leaves no phantom row.
 7. `touch` on a note inside a collapsed folder does not change `scrollTop`, the cursor, or the active
    row.
 8. An external edit made **within 500 ms** of an in-app create still refreshes the tree — the

@@ -1049,6 +1049,14 @@ save and a delete of one note apart. Search has threads of its own. What it cost
 not installed on the development machine, so it skips. §7.3 case 9 rests on `dataloss.test.ts`, which
 plays the other program itself. *Closed by:* one run of the suite with Syncthing installed.
 
+### X-24 · Folders that are gone stay in the list of open folders 🟡
+
+**Opened 2026-12-23.** CONTRACT §3.4 says that `expanded` loses its dead entries after a full scan. No
+code does that, in the core or in the page: a vault with `P` and `Q` open, reopened without `Q`, still
+answers `['P', 'Q']`. Nothing is drawn for such an entry, and the folder opens by itself if it comes
+back. The cost is only the cap: with more than 2,000 entries the newest are not kept.
+*Closed by:* pruning in `openVault`, or striking the sentence in the contract.
+
 ## 4. What is verified, and what only looks it
 
 ### V-4 · The hit-test probe samples 30px into a text rect, which can land on a glyph midpoint
