@@ -167,15 +167,16 @@ test('F47: externalChange() re-reads when clean and keeps when dirty', async () 
 test('F82: tree drags and file drops on the journal are refused', async () => {
   const t = makeTransport()
   const { editor } = await shown(t)
-  const refused = []
-  const drop = (dataTransfer) => {
-    let prevented = false
-    editor.dispatch('drop', { dataTransfer, preventDefault: () => { prevented = true } })
-    refused.push(prevented)
+  for (const type of ['dragover', 'drop']) {
+    const refused = (dataTransfer) => {
+      let prevented = false
+      editor.dispatch(type, { dataTransfer, preventDefault: () => { prevented = true } })
+      return prevented
+    }
+    assert.equal(refused({ types: ['text/plain', 'application/x-cairn-paths'], files: [] }), true, type)
+    assert.equal(refused({ types: ['Files'], files: [{}] }), true, type)
+    assert.equal(refused({ types: ['text/plain'], files: [] }), false, type + ' of plain text')
   }
-  drop({ types: ['text/plain', 'application/x-cairn-paths'], files: [] })
-  drop({ types: ['Files'], files: [{}] })
-  assert.deepEqual(refused, [true, true])
   assert.equal(t.disk.text, 'journal start\n', 'the drop wrote into the journal')
 })
 
@@ -520,6 +521,128 @@ test('right mousedown keeps a live journal selection, collapses nothing else', a
   editor.selectionEnd = 5
   assert.equal(press(2), false, 'a right press with no selection keeps native caret placement')
   assert.equal(press(0), false, 'a left press is never interfered with')
+})
+
+/* The journal's Copy/Paste menu.  Which selection it acts on is decided three
+ * times: at the right click, when the clipboard probe has answered, and when a
+ * row is picked.  Each reading falls back to the one before it. */
+function journalMenu({ clip = '', probe = async () => clip } = {}) {
+  const doc = globalThis.document
+  doc.body ??= Object.assign(doc.createElement('body'), { clientWidth: 1200, clientHeight: 800 })
+  doc.removeEventListener ??= () => {}
+  globalThis.Node ??= AElement
+  globalThis.HTMLElement ??= AElement
+  globalThis.Event ??= class { constructor(type) { this.type = type } }
+  // `openMenu` measures and places a box; `_minidom.mjs` has no layout.
+  if (!('style' in AElement.prototype)) {
+    Object.defineProperty(AElement.prototype, 'style', { get() { return (this.box ??= {}) } })
+    AElement.prototype.offsetWidth = 100
+    AElement.prototype.offsetHeight = 60
+  }
+  const t = makeTransport({ text: 'one two three', mtimeMs: 1000 })
+  const pane = doc.createElement('div')
+  const copied = []
+  const v = MO.mountMemoir(pane, {
+    path: 'Memoir.md',
+    transport: t,
+    onDirtyChanged: () => {},
+    onFirstCreate: () => {},
+    onError: (e, ctx) => { copied.push([ctx, String(e)]) },
+    readClipboardText: probe,
+    writeClipboardText: async (text) => { copied.push(text) },
+  })
+  const editor = pane.descendants().find((e) => e.tagName === 'TEXTAREA')
+  editor.setRangeText = (text, a, b) => {
+    editor.value = editor.value.slice(0, a) + text + editor.value.slice(b)
+    editor.pasted = [text, a, b]
+  }
+  editor.dispatchEvent = (ev) => editor.dispatch(ev.type, ev)
+  const select = (a, b) => { editor.selectionStart = a; editor.selectionEnd = b }
+  const rightClick = async () => {
+    let prevented = false
+    editor.dispatch('contextmenu', { clientX: 5, clientY: 5, preventDefault: () => { prevented = true } })
+    assert.equal(prevented, true, "the engine's own menu must not open")
+    await beats()
+  }
+  const rows = () => doc.body.querySelectorAll('.ctx-item')
+  const pick = async (label) => {
+    const row = rows().find((r) => r.textContent === label)
+    assert.ok(row, 'no ' + label + ' row')
+    row.dispatch('click', { preventDefault() {}, stopPropagation() {} })
+    await beats()
+  }
+  return { v, t, editor, copied, select, rightClick, pick, labels: () => rows().map((r) => r.textContent) }
+}
+
+test('journal menu: Copy takes the selected text, and is the only row on an empty clipboard', async () => {
+  const j = journalMenu()
+  j.v.show()
+  await beats()
+  j.select(4, 7)
+  await j.rightClick()
+  assert.deepEqual(j.labels(), ['Copy'])
+  await j.pick('Copy')
+  assert.deepEqual(j.copied, ['two'])
+  j.v.reset()
+})
+
+test('journal menu: a selection that moved during the clipboard probe is the one copied', async () => {
+  const slow = later()
+  const j = journalMenu({ probe: () => slow.p })
+  j.v.show()
+  await beats()
+  j.select(0, 3)
+  await j.rightClick()
+  assert.deepEqual(j.labels(), [], 'nothing opens before the probe answers')
+  j.select(4, 13)
+  slow.res('')
+  await beats()
+  await j.pick('Copy')
+  assert.deepEqual(j.copied, ['two three'])
+  j.v.reset()
+})
+
+test('journal menu: Paste replaces the selection, or goes in at the caret, and is saved', async () => {
+  for (const [sel, want] of [[[4, 7], 'one NEW three'], [[3, 3], 'oneNEW two three']]) {
+    const j = journalMenu({ clip: 'NEW' })
+    j.v.show()
+    await beats()
+    j.select(...sel)
+    await j.rightClick()
+    assert.deepEqual(j.labels(), sel[0] === sel[1] ? ['Paste'] : ['Copy', 'Paste'])
+    await j.pick('Paste')
+    assert.equal(j.editor.value, want)
+    assert.deepEqual(j.editor.pasted, ['NEW', ...sel])
+    assert.equal(j.v.isDirty(), true, 'a paste counts as typing')
+    await j.v.flush()
+    assert.equal(j.t.disk.text, want)
+    j.v.reset()
+  }
+})
+
+test('journal menu: a selection that can no longer be read falls back to the last one that could', async () => {
+  const j = journalMenu({ clip: 'NEW' })
+  const deaf = () => {
+    for (const k of ['selectionStart', 'selectionEnd']) {
+      Object.defineProperty(j.editor, k, { get() { throw new Error('no selection here') }, configurable: true })
+    }
+  }
+  j.v.show()
+  await beats()
+  j.select(4, 7)
+  await j.rightClick()
+  deaf()
+  await j.pick('Copy')
+  assert.deepEqual(j.copied, ['two'])
+  // Unreadable from the start: there is no range, so only Paste, at the top.
+  await j.rightClick()
+  assert.deepEqual(j.labels(), ['Paste'])
+  await j.pick('Paste')
+  assert.deepEqual(j.editor.pasted, ['NEW', 0, 0])
+  let prevented = false
+  j.editor.dispatch('mousedown', { button: 2, preventDefault: () => { prevented = true } })
+  assert.equal(prevented, false)
+  j.v.reset()
 })
 
 /* A blank journal (only whitespace, e.g. a stray newline autosaved into

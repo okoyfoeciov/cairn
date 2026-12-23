@@ -450,20 +450,15 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   // F82: a sidebar row dropped on the journal used to paste raw vault paths
   // as text and autosave them. Tree drags carry the private MIME (see
   // tree.ts); file drops land nowhere either (the editor refuses them too).
-  editor.addEventListener('dragover', (e) => {
+  const refuseForeignDrag = (e: DragEvent): void => {
     const dt = e.dataTransfer
     if (!dt) return
     if (dt.types.includes('application/x-cairn-paths') || (dt.files && dt.files.length > 0)) {
       e.preventDefault()
     }
-  })
-  editor.addEventListener('drop', (e) => {
-    const dt = e.dataTransfer
-    if (!dt) return
-    if (dt.types.includes('application/x-cairn-paths') || (dt.files && dt.files.length > 0)) {
-      e.preventDefault()
-    }
-  })
+  }
+  editor.addEventListener('dragover', refuseForeignDrag)
+  editor.addEventListener('drop', refuseForeignDrag)
   editor.addEventListener('blur', () => {
     if (dirty) scheduleSave(0)
   });
@@ -476,15 +471,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   editor.addEventListener('mousedown', (ev) => {
     const e = ev as MouseEvent
     if (e.button !== 2) return
-    let s0 = 0
-    let e0 = 0
-    try {
-      s0 = editor.selectionStart ?? 0
-      e0 = editor.selectionEnd ?? s0
-    } catch {
-      return
-    }
-    if (e0 > s0) e.preventDefault()
+    const [from, to] = selection()
+    if (to > from) e.preventDefault()
   });
   // THE JOURNAL'S CONTEXT MENU (Copy/Paste, 2026-10-03): the same two rows
   // as the note viewer, built by the same `clipMenu` primitive so the two
@@ -498,6 +486,15 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     if (document.hidden && dirty) scheduleSave(0)
   })
 
+  /** The selected range, or `fallback` where a shim textarea has none. */
+  function selection(fallback: readonly [number, number] = [0, 0]): readonly [number, number] {
+    try {
+      return [editor.selectionStart ?? fallback[0], editor.selectionEnd ?? fallback[1]]
+    } catch {
+      return fallback
+    }
+  }
+
   /**
    * Copy is offered on a non-empty selection; Paste additionally needs an
    * editable journal (before the first load it is `readOnly`) and text on
@@ -509,15 +506,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     ev.preventDefault()
     const x = ev.clientX
     const y = ev.clientY
-    let start = 0
-    let end = 0
-    try {
-      start = editor.selectionStart ?? 0
-      end = editor.selectionEnd ?? start
-    } catch {
-      /* a shim textarea may not implement selection */
-    }
-    if (end <= start && editor.readOnly) return
+    const atOpen = selection()
+    if (atOpen[1] <= atOpen[0] && editor.readOnly) return
     void (async () => {
       let clip = ''
       try {
@@ -528,15 +518,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
         clip = ''
       }
       if (host.hidden) return
-      let s0 = start
-      let e0 = end
-      try {
-        s0 = editor.selectionStart ?? start
-        e0 = editor.selectionEnd ?? end
-      } catch {
-        /* keep the open-time range */
-      }
-      const hasSelection = e0 > s0
+      const atProbe = selection(atOpen)
+      const hasSelection = atProbe[1] > atProbe[0]
       const canPaste = !editor.readOnly && clip.length > 0
       if (!hasSelection && !canPaste) return
       const clipText = clip
@@ -545,14 +528,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
           hasSelection,
           canPaste,
           copy: () => {
-            let a = s0
-            let b = e0
-            try {
-              a = editor.selectionStart ?? s0
-              b = editor.selectionEnd ?? e0
-            } catch {
-              /* keep the open-time range */
-            }
+            const [a, b] = selection(atProbe)
             if (b <= a) return
             const text = editor.value.slice(a, b)
             // `navigator.clipboard` first, the IPC write as fallback (see
@@ -580,14 +556,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
             } catch {
               /* a shim textarea may not implement focus */
             }
-            let a = s0
-            let b = e0
-            try {
-              a = editor.selectionStart ?? s0
-              b = editor.selectionEnd ?? e0
-            } catch {
-              /* keep the open-time range */
-            }
+            const [a, b] = selection(atProbe)
             // `setRangeText` is undoable and keeps the caret; the manual
             // `input` event is what marks the buffer dirty and re-arms the
             // autosave beat, exactly as a typed keystroke would.
