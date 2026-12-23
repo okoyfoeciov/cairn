@@ -138,6 +138,13 @@ function el(tag: string, cls: string, text?: string): HTMLElement {
   return e
 }
 
+/** The §1.5 `kind` of a failed command, '' for anything else. */
+function kindOf(err: unknown): string {
+  return err !== null && typeof err === 'object' && 'kind' in err
+    ? String((err as { kind: unknown }).kind)
+    : ''
+}
+
 export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   const t = deps.transport
 
@@ -287,38 +294,41 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   /* entry load / save (the vault is the store) */
 
+  /** Put what is on disk into the page.  The caret opens at the end of a real
+   *  entry, for appending, and on the first line of a blank one: the end of a
+   *  stray newline is line 2 of an empty-looking page. */
+  function adopt(r: { text: string; mtimeMs: number; flags: number }): void {
+    editor.value = r.text
+    baseMtime = r.mtimeMs
+    flags = r.flags
+    loaded = true
+    editor.readOnly = false
+    try {
+      const end = /\S/.test(r.text) ? editor.value.length : 0
+      editor.setSelectionRange(end, end)
+    } catch {
+      /* a shim textarea may not implement selection */
+    }
+    setStatus('Saved')
+  }
+
   async function load(): Promise<void> {
     if (loaded || loading) return
     loading = true
     // F50: retired by `reset()` below — the vault switched under the read.
     const gen = generation
     try {
-      const r = await t.readNote(deps.path)
-      if (gen !== generation) return
-      editor.value = r.text
-      baseMtime = r.mtimeMs
-      flags = r.flags
-      loaded = true
-      editor.readOnly = false
-      // A blank journal (whitespace-only, e.g. a stray newline) opens on the
-      // first line: placing the caret at the end lands it past the blank, so
-      // an empty-looking page starts on line 2. A real entry still opens at
-      // the end for appending.
       try {
-        const end = /\S/.test(r.text) ? editor.value.length : 0
-        editor.setSelectionRange(end, end)
-      } catch {
-        /* a shim textarea may not implement selection */
-      }
-      setStatus('Saved')
-    } catch (err) {
-      const kind = err !== null && typeof err === 'object' && 'kind' in err
-        ? String((err as { kind: unknown }).kind)
-        : ''
-      if (kind !== 'notFound') {
-        deps.onError(err, 'open-memoir')
-        setStatus('Could not open the journal.')
+        const r = await t.readNote(deps.path)
+        if (gen === generation) adopt(r)
         return
+      } catch (err) {
+        if (gen !== generation) return
+        if (kindOf(err) !== 'notFound') {
+          deps.onError(err, 'open-memoir')
+          setStatus('Could not open the journal.')
+          return
+        }
       }
       // LAZY: a fresh vault gains no file until the tab is first selected.
       // `createNote` is exact-or-throw, so `alreadyExists` is the lost race
@@ -327,39 +337,25 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
         await t.createNote('', 'Memoir')
         if (gen !== generation) return
         deps.onFirstCreate()
-      } catch (cerr) {        const ckind = cerr !== null && typeof cerr === 'object' && 'kind' in cerr
-          ? String((cerr as { kind: unknown }).kind)
-          : ''
-        if (ckind !== 'alreadyExists') {
-          deps.onError(cerr, 'create-memoir')
+      } catch (err) {
+        if (gen !== generation) return
+        if (kindOf(err) !== 'alreadyExists') {
+          deps.onError(err, 'create-memoir')
           setStatus('Could not create the journal.')
           return
         }
       }
       try {
-        const r2 = await t.readNote(deps.path)
+        const r = await t.readNote(deps.path)
+        if (gen === generation) adopt(r)
+      } catch (err) {
         if (gen !== generation) return
-        editor.value = r2.text
-        baseMtime = r2.mtimeMs
-        flags = r2.flags
-        loaded = true
-        editor.readOnly = false
-        // Same blank rule as the first load above (this path usually holds a
-        // just-created empty file, but the alreadyExists race can hold text).
-        try {
-          const end = /\S/.test(r2.text) ? editor.value.length : 0
-          editor.setSelectionRange(end, end)
-        } catch {
-          /* a shim textarea may not implement selection */
-        }
-        setStatus('Saved')
-      } catch (err2) {
-        if (gen !== generation) return
-        deps.onError(err2, 'open-memoir')
+        deps.onError(err, 'open-memoir')
         setStatus('Could not open the journal.')
       }
     } finally {
-      loading = false
+      // A retired load must not clear the flag of the one that replaced it.
+      if (gen === generation) loading = false
     }
   }
 
@@ -381,13 +377,15 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
    */
   async function refreshIfClean(): Promise<void> {
     if (!loaded || loading || dirty || inFlight) return
+    const gen = generation
     let r: { text: string; mtimeMs: number; flags: number }
     try {
       r = await t.readNote(deps.path)
     } catch (err) {
-      deps.onError(err, 'reload-memoir')
+      if (gen === generation) deps.onError(err, 'reload-memoir')
       return
     }
+    if (gen !== generation) return
     if (dirty || inFlight) return // typed while the read was in flight
     if (r.text !== editor.value) editor.value = r.text
     baseMtime = r.mtimeMs
@@ -418,10 +416,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       deps.onError(err, 'flush-memoir')
       throw err
     } finally {
-      inFlight = false
-      if (queued) {
-        queued = false
-        scheduleSave(0)
+      if (gen === generation) {
+        inFlight = false
+        if (queued) {
+          queued = false
+          scheduleSave(0)
+        }
       }
     }
   }

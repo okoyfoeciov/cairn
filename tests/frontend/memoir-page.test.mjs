@@ -237,6 +237,132 @@ test('F50: a write that fails after reset() leaves the new session clean', async
   assert.equal(editor.value, '', 'a retired write touched the new buffer')
 })
 
+/** A promise the test settles by hand. */
+function later() {
+  let res, rej
+  const p = new Promise((a, b) => { res = a; rej = b })
+  return { p, res, rej }
+}
+const beats = async (n = 6) => { for (let i = 0; i < n; i++) await settle() }
+
+/* The same rule for every other await of the page: `reset()` retires the
+ * session, and whatever the old vault still answers is thrown away. */
+test('F50: a clean re-read that lands after reset() leaves the new journal alone', async () => {
+  const t = makeTransport({ text: 'OLD VAULT journal\n', mtimeMs: 1000 })
+  const { v, editor } = await shown(t)
+  const slow = later()
+  t.readNote = () => slow.p
+  v.externalChange()
+  v.reset()
+  t.disk.text = 'NEW VAULT journal\n'
+  t.disk.mtimeMs = 5000
+  t.readNote = async () => ({ text: t.disk.text, mtimeMs: t.disk.mtimeMs, flags: 0 })
+  v.show()
+  await beats()
+  assert.equal(editor.value, 'NEW VAULT journal\n')
+  slow.res({ text: 'OLD VAULT journal\n', mtimeMs: 1000, flags: 0 })
+  await beats()
+  assert.equal(editor.value, 'NEW VAULT journal\n', 'the old vault text replaced the new page')
+  // The base stayed the new file's too, or this save would conflict.
+  type(editor, 'mine\n')
+  await v.flush()
+  assert.equal(t.disk.text, 'NEW VAULT journal\nmine\n')
+  v.reset()
+})
+
+test('F50: a clean re-read that fails after reset() reports nothing', async () => {
+  const t = makeTransport()
+  const { v, errors } = await shown(t)
+  const slow = later()
+  t.readNote = () => slow.p
+  v.externalChange()
+  v.reset()
+  slow.rej({ kind: 'io' })
+  await beats()
+  assert.deepEqual(errors, [])
+})
+
+test('F50: a load that finds no file after reset() creates none in the new vault', async () => {
+  const t = makeTransport()
+  const slow = later()
+  const created = []
+  t.createNote = async (...a) => { created.push(a); return { path: 'Memoir.md' } }
+  t.readNote = () => slow.p
+  const { v, errors } = mount(t)
+  v.show()
+  await beats()
+  v.reset()
+  slow.rej({ kind: 'notFound' })
+  await beats()
+  assert.deepEqual(created, [], 'a retired load created a file')
+  assert.deepEqual(errors, [])
+})
+
+test('F50: a retired load does not open the door to a second load of the new session', async () => {
+  const t = makeTransport()
+  const reads = [later(), later(), later()]
+  let started = 0
+  t.readNote = () => reads[started++].p
+  const { v, editor } = mount(t)
+  v.show()
+  await beats()
+  v.reset()
+  v.show()
+  await beats()
+  assert.equal(started, 2)
+  reads[0].res({ text: 'old\n', mtimeMs: 1, flags: 0 })
+  await beats()
+  v.hide()
+  v.show()
+  await beats()
+  assert.equal(started, 2, 'a second load started while one was running')
+  // That second load is what would land over text typed after the first.
+  reads[1].res({ text: 'new\n', mtimeMs: 2, flags: 0 })
+  await beats()
+  type(editor, 'typed\n')
+  assert.equal(editor.value, 'new\ntyped\n')
+  v.reset()
+})
+
+test('F50: a write that lands after reset() neither frees nor reschedules the new session', async () => {
+  const t = makeTransport()
+  const writes = []
+  t.writeNote = (_p, text) => {
+    const w = later()
+    writes.push({ text, ...w })
+    return w.p
+  }
+  const { v, editor } = await shown(t)
+  type(editor, 'old vault\n')
+  const oldFlush = v.flush().then(() => 'resolved', () => 'rejected')
+  await beats()
+  assert.equal(writes.length, 1)
+  v.reset()
+  v.show()
+  await beats()
+  type(editor, 'new vault\n')
+  const newFlush = v.flush()
+  await beats()
+  assert.equal(writes.length, 2, 'the new session writes on its own')
+  // The new write is still running when the old one lands.
+  type(editor, 'more\n')
+  editor.dispatch('blur', {})
+  await new Promise((r) => setTimeout(r, 20))
+  writes[0].res({ mtimeMs: 9000 })
+  assert.equal(await oldFlush, 'rejected')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(writes.length, 2, 'the old write let a second write start beside the running one')
+  // The queued save is still the new session's: it goes out after its own write.
+  t.writeNote = async (_p, text) => { writes.push({ text }); return { mtimeMs: 1002 } }
+  writes[1].res({ mtimeMs: 1001 })
+  await newFlush.catch(() => {})
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(writes.length, 3)
+  assert.equal(writes[2].text, 'journal start\nnew vault\nmore\n')
+  assert.equal(v.isDirty(), false)
+  v.reset()
+})
+
 /* F48: an LLM request that never answers must not disable Check for the rest
  * of the session — every request carries a deadline, and leaving the page
  * cancels it. */
