@@ -532,7 +532,7 @@ class ZipArchive {
   private readonly buffer: ArrayBuffer
   private readonly view: DataView
   private readonly entries = new Map<string, ZipEntry>()
-  private readonly cache = new Map<string, Uint8Array>()
+  private readonly cache = new Map<string, Uint8Array<ArrayBuffer>>()
   private extracted = 0
 
   private constructor(buffer: ArrayBuffer) {
@@ -623,7 +623,7 @@ class ZipArchive {
     }
   }
 
-  async bytes(name: string): Promise<Uint8Array | null> {
+  async bytes(name: string): Promise<Uint8Array<ArrayBuffer> | null> {
     const key = canonicalPath(name)
     const hit = this.cache.get(key)
     if (hit) return hit
@@ -640,7 +640,7 @@ class ZipArchive {
       throw new EpubError('corrupt', 'An EPUB entry runs past the end of the file.')
     }
     const compressed = new Uint8Array(this.buffer, dataAt, entry.compressedSize)
-    let out: Uint8Array
+    let out: Uint8Array<ArrayBuffer>
     if (entry.method === 0) {
       out = compressed.slice()
     } else if (entry.method === 8) {
@@ -671,15 +671,11 @@ class ZipArchive {
   }
 }
 
-async function inflateRaw(data: Uint8Array, limit: number): Promise<Uint8Array> {
+async function inflateRaw(data: Uint8Array<ArrayBuffer>, limit: number): Promise<Uint8Array<ArrayBuffer>> {
   if (limit <= 0) throw new EpubError('tooLarge', 'This EPUB expands to more than 1 GiB.')
-  // A fresh buffer, not the archive view: `BlobPart` is typed over
-  // `ArrayBuffer`, and the view's offset must not be lost in the conversion.
-  const copy = new Uint8Array(data.length)
-  copy.set(data)
   let stream: ReadableStream<Uint8Array>
   try {
-    stream = new Blob([copy.buffer])
+    stream = new Blob([data])
       .stream()
       .pipeThrough(new DecompressionStream('deflate-raw'))
   } catch {
@@ -814,7 +810,7 @@ export class EpubBook {
   }
 
   /** One resource's bytes, for the reader's blob-URL cache. */
-  async resource(href: string): Promise<{ bytes: Uint8Array; mime: string } | null> {
+  async resource(href: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; mime: string } | null> {
     const bytes = await this.zip.bytes(href)
     if (!bytes) return null
     return { bytes, mime: this.mimeOf(href) }

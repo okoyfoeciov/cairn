@@ -369,9 +369,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
       if (!resource || !RASTER.test(resource.mime)) return null
       if (seq !== resourceSeq) return null
       const size = imageSize(resource.bytes)
-      const copy = new Uint8Array(resource.bytes.length)
-      copy.set(resource.bytes)
-      const url = URL.createObjectURL(new Blob([copy.buffer], { type: resource.mime }))
+      const url = URL.createObjectURL(new Blob([resource.bytes], { type: resource.mime }))
       if (seq !== resourceSeq) {
         // The book was closed while the bytes were in flight; a URL created
         // after the revoke pass would leak for the life of the renderer.
