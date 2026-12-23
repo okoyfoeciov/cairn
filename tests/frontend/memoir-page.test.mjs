@@ -17,7 +17,7 @@
  * does, so a stale-base write conflicts instead of silently succeeding.
  */
 
-import { test, before, beforeEach, describe } from 'node:test'
+import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { importBundle } from './_bundle.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
@@ -635,14 +635,17 @@ test('right mousedown keeps a live journal selection, collapses nothing else', a
 
 /* The journal's Copy/Paste menu.  Which selection it acts on is decided three
  * times: at the right click, when the clipboard probe has answered, and when a
- * row is picked.  Each reading falls back to the one before it. */
-function journalMenu({ clip = '', probe = async () => clip } = {}) {
+ * row is picked.  Each reading falls back to the one before it.
+ *
+ * `read` and `write` are the shell's two commands, `browser` is
+ * `navigator.clipboard`.  The probe asks the shell first, Copy the browser. */
+async function journalMenu({ read = async () => '', write = async (text) => { copied.push(text) }, browser, copied = [] } = {}) {
   const doc = globalThis.document
   doc.body ??= Object.assign(doc.createElement('body'), { clientWidth: 1200, clientHeight: 800 })
-  doc.removeEventListener ??= () => {}
+  doc.removeEventListener = (t, f) => { doc.listeners.set(t, (doc.listeners.get(t) ?? []).filter((x) => x !== f)) }
   globalThis.Node ??= AElement
   globalThis.HTMLElement ??= AElement
-  globalThis.Event ??= class { constructor(type) { this.type = type } }
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: browser } })
   // `openMenu` measures and places a box; `_minidom.mjs` has no layout.
   if (!('style' in AElement.prototype)) {
     Object.defineProperty(AElement.prototype, 'style', { configurable: true, get() { return (this.box ??= {}) } })
@@ -651,15 +654,15 @@ function journalMenu({ clip = '', probe = async () => clip } = {}) {
   }
   const t = makeTransport({ text: 'one two three', mtimeMs: 1000 })
   const pane = doc.createElement('div')
-  const copied = []
+  const errors = []
   const v = MO.mountMemoir(pane, {
     path: 'Memoir.md',
     transport: t,
     onDirtyChanged: () => {},
     onFirstCreate: () => {},
-    onError: (e, ctx) => { copied.push([ctx, String(e)]) },
-    readClipboardText: probe,
-    writeClipboardText: async (text) => { copied.push(text) },
+    onError: (e, ctx) => { errors.push([ctx, e.message]) },
+    readClipboardText: read,
+    writeClipboardText: write,
   })
   const editor = pane.descendants().find((e) => e.tagName === 'TEXTAREA')
   editor.setRangeText = (text, a, b) => {
@@ -681,26 +684,72 @@ function journalMenu({ clip = '', probe = async () => clip } = {}) {
     row.dispatch('click', { preventDefault() {}, stopPropagation() {} })
     await beats()
   }
-  return { v, t, editor, copied, select, rightClick, pick, labels: () => rows().map((r) => r.textContent) }
+  const done = () => { MO.closeMenu(); v.reset() }
+  v.show()
+  await beats()
+  return { v, t, editor, copied, errors, select, rightClick, pick, done, labels: () => rows().map((r) => r.textContent) }
 }
 
-test('journal menu: Copy takes the selected text, and is the only row on an empty clipboard', async () => {
-  const j = journalMenu()
-  j.v.show()
-  await beats()
+test('journal menu: Copy needs a selection, Paste needs text and an editable journal', async () => {
+  const text = async () => 'clip'
+  const none = async () => ''
+  for (const [range, read, readOnly, want] of [
+    [[0, 3], text, false, ['Copy', 'Paste']],
+    [[0, 3], none, false, ['Copy']],
+    [[2, 2], text, false, ['Paste']],
+    [[2, 2], none, false, []],
+    [[0, 3], text, true, ['Copy']],
+    [[2, 2], text, true, []],
+    [[2, 2], async () => { throw new Error('refused') }, false, []],
+  ]) {
+    const j = await journalMenu({ read })
+    j.editor.readOnly = readOnly
+    j.select(...range)
+    await j.rightClick()
+    assert.deepEqual(j.labels(), want, JSON.stringify([range, readOnly]))
+    j.done()
+  }
+})
+
+test('journal menu: without the shell the probe asks the browser, and no answer is an empty clipboard', async () => {
+  for (const [browser, want] of [[{ readText: async () => 'from the browser' }, ['Paste']], [undefined, []]]) {
+    const j = await journalMenu({ read: null, browser })
+    j.select(2, 2)
+    await j.rightClick()
+    assert.deepEqual(j.labels(), want)
+    j.done()
+  }
+})
+
+test('journal menu: Copy writes through the browser, and the shell is not asked', async () => {
+  const wrote = []
+  const j = await journalMenu({ browser: { writeText: async (t) => { wrote.push(t) } } })
   j.select(4, 7)
   await j.rightClick()
-  assert.deepEqual(j.labels(), ['Copy'])
   await j.pick('Copy')
-  assert.deepEqual(j.copied, ['two'])
-  j.v.reset()
+  assert.deepEqual([wrote, j.copied, j.errors], [['two'], [], []])
+  j.done()
+})
+
+test('journal menu: a Copy the browser refuses goes to the shell, and only its failure is reported', async () => {
+  const browser = { writeText: async () => { throw new Error('Document is not focused') } }
+  for (const [write, copied, errors] of [
+    [undefined, ['two'], []],
+    [async () => { throw new Error('too long') }, [], [['memoir-copy', 'too long']]],
+    [null, [], [['memoir-copy', 'clipboard write failed']]],
+  ]) {
+    const j = await journalMenu({ browser, write })
+    j.select(4, 7)
+    await j.rightClick()
+    await j.pick('Copy')
+    assert.deepEqual([j.copied, j.errors], [copied, errors])
+    j.done()
+  }
 })
 
 test('journal menu: a selection that moved during the clipboard probe is the one copied', async () => {
   const slow = later()
-  const j = journalMenu({ probe: () => slow.p })
-  j.v.show()
-  await beats()
+  const j = await journalMenu({ read: () => slow.p })
   j.select(0, 3)
   await j.rightClick()
   assert.deepEqual(j.labels(), [], 'nothing opens before the probe answers')
@@ -709,14 +758,12 @@ test('journal menu: a selection that moved during the clipboard probe is the one
   await beats()
   await j.pick('Copy')
   assert.deepEqual(j.copied, ['two three'])
-  j.v.reset()
+  j.done()
 })
 
 test('journal menu: text selected during the clipboard probe is offered to Copy', async () => {
   const slow = later()
-  const j = journalMenu({ probe: () => slow.p })
-  j.v.show()
-  await beats()
+  const j = await journalMenu({ read: () => slow.p })
   j.select(3, 3)
   await j.rightClick()
   j.select(4, 7)
@@ -725,36 +772,31 @@ test('journal menu: text selected during the clipboard probe is offered to Copy'
   assert.deepEqual(j.labels(), ['Copy'])
   await j.pick('Copy')
   assert.deepEqual(j.copied, ['two'])
-  j.v.reset()
+  j.done()
 })
 
 test('journal menu: Paste replaces the selection, or goes in at the caret, and is saved', async () => {
   for (const [sel, want] of [[[4, 7], 'one NEW three'], [[3, 3], 'oneNEW two three']]) {
-    const j = journalMenu({ clip: 'NEW' })
-    j.v.show()
-    await beats()
+    const j = await journalMenu({ read: async () => 'NEW' })
     j.select(...sel)
     await j.rightClick()
-    assert.deepEqual(j.labels(), sel[0] === sel[1] ? ['Paste'] : ['Copy', 'Paste'])
     await j.pick('Paste')
     assert.equal(j.editor.value, want)
     assert.deepEqual(j.editor.pasted, ['NEW', ...sel])
     assert.equal(j.v.isDirty(), true, 'a paste counts as typing')
     await j.v.flush()
     assert.equal(j.t.disk.text, want)
-    j.v.reset()
+    j.done()
   }
 })
 
 test('journal menu: a selection that can no longer be read falls back to the last one that could', async () => {
-  const j = journalMenu({ clip: 'NEW' })
+  const j = await journalMenu({ read: async () => 'NEW' })
   const deaf = () => {
     for (const k of ['selectionStart', 'selectionEnd']) {
       Object.defineProperty(j.editor, k, { get() { throw new Error('no selection here') }, configurable: true })
     }
   }
-  j.v.show()
-  await beats()
   j.select(4, 7)
   await j.rightClick()
   deaf()
@@ -768,7 +810,7 @@ test('journal menu: a selection that can no longer be read falls back to the las
   let prevented = false
   j.editor.dispatch('mousedown', { button: 2, preventDefault: () => { prevented = true } })
   assert.equal(prevented, false)
-  j.v.reset()
+  j.done()
 })
 
 /* A blank journal (only whitespace, e.g. a stray newline autosaved into
@@ -801,133 +843,4 @@ test('blank journal opens on the first line, non-blank at the end', async () => 
     )
     v.reset()
   }
-})
-
-/* The journal's context menu: which rows it offers, what they do, and where a
- * failed clipboard reports.  `navigator.clipboard` answers first; the shell's
- * commands are the probe's first choice and Copy's second. */
-describe('the journal menu', () => {
-  let clipboard
-  let rows
-  before(() => {
-    const doc = globalThis.document
-    doc.body ??= doc.createElement('body')
-    doc.body.clientWidth = 1000
-    doc.body.clientHeight = 800
-    doc.removeEventListener = (t, f) => {
-      doc.listeners.set(t, (doc.listeners.get(t) ?? []).filter((x) => x !== f))
-    }
-    globalThis.HTMLElement ??= AElement
-    // `openMenu` places itself; a plain object is all the style it needs.
-    const styles = new WeakMap()
-    Object.defineProperty(AElement.prototype, 'style', { configurable: true, get() {
-      if (!styles.has(this)) styles.set(this, {})
-      return styles.get(this)
-    } })
-    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { get clipboard() { return clipboard } } })
-    rows = () => doc.body.querySelectorAll('.ctx-item').map((r) => r.textContent)
-  })
-  beforeEach(() => { clipboard = undefined })
-
-  async function menuOver(value, [a, b], deps, readOnly = false) {
-    const t = makeTransport({ text: value, mtimeMs: 1000 })
-    const pane = globalThis.document.createElement('div')
-    const errors = []
-    const v = MO.mountMemoir(pane, {
-      path: 'Memoir.md', transport: t, onDirtyChanged() {}, onFirstCreate() {},
-      onError: (e, ctx) => { errors.push([ctx, e.message]) }, ...deps,
-    })
-    const editor = pane.descendants().find((e) => e.tagName === 'TEXTAREA')
-    globalThis.document.body.append(pane)
-    v.show()
-    await settle()
-    await settle()
-    editor.readOnly = readOnly
-    editor.selectionStart = a
-    editor.selectionEnd = b
-    editor.dispatchEvent = (e) => editor.dispatch(e.type, e)
-    editor.setRangeText = (text, from, to) => {
-      editor.value = editor.value.slice(0, from) + text + editor.value.slice(to)
-    }
-    let prevented = false
-    editor.dispatch('contextmenu', { clientX: 5, clientY: 6, preventDefault: () => { prevented = true } })
-    assert.equal(prevented, true, "the engine's own menu is always stopped")
-    await settle()
-    const pick = async (label) => {
-      const row = globalThis.document.body.querySelectorAll('.ctx-item').find((r) => r.textContent === label)
-      row.dispatch('click', { preventDefault() {}, stopPropagation() {} })
-      await settle()
-    }
-    const done = () => { MO.closeMenu(); v.reset(); pane.remove() }
-    return { v, editor, errors, pick, done }
-  }
-
-  test('Copy needs a selection, Paste needs text and an editable journal', async () => {
-    const text = { readClipboardText: async () => 'clip' }
-    const none = { readClipboardText: async () => '' }
-    for (const [range, deps, readOnly, want] of [
-      [[0, 3], text, false, ['Copy', 'Paste']],
-      [[0, 3], none, false, ['Copy']],
-      [[2, 2], text, false, ['Paste']],
-      [[2, 2], none, false, []],
-      [[0, 3], text, true, ['Copy']],
-      [[2, 2], text, true, []],
-      [[2, 2], { readClipboardText: async () => { throw new Error('refused') } }, false, []],
-    ]) {
-      const m = await menuOver('hello', range, deps, readOnly)
-      assert.deepEqual(rows(), want, JSON.stringify([range, readOnly]))
-      m.done()
-    }
-  })
-
-  test('without the shell the probe asks the browser, and a refusal is an empty clipboard', async () => {
-    clipboard = { readText: async () => 'from the browser' }
-    let m = await menuOver('hello', [2, 2], {})
-    assert.deepEqual(rows(), ['Paste'])
-    m.done()
-    clipboard = undefined
-    m = await menuOver('hello', [2, 2], {})
-    assert.deepEqual(rows(), [])
-    m.done()
-  })
-
-  test('Paste replaces the selection and marks the journal unsaved', async () => {
-    const m = await menuOver('hello', [0, 4], { readClipboardText: async () => 'J' })
-    await m.pick('Paste')
-    assert.equal(m.editor.value, 'Jo')
-    assert.equal(m.v.isDirty(), true)
-    m.done()
-  })
-
-  test('Copy writes through the browser, and the shell is not asked', async () => {
-    const wrote = []
-    clipboard = { writeText: async (t) => { wrote.push(t) } }
-    const m = await menuOver('hello', [1, 3], {
-      readClipboardText: async () => '', writeClipboardText: async (t) => { wrote.push('ipc ' + t) },
-    })
-    await m.pick('Copy')
-    assert.deepEqual(wrote, ['el'])
-    assert.deepEqual(m.errors, [])
-    m.done()
-  })
-
-  test('a refused Copy goes to the shell, and only its failure is reported', async () => {
-    const wrote = []
-    clipboard = { writeText: async () => { throw new Error('Document is not focused') } }
-    const readClipboardText = async () => ''
-    let m = await menuOver('hello', [1, 3], { readClipboardText, writeClipboardText: async (t) => { wrote.push(t) } })
-    await m.pick('Copy')
-    assert.deepEqual([wrote, m.errors], [['el'], []])
-    m.done()
-
-    m = await menuOver('hello', [1, 3], { readClipboardText, writeClipboardText: async () => { throw new Error('too long') } })
-    await m.pick('Copy')
-    assert.deepEqual(m.errors, [['memoir-copy', 'too long']])
-    m.done()
-
-    m = await menuOver('hello', [1, 3], { readClipboardText })
-    await m.pick('Copy')
-    assert.deepEqual(m.errors, [['memoir-copy', 'clipboard write failed']])
-    m.done()
-  })
 })
