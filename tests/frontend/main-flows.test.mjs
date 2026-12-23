@@ -1024,6 +1024,51 @@ test('a refused EPUB import shows the reason, whatever the kind of the error', a
   }
 })
 
+/* ═══ a new file is opened in the vault it was made in, or not at all ══════ */
+
+test('a vault switch while a note, a secret file or a book is being made opens nothing in the new vault', async () => {
+  for (const what of ['newNote', 'newSecret', 'importEpub']) {
+    const made = { path: what === 'importEpub' ? 'New.epub' : 'New.md' }
+    for (const wait of ['make', 'refresh', null]) {
+      let land
+      const held = (value) => new Promise((r) => { land = () => r(value) })
+      let making = false
+      let release
+      const make = () => (wait === 'make' ? held(made) : Promise.resolve(made))
+      const { calls, got, apply, reader } = await bootPreview({
+        './ipc:createNote': make,
+        './ipc:importEpub': make,
+        './ipc:treeSnapshot': () => (making && wait === 'refresh' ? held('tree') : Promise.resolve('tree')),
+        './editor:fillEmptyNote': () => true,
+        './menu:emptySpaceMenu': (a) => a[0],
+        'tree:beginCreate': () => ({}),
+        './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return new Proxy({}, { get: () => () => undefined }) },
+      })
+      await apply(vaultInfo())
+      got.treeHost.onContextMenu({ clientX: 1, clientY: 1 }, null, false)
+      const opened = () => calls.countOf('openNote') + reader.log.filter((x) => x.startsWith('open ')).length
+      await quietly(async () => {
+        making = true
+        calls.argsOf('emptySpaceMenu')[0][0][what]()
+        // The secret file takes its name from the tree's row first.
+        if (what === 'newSecret') void calls.argsOf('beginCreate')[0][1].onCommit('New.md')
+        await drain()
+        if (wait !== null) {
+          assert.equal(opened(), 0, `fixture: ${what} did not wait for the ${wait}`)
+          making = false
+          await release('switch')
+          await apply(vaultInfo({ root: '/tmp/B', name: 'B' }))
+          land()
+          await drain()
+        }
+      })
+      assert.equal(opened(), wait === null ? 1 : 0, `${what}, switched during: ${wait}`)
+      assert.equal(calls.countOf('fillEmptyNote'), wait === null && what === 'newSecret' ? 1 : 0,
+        `${what}, switched during: ${wait}: the template went into a note of the new vault`)
+    }
+  }
+})
+
 /* ═══ a delete still running — what is on screen when it lands is asked again ═ */
 
 /** `X.md` is open and its delete is confirmed and still running: `land(err)`

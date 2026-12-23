@@ -7,8 +7,10 @@
  * WHAT A USER CAN DO TO ONE ENTRY OF THE VAULT, from its row, its menu or a
  * shortcut.  Each flow is an ORDER of calls into the tree, the note tab, the
  * editor and the core, and nothing is kept here between two of them.  The vault
- * and the open note can change during any `await`: rename, move and delete ask
- * again after it, and never act on what was true before.
+ * and the open note can change during any `await`: a flow asks again after it,
+ * before it opens, deletes or re-keys anything.  NOT covered: a drop of several
+ * rows.  `moveFlow` asks for each row anew, so after a switch the rows still
+ * waiting are looked for in the new vault.
  */
 
 import { forgetBookmarks, rekeyBookmarks } from './bookmarks'
@@ -96,8 +98,8 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
     try {
       const r = await importEpub(parent)
       if (r === null) return
-      if (!here()) return
       await refreshTree()
+      if (!here()) return
       // The folder may have been collapsed; an import should be visible even
       // though the reader takes the pane.  `revealPath` expands ancestors only.
       tree().revealPath(r.path)
@@ -123,11 +125,13 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
   function newNoteIn(parent: string): void {
     if (isLost()) return
     void (async () => {
+      const here = stillIn()
       try {
         // `null` asks the backend for its own unique default, so two rapid
         // invocations cannot collide on one name.
         const r = await createNote(parent, undefined)
         await refreshTree()
+        if (!here()) return
         await openNoteAt(r.path)
         focusInlineTitle()
       } catch (err) {
@@ -218,10 +222,13 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * surface.
    */
   async function createSecretNote(parent: string, name?: string): Promise<void> {
+    const here = stillIn()
     // `name: undefined` asks the backend for its own unique default, so two
     // rapid invocations cannot collide on one name.
     const r = await createNote(parent, name)
     await refreshTree()
+    // The template must not go into a note of the same name in another vault.
+    if (!here()) return
     if (!await openNoteAt(r.path)) return
     if (fillEmptyNote(SECRET_TEMPLATE)) {
       // The first refresh happened while the file was still empty, so it cached
