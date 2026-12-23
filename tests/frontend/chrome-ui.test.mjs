@@ -564,6 +564,7 @@ test('§9 E4 / §0.12 E14 — every glyph in icons.ts has a host, and no glyph i
   // src/preview.ts is the SIXTH (E112): a ZIP listing's encrypted entry carries
   // `dataset['icon'] = 'lock'` (form three), the glyph `New secret file` uses.
   const hosts = [indexHtml, read('src/menu.ts'), chromeTs, read('src/main.ts'),
+                 read('src/entry-flows.ts'), read('src/note-tab.ts'),
                  read('src/vaultbar.ts'), read('src/tabstrip.ts'),
                  read('src/search.ts'), read('src/properties.ts'),
                  read('src/tree.ts'), read('src/preview.ts')].join('\n')
@@ -2050,13 +2051,13 @@ test('§5.11 — the probe measures the tab, so it needs an open note', () => {
 
 test('§0.12 E14 — Copy absolute path writes the clipboard INSIDE the click, and the row menus are wired to it', () => {
   // vault-restore.test.mjs runs it: the text, both failure shapes, no IPC.
-  const mainTs = read('src/main.ts')
+  const flows = read('src/entry-flows.ts')
 
-  // 1. IT MUST NOT BE ASYNC.  WebKit gates the async clipboard on transient
+  // 1. IT MUST NOT BE ASYNC.  The engine gates the async clipboard on transient
   //    activation; anything awaited before `writeText` consumes it and the
   //    promise rejects with NotAllowedError for no visible reason.  menu.ts's
   //    `activate()` calls `onSelect()` synchronously precisely so this holds.
-  assert.equal(/async function copyAbsolutePath/.test(mainTs), false,
+  assert.equal(functionSource(flows, 'copyAbsolutePath', 'entry-flows.ts').startsWith('async '), false,
     'copyAbsolutePath is async: the click activation is gone by the time writeText runs')
   assert.match(read('src/menu.ts'), /closeMenu\(\)\n\s*a\.onSelect\(\)/)
 
@@ -2065,7 +2066,7 @@ test('§0.12 E14 — Copy absolute path writes the clipboard INSIDE the click, a
   //    as the subject.  `absolutePath(root, '')` is the vault root itself, so
   //    the empty-space row copies the vault path.  The exact call is asserted
   //    rather than the word `copyPath`, which also appears on the row wiring.
-  const rowMenu = functionSource(mainTs, 'rowMenu', 'main.ts')
+  const rowMenu = functionSource(flows, 'rowMenu', 'entry-flows.ts')
   assert.match(rowMenu, /copyPath: \(\) => copyAbsolutePath\(''\)/,
     'empty space no longer copies the vault root')
   assert.match(rowMenu, /copyPath: \(\) => copyAbsolutePath\(path\)/)
@@ -2073,6 +2074,7 @@ test('§0.12 E14 — Copy absolute path writes the clipboard INSIDE the click, a
 
   // 3. …and §1.3 command 20 is NOT orphaned by that: the delete-failure dialog
   //    is now its only caller, which is the sentence §1.3 had to be amended to.
+  const mainTs = read('src/main.ts')
   assert.match(mainTs, /label: 'Show in Finder'/)
   assert.match(mainTs, /await revealInOs\(path\)/)
 })

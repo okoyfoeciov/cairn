@@ -714,7 +714,7 @@ destination is not a silent edit, so it is recorded here.
 
 ### UI-12 · `Copy absolute path` uses `navigator.clipboard`, where command 23 `copy_text` exists for exactly that failure
 
-`main.ts`'s `copyAbsolutePath` calls `navigator.clipboard.writeText` straight from the click. The
+`entry-flows.ts`'s `copyAbsolutePath` calls `navigator.clipboard.writeText` straight from the click. The
 TOTP work measured that this path FAILS in this app's own harness runs — *"Document is not focused"* —
 and added §1.3 command 23 (`copy_text`, shell-implemented in the main process) for it; the totp and
 secrets rows use the command, and this row does not. On a window that never took focus the copy

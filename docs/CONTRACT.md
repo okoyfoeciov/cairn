@@ -353,7 +353,7 @@ coverage and NO caller.
 `fileRowMenu` takes `FileActions` — the shared `EntryActions` (`rename`, `copyPath`, `remove`) plus
 the file-only `copyContent` — and nothing else, so a file menu has nowhere to put a create row
 (§0.16 E18). `New secret file` (a Cairn-only `cairn-type: secrets` note) is a later addition, and so
-is `Import EPUB` (§0.55 E108). `main.ts`'s `rowMenu` gives `fileRowMenu` to a note (`*.md`) only;
+is `Import EPUB` (§0.55 E108). `entry-flows.ts`'s `rowMenu` gives `fileRowMenu` to a note (`*.md`) only;
 a book or an attachment gets `bookRowMenu`, which is `entryRows` alone (§0.59 E112).
 `Copy absolute path` is in every menu; on empty space its subject is the vault root, `''` (user
 ruling, 2026-10-23, restoring the row removed on 2026-09-14).
@@ -4908,6 +4908,7 @@ src/state.ts             02  the frontend's state.json mirror
 src/session.ts           01  which vault is open and whether it is lost; only main.ts writes it
 src/bookmarks.ts         01  the open vault's book positions, by path (E108)
 src/note-tab.ts          01  which document is open, and every switch between the editor, the reader, the preview and Memoir
+src/entry-flows.ts       01  what a user can do to one entry of the vault, and the row menu that offers it
 src/icons.ts             --  the inline SVG literals; the ONE innerHTML-adjacent sink (§6.1)
 src/styles/tokens.css    01  the only declaration site (§5.1)
 src/styles/tree.css      01  declares the grouped .tree-scroller/.search-scroller rule; search.css consumes it

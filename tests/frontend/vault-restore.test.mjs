@@ -101,7 +101,7 @@ async function bootMain(extraReturns = {}) {
   return {
     calls,
     bootCalls,
-    // `treeHost.onContextMenu` is main.ts's real `rowMenu`.
+    // `treeHost.onContextMenu` is the real `rowMenu` of entry-flows.ts.
     treeHost: got.treeHost,
     apply: async (info) => {
       got.applyVault(info)
@@ -161,14 +161,14 @@ test('§7.3 case 16 / E14 — watching:true CLEARS it, and a rescan is the path 
 
 /* ---- §0.12 E14 — Copy absolute path, driven for real -------------------- */
 
-/** main.ts's `rowMenu`, as handed to `createTree` in `boot()` — the real closure. */
+/** entry-flows.ts's `rowMenu`, as handed to `createTree` in `boot()` — the real closure. */
 function rowMenuOf(treeHost) {
   assert.ok(treeHost, 'createTree was never called')
   assert.equal(typeof treeHost.onContextMenu, 'function', 'the tree got no context-menu host')
   return treeHost.onContextMenu
 }
 
-/** The action object main.ts passed to `fileRowMenu`/`folderRowMenu`/`emptySpaceMenu`. */
+/** The action object `rowMenu` passed to `fileRowMenu`/`folderRowMenu`/`emptySpaceMenu`. */
 function actionsFrom(calls, name) {
   const args = calls.argsOf(name)
   assert.equal(args.length, 1, `${name} was not called exactly once`)
@@ -265,13 +265,13 @@ test('Copy file content copies the FILE NAME and body, and reads without claimin
     'the clipboard did not receive the file name, a blank line, then the body')
 })
 
-test('§0.16 E18 — main.ts hands a FILE only its entry actions, a FOLDER all seven', async () => {
+test('§0.16 E18 — the row menu hands a FILE only its entry actions, a FOLDER all seven', async () => {
   const { calls, treeHost, apply } = await bootMain()
   await apply(vaultInfo())
   const rowMenu = rowMenuOf(treeHost)
 
   // A FILE. `newNote`/`newFolder` must not merely be absent from the RENDERED
-  // menu — main.ts must not build them at all, or a later reader reinstating the
+  // menu — `rowMenu` must not build them at all, or a later reader reinstating the
   // rows in menu.ts would silently light them up again. `copyContent` is the
   // file-only addition (user feature, 2026-11-15).
   calls.clear()
@@ -296,8 +296,8 @@ test('§0.16 E18 — main.ts hands a FILE only its entry actions, a FOLDER all s
   // — that reaches `promptForName`, which builds real DOM this harness has
   // already torn down. Scoped to `rowMenu`'s own body so it cannot be satisfied
   // by an unrelated `newNoteIn` elsewhere in the file.
-  const main = read('src/main.ts')
-  const body = functionSource(main, 'rowMenu', 'main.ts')
+  const flows = read('src/entry-flows.ts')
+  const body = functionSource(flows, 'rowMenu', 'entry-flows.ts')
   assert.match(body, /newNote: \(\) => newNoteIn\(path\)/,
     'a create on a folder row must land INSIDE it, not in its parent')
   assert.match(body, /newFolder: \(\) => newFolderIn\(path\)/)
@@ -309,11 +309,10 @@ test('§0.16 E18 — main.ts hands a FILE only its entry actions, a FOLDER all s
   // it is not used, so a bare substring test would fail on its own explanation.
   assert.equal(/newNoteIn\(parentOf\(|newFolderIn\(parentOf\(/.test(body), false,
     'rowMenu is back to creating a SIBLING — that was the ambiguity E18 removed')
-  // THE DECLARATION, not the word — main.ts names `destinationFor` twice in
-  // comments explaining why it is gone. This is the second assertion in this
-  // test that a bare substring match got wrong for the same reason, which is
-  // the standing hazard of source scans: they read prose as code.
-  assert.equal(/function destinationFor/.test(main), false,
+  // THE DECLARATION, not the word: a scan reads prose as code, and a comment may
+  // name the helper to say why there is none.  In neither file: main.ts picks the
+  // folder for Mod-N itself.
+  assert.equal(/function destinationFor/.test(flows + read('src/main.ts')), false,
     'destinationFor is back; its isDir branch died with the file menu\'s creates')
 
   // The empty-space menu omits rename/delete rather than disabling them, and
@@ -352,19 +351,18 @@ test('E112 — an attachment row gets the book\'s menu: Rename, Copy absolute pa
 })
 
 test('New secret file names through the inline row, with the dialog fallback', async () => {
-  // main.ts `newSecretIn`, read at the source: the name comes from the
+  // entry-flows.ts `newSecretIn`, read at the source: the name comes from the
   // tree's inline row editor (E22 parity — neither create gesture prompts),
   // not from a dialog and not from a second rename path in the viewer.
   // Scoped to `newSecretIn`'s own body so it cannot be satisfied by
   // `newFolderIn` next door — the standing hazard of source scans, named in
   // the E18 test above.
-  const main = read('src/main.ts')
-  const body = functionSource(main, 'newSecretIn', 'main.ts')
-  assert.match(body, /tree\.beginCreate\(parent,/, 'the secret create reserves no inline row')
+  const body = functionSource(read('src/entry-flows.ts'), 'newSecretIn', 'entry-flows.ts')
+  assert.match(body, /tree\(\)\.beginCreate\(parent,/, 'the secret create reserves no inline row')
   assert.match(body, /suffix: '\.md'/, 'the field would commit without the extension')
   assert.match(body, /promptForName\(\{/, 'no fallback when no row can host the editor')
-  assert.match(body, /await createSecretNote\(parent, name\)/,
-    'the commit does not reach the shared second half')
+  assert.equal(body.match(/await createSecretNote\(parent, name\)/g)?.length, 2,
+    'the commit of the row, or of the dialog, does not reach the shared second half')
 })
 
 test('New secret file refreshes after the template write, so the row turns blue now', async () => {
@@ -373,9 +371,7 @@ test('New secret file refreshes after the template write, so the row turns blue 
   // in that same second did not move the secret cache's key.  The row only
   // turned blue after a later refresh or a restart.  The writer must ask again
   // AFTER the flush; the Rust half invalidates the cached verdict.
-  const main = read('src/main.ts')
-  const start = main.indexOf('async function createSecretNote(')
-  const body = main.slice(start, main.indexOf('\n}\n', start))
+  const body = functionSource(read('src/entry-flows.ts'), 'createSecretNote', 'entry-flows.ts')
   const flush = body.indexOf("await editorFlush('manual')")
   const refresh = body.indexOf('await refreshTree()', flush)
   assert.ok(flush >= 0, 'the template is never flushed')

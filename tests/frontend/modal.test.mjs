@@ -202,10 +202,8 @@ test('§1.6.1 [N1] — Escape can never destroy anything: it picks the default, 
   // both of them the default is the safe button.  Read out of the source,
   // because a future edit that made `delete` the default would satisfy every
   // behavioural row above and still be a data-loss bug.
-  const editorTs = read('src/editor.ts')
-  const mainTs = read('src/main.ts')
-  const tabTs = read('src/tabstrip.ts')
-  for (const [name, src] of [['editor.ts', editorTs], ['main.ts', mainTs], ['tabstrip.ts', tabTs]]) {
+  const files = ['editor.ts', 'main.ts', 'entry-flows.ts', 'tabstrip.ts'].map((name) => [name, read('src/' + name)])
+  for (const [name, src] of files) {
     for (const m of src.matchAll(/defaultId:\s*'([a-z]+)'/g)) {
       assert.ok(
         ['cancel', 'keep'].includes(m[1]),
@@ -215,7 +213,7 @@ test('§1.6.1 [N1] — Escape can never destroy anything: it picks the default, 
   }
   // And every destructive button carries the flag that renders it in
   // --text-error, so it can never look like the default.
-  for (const [name, src] of [['editor.ts', editorTs], ['main.ts', mainTs], ['tabstrip.ts', tabTs]]) {
+  for (const [name, src] of files) {
     for (const m of src.matchAll(/\{\s*id:\s*'(delete|discard|quit)'[^}]*\}/g)) {
       assert.match(m[0], /destructive:\s*true/, `${name}: ${m[1]} is not marked destructive`)
     }
@@ -724,7 +722,7 @@ test('§7.3 case 3 — the guard is the ONLY caller of the unsaved-changes promp
 
   // And no module may draw its own dialog: `modal.ts` is the only file that
   // builds one (§1.6.1, §6.4).
-  for (const f of ['main.ts', 'note-tab.ts', 'name-prompt.ts', 'tabstrip.ts', 'editor.ts', 'chrome.ts', 'tree.ts', 'search.ts', 'vaultbar.ts']) {
+  for (const f of ['main.ts', 'note-tab.ts', 'entry-flows.ts', 'name-prompt.ts', 'tabstrip.ts', 'editor.ts', 'chrome.ts', 'tree.ts', 'search.ts', 'vaultbar.ts']) {
     const text = read('src/' + f)
     assert.equal(
       /aria-modal/.test(text), false,
