@@ -36,11 +36,11 @@ const ADDON = join(HERE, 'cairn.node')
 /** Must match `napi/src/lib.rs`'s `CAIRN_VAULT_ERROR`. */
 const VAULT_ERROR = 'cairn.VaultError:'
 
-/** `CAIRN_CORE=ts` picks the TypeScript core, `rust` the addon. Both have the
- *  same methods, so everything above this line works with either. */
+/** The TypeScript core, or the Rust addon for `CAIRN_CORE=rust`. Both have the same
+ *  methods, so everything above this line works with either. */
 export function loadAddon() {
   const require = createRequire(import.meta.url)
-  if (process.env.CAIRN_CORE === 'ts') return require('./core/client.mjs')
+  if (process.env.CAIRN_CORE !== 'rust') return require('./core/client.mjs')
   if (!existsSync(ADDON)) {
     throw new Error(
       'cairn: ' + ADDON + ' is missing. Run `node electron-shell/build-native.mjs` (npm run electron:native).'
