@@ -79,27 +79,15 @@
   position: relative;
   width: var(--tab-w);                   /* [M] sx 431..630 = 200px            */
   flex: 0 0 var(--tab-w);
-  /* §0.6 E8 — 34px, inset 6px from the strip's top, NOT the full 39 it used to
-     be.  `.tab-strip` is `align-items: flex-end` and 39px tall (the strip's
-     CONTENT box), so flex-end puts the tab's bottom on 39 and the -1px margin
-     bleeds it to 40 — over the strip's own rule, which is how tab and pane read
-     as one surface with no line between them.  Obsidian's `margin: 6px -5px -1px`
-     (app.css:6661) is the same three numbers. */
   /* THE TAB IS ANCHORED FROM THE TOP, AND ITS HEIGHT IS DERIVED — §0.26.2.
-     It was `height: var(--tab-h)` against the strip's `align-items: flex-end`,
-     i.e. anchored from the BOTTOM, and that is exact only while the strip's
-     content height is an integer.  It is not at a fractional scale: Chromium
-     snaps `.titlebar`'s 1px `border-bottom` to 0.8 CSS px at dpr 1.25, so the
-     strip's content box is 39.2 and a bottom-anchored 33px tab starts at 7.2
-     instead of 7.  Obsidian never sees that, because it lays its tab out from
-     the TOP — `.workspace-tab-header-container-inner { margin: 6px …; padding:
-     1px 15px 0 }` puts the header at 6 + 1 = 7 whatever the border does — and
-     lets the height fall out of the container, which is why its tab measures
-     33.2 here and 33 at dpr 1.
-     `align-self: stretch` + `margin-top` reproduces both numbers at every
-     scale: top = --tab-top exactly, height = strip content − 7 + 1.  The 1px
-     of bleed over the strip's own rule is unchanged and is still what makes
-     tab and pane read as one surface. */
+     Do not give it a height and `flex-end`: that is exact only while the strip's
+     content height is an integer, and at dpr 1.25 Chromium snaps `.titlebar`'s
+     1px `border-bottom` to 0.8 CSS px, so a bottom-anchored 33px tab starts at
+     7.2 instead of 7.  [S] Obsidian lays its tab out from the top too, at 6 + 1:
+     `.workspace-tab-header-container-inner { margin: 6px -5px -1px; padding: 1px
+     15px 0 }` (app.css:6661).  `align-self: stretch` + `margin-top` gives top =
+     --tab-top and height = strip content − 7 + 1 at every scale.  The -1px bleeds
+     the tab over the strip's own rule, so tab and pane read as one surface. */
   align-self: stretch;
   margin-top: var(--tab-top);
   margin-bottom: -1px;
@@ -441,25 +429,9 @@
 }
 
 /* ---- 3. §0.12 E14 — THERE IS NO NAV TOOLBAR -----------------------------
- * The five-slot 40px band that stood here (New note, New folder, Sort, Refresh,
- * Collapse all) is DELETED at the user's request, and §5.9 is STRUCK with it —
- * its measured centres 141/173/205/237/269, the 156px group box [127,283), the
- * `padding-left: calc((var(--sidebar-w) - 156px) / 2 - 1px)` origin E9 derived,
- * and the `.is-lit` opacity rule that was the watcher-degraded signal.
- *
- * DELETING THE ELEMENT WAS SUFFICIENT AND NO OTHER RULE MOVED.  `.sidebar` is a
- * `flex-direction: column` and `.tree-scroller` is its only `flex: 1 1 auto`
- * child, so the 40px is redistributed to the scroller automatically and
- * `.vault-bar`'s `flex: 0 0 var(--vaultbar-h)` still pins its bottom.  The band
- * is now content y 40..914, height 875 (was 40..920 / 881 before the vault bar
- * went to its real 43px; and 80..920 / 841 before §0.6 E8 —
- * moved it 1px and §3.3's prose had not caught up; E14 fixes both).
- *
- * E9'S 158px FLOOR WENT WITH IT.  `--sidebar-w` could not fall below 158 or the
- * nav origin expression turned negative; nothing else in this file has that
- * property, so `SIDEBAR_MIN` (180, chrome.ts) now stands on `EDITOR_MIN` alone.
- * Do not reintroduce a toolbar without reintroducing that floor.
- */
+ * The tree scroller starts directly under the strip and takes the rest of the
+ * column by `flex: 1 1 auto`.  Do not add a toolbar without checking that it fits
+ * the narrowest sidebar: `SIDEBAR_MIN` (chrome.ts) was not chosen for one. */
 
 /* ---- 4. the §3.3 truncation banners (X9) --------------------------------
  * SIBLINGS of the tree scroller inside .sidebar, NEVER children of it — so a
@@ -926,9 +898,7 @@
 }
 
 /* The shared small text button: §7.3 case 8's [ Re-open ] and [ Switch vault… ]
- * and §7.3 case 16's [ Refresh ].  It used to say "§7.5's first-run button is
- * deliberately larger and keeps its own rule"; that button is deleted (§0.44
- * E89) and this is the only text button in the chrome now. */
+ * and §7.3 case 16's [ Refresh ]. */
 .chrome-btn {
   font: inherit;
   font-size: var(--fs-ui-smaller);
