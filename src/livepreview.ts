@@ -2325,21 +2325,13 @@ export function listPrefix(text: string): string | null {
 }
 
 class HangingIndent {
-  /** line number -> the px offset last written, so an unchanged line is not
-   *  re-written on every scroll. Obsidian keeps the same cache for the same
-   *  reason (`indentCache`). */
-  private readonly cache = new Map<number, number>()
-
   constructor(view: EditorView) { this.schedule(view) }
 
   update(u: ViewUpdate): void {
     // `geometryChanged` is the one that is easy to leave out and the one that
     // matters most: a sidebar drag re-wraps every line without touching the
     // document, and a stale indent would then be measured against the old width.
-    if (u.docChanged || u.viewportChanged || u.geometryChanged) {
-      if (u.docChanged) this.cache.clear()
-      this.schedule(u.view)
-    }
+    if (u.docChanged || u.viewportChanged || u.geometryChanged) this.schedule(u.view)
   }
 
   private schedule(view: EditorView): void {
@@ -2394,14 +2386,6 @@ class HangingIndent {
         k = Math.floor(Math.abs(back.right - left))
       }
       if (!k) continue
-      if (this.cache.get(line.number) === k) {
-        // Unchanged — but the reset above has already cleared the style, so it
-        // still has to be written back. The cache saves the MEASUREMENT, not
-        // the write.
-        out.set(el, k)
-        continue
-      }
-      this.cache.set(line.number, k)
       out.set(el, k)
     }
     return out
