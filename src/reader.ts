@@ -45,6 +45,17 @@ import {
   type PassageMeta,
   type PickWord,
 } from './bookpick'
+import {
+  BLOCK_FLOW,
+  blankOut,
+  chapterText,
+  runIndex,
+  spanOf,
+  type ChapterText,
+  type TextPoint,
+  type TextRun,
+  type TextSpan,
+} from './booktext'
 import type { ExplainHooks, ExplainPanel, MountExplain } from './explain-types'
 import { RASTER, imagePaths, renderChapters, type BookImages, type LoadedImage } from './reader-render'
 
@@ -64,12 +75,6 @@ export interface ReaderDeps {
   /** Test seam for the two layout questions a pick asks; defaults to the
    *  engine's own.  The minidom tests have no layout. */
   probe?: ReaderProbe
-}
-
-/** A position inside one of the book's text nodes. */
-export interface TextPoint {
-  node: Text
-  offset: number
 }
 
 export interface PickRect {
@@ -158,15 +163,6 @@ const HEADING_TAG = /^H[1-6]$/i
 /** comart's cap: a longer "heading" is a styled paragraph, not a title. */
 const MAX_HEADING = 300
 
-/** Block-level elements for the paint run builder.  Text inside the same block
- *  is one continuous inline run even if spans split it. */
-const BLOCK_FLOW = new Set([
-  'address', 'article', 'aside', 'blockquote', 'dd', 'div', 'dl', 'dt',
-  'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-  'header', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table',
-  'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul',
-])
-
 type Place = Pick<EpubBookmark, 'chapter' | 'offset' | 'progress'>
 const TOP: Place = { chapter: 0, offset: 0, progress: 0 }
 
@@ -239,7 +235,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   /** Flattened searchable text, `\n\n` between chapters; offsets are global. */
   let bookText = ''
   let chapterStarts: number[] = []
-  let chapterTexts: { text: string; runs: TextRun[] }[] = []
+  let chapterTexts: ChapterText[] = []
   let paintKey = ''
   let paintGroups: { from: number; marks: HTMLElement[] }[] = []
   let currentMark: HTMLElement | null = null
@@ -260,9 +256,9 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   let drag: Drag | null = null
   /** This click sequence (detail 1, 2, 3…) has already asked. */
   let seqPicked = false
-  let shown: PickSpan | null = null
-  let staged: PickSpan | null = null
-  let hover: PickSpan | null = null
+  let shown: TextSpan | null = null
+  let staged: TextSpan | null = null
+  let hover: TextSpan | null = null
   /** The element that carries the pointer cursor while a word is hovered. */
   let cursorEl: Element | null = null
   /** `over` is the element the pointer is over, the one whose cursor shows. */
@@ -517,79 +513,6 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     }
   }
 
-  interface TextRun {
-    node: Text
-    /** Offset of this run's first normalized character in the chapter text. */
-    start: number
-    end: number
-    /** normalized-local index -> raw index in `node.data`. */
-    map: number[]
-  }
-
-  /** Normalize a section exactly the way the reader will search it: collapse
-   *  whitespace, insert a non-searchable separator at block boundaries and
-   *  `<br>`, and keep a map from every normalized character back to its text
-   *  node offset.  The chapter string and the paint ranges are the same bytes. */
-  function chapterText(section: HTMLElement): { text: string; runs: TextRun[] } {
-    let text = ''
-    const runs: TextRun[] = []
-    const sep = (): void => {
-      if (text.length > 0 && !text.endsWith('\n')) text += '\n'
-    }
-    const add = (node: Text): void => {
-      const raw = node.data
-      if (raw === '') return
-      let norm = ''
-      const map: number[] = []
-      let i = 0
-      while (i < raw.length) {
-        if (/\s/.test(raw[i]!)) {
-          const at = i
-          while (i < raw.length && /\s/.test(raw[i]!)) i++
-          norm += ' '
-          map.push(at)
-        } else {
-          norm += raw[i]
-          map.push(i)
-          i++
-        }
-      }
-      if (norm === '') return
-      const at = text.length
-      text += norm
-      runs.push({ node, start: at, end: text.length, map })
-    }
-    const walk = (node: Node): void => {
-      for (const child of Array.from(node.childNodes)) {
-        if (child.nodeType === 3) add(child as Text)
-        else if (child.nodeType === 1) {
-          const el = child as Element
-          const tag = el.tagName.toLowerCase()
-          if (tag === 'br') {
-            sep()
-            continue
-          }
-          const block = BLOCK_FLOW.has(tag)
-          if (block) sep()
-          walk(el)
-          if (block) sep()
-        }
-      }
-    }
-    walk(section)
-    let lead = 0
-    while (lead < text.length && text[lead] === '\n') lead++
-    if (lead > 0) {
-      text = text.slice(lead)
-      for (const run of runs) {
-        run.start -= lead
-        run.end -= lead
-      }
-    }
-    while (text.endsWith('\n')) text = text.slice(0, -1)
-    return { text, runs }
-  }
-
   /** Wrap one occurrence, one segment per text node.  Segments are processed
    *  right-to-left so earlier offsets stay valid as nodes split. */
   function wrapOccurrence(
@@ -757,20 +680,15 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
 
   /* ── click-to-explain (§0.56 E109) ────────────────────────────────────── */
 
-  interface PickSpan {
-    start: TextPoint
-    end: TextPoint
-  }
-
   /** A pickable word under the pointer, in its block's own text. */
   interface Hit {
     block: HTMLElement
     section: HTMLElement
-    ct: { text: string; runs: TextRun[] }
+    ct: ChapterText
     /** `ct.text` with actionable links blanked: the words a pick may take. */
     text: string
     word: PickWord
-    span: PickSpan
+    span: TextSpan
   }
 
   interface Drag {
@@ -789,7 +707,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     fire: boolean
   }
 
-  function paintHighlight(name: string, span: PickSpan | null): void {
+  function paintHighlight(name: string, span: TextSpan | null): void {
     if (typeof CSS === 'undefined' || !CSS.highlights) return
     let range: Range | null = null
     if (span && typeof Highlight === 'function' && typeof doc.createRange === 'function') {
@@ -805,7 +723,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     else CSS.highlights.delete(name)
   }
 
-  function sameSpan(a: PickSpan | null, b: PickSpan | null): boolean {
+  function sameSpan(a: TextSpan | null, b: TextSpan | null): boolean {
     if (a === null || b === null) return a === b
     return (
       a.start.node === b.start.node &&
@@ -820,7 +738,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
    *  the whole book, and a wheel notch changes the hover as it starts and ends.
    *  In the ±2px slop outside the block the pointer is over an ancestor (a
    *  chapter's padding, a list's indent), and the class goes there instead. */
-  function setHover(hit: { span: PickSpan; block: HTMLElement } | null, over: Element | null = null): void {
+  function setHover(hit: { span: TextSpan; block: HTMLElement } | null, over: Element | null = null): void {
     let carrier: Element | null = hit?.block ?? null
     if (hit && over && over !== content && content.contains(over) && !hit.block.contains(over)) carrier = over
     if (carrier !== cursorEl) {
@@ -857,38 +775,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     return section
   }
 
-  /** `ct.text` with every character inside a `selector` element made a space.
-   *  Same length, so the runs' offsets still hold. */
-  function blankOut(ct: { text: string; runs: TextRun[] }, selector: string): string {
-    let out = ''
-    let at = 0
-    for (const run of ct.runs) {
-      if (!run.node.parentElement?.closest(selector)) continue
-      out += ct.text.slice(at, run.start) + ' '.repeat(run.end - run.start)
-      at = run.end
-    }
-    return out + ct.text.slice(at)
-  }
-
-  /** Normalized offset of raw offset `raw` in `run`: the last character that
-   *  starts at or before it. */
-  function runIndex(run: TextRun, raw: number): number {
-    let k = 0
-    while (k + 1 < run.map.length && run.map[k + 1]! <= raw) k++
-    return run.start + k
-  }
-
-  /** The DOM endpoints of `[from, to)` in a chapterText string. */
-  function spanOf(runs: TextRun[], from: number, to: number): PickSpan | null {
-    const a = runs.find((r) => r.start <= from && from < r.end)
-    const b = runs.find((r) => r.start < to && to <= r.end)
-    const start = a?.map[from - a.start]
-    const last = b?.map[to - 1 - b.start]
-    if (!a || !b || start === undefined || last === undefined) return null
-    return { start: { node: a.node, offset: start }, end: { node: b.node, offset: last + 1 } }
-  }
-
-  function covers(span: PickSpan, x: number, y: number): boolean {
+  function covers(span: TextSpan, x: number, y: number): boolean {
     let rects: ArrayLike<PickRect>
     try {
       rects = probe.rectsOf(span.start, span.end)
@@ -1162,7 +1049,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
 
   /** The passage for a pick, from its chapter walked FRESH: find's marks split
    *  and re-join text nodes, so the cached search index can hold dead nodes. */
-  function passageFor(d: Drag, span: PickSpan, from: number, to: number): string {
+  function passageFor(d: Drag, span: TextSpan, from: number, to: number): string {
     const ct = chapterText(d.section)
     const a = ct.runs.find((r) => r.node === span.start.node)
     const b = ct.runs.find((r) => r.node === span.end.node)

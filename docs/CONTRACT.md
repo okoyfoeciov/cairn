@@ -2161,7 +2161,8 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   the controller (layout, staging, gestures, audio, grip), and one half's thread, I/O and badge
   lookups are `src/explain-thread.ts` (03); `src/explain-render.ts` (03, comart's renderer as DOM
   building: no HTML string, and model text only as Text nodes, §6.1); `src/bookpick.ts` (03, pure:
-  the word, the sentences, the passage); `src/reader.ts` (03, picking and the close rules; it
+  the word, the sentences, the passage); `src/booktext.ts` (03, the book's text and its offsets,
+  shared with find); `src/reader.ts` (03, picking and the close rules; it
   imports the panel's types only); `src/main.ts` (01, binds `mountExplain` to the base, the height
   and `open_external`); `src/styles/explain.css` and `src/styles/fonts/Lora{,-Italic}[wght].ttf`
   (03); `core/src/prefs.rs` (02, `explain_h`); `src/state.ts`, `src/ipc.d.ts` and `src/globals.d.ts`
@@ -4897,6 +4898,7 @@ src/draft.ts             03  E117: sends the unsaved text to main, spaced by wha
 src/epub.ts              02  the EPUB container, OPF/spine/TOC and image headers
 src/reader.ts            03  the EPUB reader surface: open and close, position, find, and the word pick (E109)
 src/reader-render.ts     03  the EPUB reader's sanitising renderer: the allow-list, ids and pictures
+src/booktext.ts          03  a rendered chapter as one string and the way back to the DOM; read by find and the word pick
 src/find.ts              03  the find bar, shared by the note viewer and the reader
 src/preview.ts           03  E112's preview of an attachment: kind, sniff, banners, ZIP listing, release
 src/bookpick.ts          03  E109's word, sentences and passage — pure, no DOM

@@ -4,7 +4,7 @@
  *
  * Pure string functions behind the reader's word pick: what a word is, which
  * word an index falls in, and the passage sent to ai-service with it.  They run
- * over the reader's normalized text (`chapterText()` in reader.ts: whitespace
+ * over the reader's normalized text (`chapterText()` in booktext.ts: whitespace
  * collapsed per text node, `\n` at block boundaries), so every offset maps
  * straight back to a DOM range through its runs.  No DOM here.
  *
