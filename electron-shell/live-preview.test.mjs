@@ -34,17 +34,9 @@
  */
 
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import process from 'node:process'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { BIN, SKIP } from './cdp-drive.mjs'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = dirname(HERE)
+import { SKIP } from './cdp-drive.mjs'
+import { runProbe } from './run-probe.mjs'
 
 /**
  * One note carrying one of everything the scanner emits, so a widget that never
@@ -117,68 +109,20 @@ const NOTE = [
   '',
 ].join('\n')
 
-function runProbe() {
-  return new Promise((resolve, reject) => {
-    const work = mkdtempSync(join(tmpdir(), 'cairn-lp-'))
-    const cleanup = () => {
-      try { rmSync(work, { recursive: true, force: true }) } catch {}
-    }
-    const vault = join(work, 'vault')
-    mkdirSync(join(vault, 'Notes'), { recursive: true })
-    writeFileSync(join(vault, 'Notes', 'sink.md'), NOTE)
-    writeFileSync(join(vault, 'root.md'), 'root file\n')
-
-    const child = spawn(BIN, [join(HERE, 'app-main.mjs')], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        CAIRN_HEADLESS: '1',
-        CAIRN_LP_PROBE: '1',
-        /* The editing phases read `view.state.doc` through `window.__CM_VIEW__`,
-           which `CAIRN_LP_PROBE` itself now installs (preload.cjs). Asking for
-           it with `CAIRN_PIXELTEST=1` instead does NOT work: that also starts
-           the geometry probe, whose report ends the run before this one gets a
-           turn. */
-        CAIRN_VAULT: vault,
-        CAIRN_PIXELTEST_EXPANDED: 'Notes',
-        CAIRN_PIXELTEST_NOTE: 'Notes/sink.md',
-        // Hermetic, for spike-M D1's reason: a test that boots the app must not
-        // rewrite the vault, recents or geometry of the person running it.
-        CAIRN_STATE_DIR: join(work, 'state'),
-        CAIRN_ELECTRON_GEOM: '1200x800',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
-    let out = ''
-    let err = ''
-    child.stdout.on('data', (d) => { out += d })
-    child.stderr.on('data', (d) => { err += d })
-
-    const kill = setTimeout(() => {
-      child.kill('SIGKILL')
-      cleanup()
-      reject(new Error('probe timed out after 90s\nstdout:\n' + out + '\nstderr:\n' + err))
-    }, 90_000)
-
-    child.on('error', (e) => { clearTimeout(kill); cleanup(); reject(e) })
-    child.on('exit', () => {
-      clearTimeout(kill)
-      const line = out.split('\n').find((l) => l.startsWith('LP_PROBE '))
-      if (!line) {
-        cleanup()
-        reject(new Error('no LP_PROBE line\nstdout:\n' + out + '\nstderr:\n' + err))
-        return
-      }
-      const result = JSON.parse(line.slice('LP_PROBE '.length))
-      cleanup()
-      resolve(result)
-    })
-  })
-}
-
 let cached = null
-const probeOnce = async () => (cached ??= await runProbe())
+const probeOnce = async () => (cached ??= await runProbe({
+  tag: 'LP_PROBE',
+  env: {
+    /* The editing phases read `view.state.doc` through `window.__CM_VIEW__`,
+       which `CAIRN_LP_PROBE` itself installs (preload.cjs). Asking for it with
+       `CAIRN_PIXELTEST=1` instead does NOT work: that also starts the geometry
+       probe, whose report ends the run before this one gets a turn. */
+    CAIRN_LP_PROBE: '1',
+    CAIRN_PIXELTEST_EXPANDED: 'Notes',
+    CAIRN_PIXELTEST_NOTE: 'Notes/sink.md',
+  },
+  files: { 'Notes/sink.md': NOTE, 'root.md': 'root file\n' },
+}))
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * §0.38 E85 — THE LINK CLICK, in its own probe because the last of the three
@@ -199,53 +143,20 @@ const LINK_NOTE = [
   '',
 ].join('\n')
 
-function runLinkProbe() {
-  return new Promise((resolve, reject) => {
-    const work = mkdtempSync(join(tmpdir(), 'cairn-link-'))
-    const cleanup = () => {
-      try { rmSync(work, { recursive: true, force: true }) } catch {}
-    }
-    const vault = join(work, 'vault')
-    mkdirSync(join(vault, 'Notes'), { recursive: true })
-    writeFileSync(join(vault, 'Notes', 'links.md'), LINK_NOTE)
-    // The wikilink's destination, and the ONLY note whose body says so.
-    writeFileSync(join(vault, 'Notes', 'target note.md'), 'ARRIVED AT THE TARGET NOTE\n')
-
-    const child = spawn(BIN, [join(HERE, 'app-main.mjs')], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        CAIRN_HEADLESS: '1',
-        CAIRN_LINK_PROBE: '1',
-        CAIRN_VAULT: vault,
-        CAIRN_PIXELTEST_EXPANDED: 'Notes',
-        CAIRN_PIXELTEST_NOTE: 'Notes/links.md',
-        CAIRN_STATE_DIR: join(work, 'state'),
-        CAIRN_ELECTRON_GEOM: '1200x800',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let out = '', err = ''
-    child.stdout.on('data', (d) => { out += d })
-    child.stderr.on('data', (d) => { err += d })
-    const kill = setTimeout(() => {
-      child.kill('SIGKILL')
-      cleanup()
-      reject(new Error('link probe timed out\nstdout:\n' + out + '\nstderr:\n' + err))
-    }, 90_000)
-    child.on('error', (e) => { clearTimeout(kill); cleanup(); reject(e) })
-    child.on('exit', () => {
-      clearTimeout(kill)
-      const line = out.split('\n').find((l) => l.startsWith('LINK_PROBE '))
-      if (!line) { cleanup(); reject(new Error('no LINK_PROBE line\nstdout:\n' + out + '\nstderr:\n' + err)); return }
-      const result = JSON.parse(line.slice('LINK_PROBE '.length))
-      cleanup()
-      resolve(result)
-    })
-  })
-}
 let linkCached = null
-const linkProbeOnce = async () => (linkCached ??= await runLinkProbe())
+const linkProbeOnce = async () => (linkCached ??= await runProbe({
+  tag: 'LINK_PROBE',
+  env: {
+    CAIRN_LINK_PROBE: '1',
+    CAIRN_PIXELTEST_EXPANDED: 'Notes',
+    CAIRN_PIXELTEST_NOTE: 'Notes/links.md',
+  },
+  files: {
+    'Notes/links.md': LINK_NOTE,
+    // The wikilink's destination, and the ONLY note whose body says so.
+    'Notes/target note.md': 'ARRIVED AT THE TARGET NOTE\n',
+  },
+}))
 
 test('§0.38 E85: a plain click on a BARE url does nothing, as in Obsidian', { skip: SKIP }, async () => {
   const c = (await linkProbeOnce()).clicks
