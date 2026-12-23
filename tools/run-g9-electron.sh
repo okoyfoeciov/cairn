@@ -1,33 +1,17 @@
 #!/usr/bin/env bash
-# run-g9-electron.sh — take a real gate G9 verdict ON THE ELECTRON SHELL.
+# run-g9-electron.sh -- take a real gate G9 verdict.
 #
-# WHY THIS EXISTS, SEPARATELY FROM run-g9.sh.
-# `run-g9.sh` drives the Tauri/WebKitGTK binary, and on WebKitGTK gate G9 CANNOT
-# go green: the engine floors the USED line box to an integer, so a 31.0656px
-# title box measures 31 and EPS is 0.02.  That is not a Cairn defect and no
-# retune fixes it — it is the engine, and the engine is being replaced.
-# See CONTRACT §0.19 and docs/PENDING-USER-ACTIONS.md item 1.
+# The probe is tools/verify-geometry.js.  chrome.ts runs it on the first rAF after
+# nc://vault-opened; the app prints its report as one JSON line and exits 0 iff `ok`.
 #
-# On Chromium the floor does not happen, so this is the runner that can actually
-# reach a verdict.  It is the SAME probe (tools/verify-geometry.js), the SAME
-# frontend path (chrome.ts's runGeometryProbe on the first rAF after
-# nc://vault-opened, into ipc.ts's emitGeometryReport), and the SAME contract:
-# one JSON line to stdout, exit 0 iff `ok`.
+# THE FIXTURE'S OPEN FOLDERS AND NOTE ARE SET AFTER THE VAULT OPENS, through
+# CAIRN_PIXELTEST_EXPANDED / _NOTE and command 17, and not in a state file: the
+# expanded list is keyed by the vault, and there is no vault before that.  Eleven
+# checks live on tree rows at depth 1..3.  A collapsed vault SKIPs them, and a
+# SKIP fails the run.
 #
-# WHAT DIFFERS FROM run-g9.sh, and it is not cosmetic:
-#   This shell opens the vault EXPLICITLY from $CAIRN_VAULT rather than letting
-#   the startup path restore it from state.json, so a seeded state file — which
-#   is how run-g9.sh gets its expanded[] list — has nothing to read it at the
-#   moment it is needed.  The fixture is seeded through CAIRN_PIXELTEST_EXPANDED
-#   / _NOTE and command 17 instead, AFTER the open: `save_ui_state` keys
-#   `expanded` by vault root and there is no root to key it to before then.
-#   Eleven G9 checks live on tree rows at depth 1..3; a collapsed vault SKIPs
-#   them, and a SKIP fails the run.
-#
-#   §8.2 step 5 made that seed WRITE A REAL FILE — `prefs.rs` is in the process
-#   now, where the deleted JS backend kept UI state in memory — so app-main.mjs
-#   gives a --pixeltest run a fresh temp state.json.  A gate run must not
-#   rewrite the expansion set of the person running it (spike-M D1).
+# State goes to a fresh temp file, which app-main.mjs makes for a pixeltest run: a
+# gate must not change what the person who runs it has open.
 #
 #   ./tools/run-g9-electron.sh          real G9: a 1920x964 window for ~20s, gate=TRUE
 #   ./tools/run-g9-electron.sh --small  plumbing check only: 1000x700, gate=FALSE,
@@ -38,14 +22,8 @@ cd "$(dirname "$0")/.."
 command -v node >/dev/null || { echo "node not found" >&2; exit 2; }
 [ -x node_modules/.bin/electron ] || { echo "no electron; run: npm ci" >&2; exit 2; }
 
-# BOTH ARTEFACTS ARE BUILT HERE, not by Electron.  Skipping either is how you
-# measure yesterday's code with today's probe and believe the result — which is
-# exactly what a stale `core/target/release/cairn` did on 2026-09-08,
-# reproducing a two-day-old failure to the digit.
-#
-# The addon first: §8.2 step 5 put the real Rust core behind this shell and
-# `app-main.mjs` refuses to start without `electron-shell/cairn.node`.  ~30 s
-# from cold, ~0 warm.
+# BOTH ARE BUILT HERE.  Without that you measure yesterday's code with today's
+# probe, and believe the result.
 echo "== building the vault core =="
 node electron-shell/build-core.mjs
 
@@ -54,16 +32,15 @@ node electron-shell/build-app.mjs
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/cairn-g9e-XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
-# Electron writes NSS/profile noise to stderr.  `2>&1` used to interleave it
-# into the 45 KB report line, truncating the JSON at an arbitrary byte and
-# failing the parser while the gate itself had run.  Keep the streams apart;
+# Electron writes NSS/profile noise to stderr.  Mixed into stdout it lands inside
+# the 45 KB report line, and the JSON does not parse.  Keep the streams apart;
 # stderr is still shown after the verdict.
 OUTLOG="$WORK/electron-stdout.log"
 ERRLOG="$WORK/electron-stderr.log"
 V="$WORK/vault"; mkdir -p "$V"
 V=$(cd "$V" && pwd -P)
 
-# §5.11's fixture, byte-identical to run-g9.sh's: a folder at depth 0 expanded,
+# §5.11's fixture: a folder at depth 0 expanded,
 # a folder AND a file at depth 1, a folder at depth 2, a file at depth 3.  The
 # note opened must NOT begin with a heading — §5.4.2 renders the inline title
 # AND a leading H1, which would move every row the title rows assert.
@@ -136,9 +113,6 @@ print()
 for x in r.get("results", []):
     st = x.get("status")
     if st == "FAIL":
-        # The probe's field is `check` (verify-geometry.js:1025-1038). Both
-        # printers read `name`, which the report has never carried, so every
-        # FAIL line has printed an empty middle field since these were written.
         print("    [FAIL] %s | %s | expect %r got %r"
               % (x.get("row", "?"), x.get("check", ""), x.get("expect"), x.get("got")))
     elif st == "SKIP":
