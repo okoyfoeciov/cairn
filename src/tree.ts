@@ -25,25 +25,18 @@
  *   (d) hold a budget of <= 2 ms per scroll event at the 50,000-node cap.
  *
  * ── WHY THIS MODULE TAKES ITS COLLABORATORS AS A `TreeHost` ──────────────────
- * The obvious shape is a module-level singleton importing `ipc.ts` (02),
- * `editor.ts` (03) and `state.ts` (04).  It is the wrong shape here for two
- * reasons, and only one of them is scheduling.
- *   1. Those modules are `TODO(impl)` stubs today.  Importing a named export
- *      that does not exist is a typecheck failure, so a singleton would make
- *      this file uncompilable until three other owners land — and §6.4 forbids
- *      me from touching any of them.
- *   2. More durably: the tree's dependencies are all EFFECTS (open a note,
- *      persist a patch, freeze on vault-lost).  Taking them as a record makes
- *      the whole virtualiser testable in a DOM shim with no IPC, which is where
- *      §5.12.6(d)'s <= 2 ms budget is asserted.
- * `main.ts` (owner 01) wires it; see the REPORTED WIRING note at the foot.
+ * The obvious shape is a module-level singleton importing `ipc.ts`, `editor.ts`
+ * and `state.ts`.  But the tree's dependencies are all EFFECTS (open a note,
+ * persist a patch, freeze on vault-lost), and taking them as a record makes the
+ * whole virtualiser testable in a DOM shim with no IPC, which is where
+ * §5.12.6(d)'s <= 2 ms budget is asserted.  `main.ts` wires it.
  *
  * Rows are `.tr` / `.tr.d` / `.tr.d.o` (+ `.a` active, `.c` cursor), absolutely
  * positioned inside `.sz`, and each carries its depth TWICE: `style="--d:3"` for
  * the CSS and `data-d="3"` so tools/verify-geometry.js and any DOM test can
- * assert on it without parsing inline styles.  `.tr.d` is applied when
- * `isDir(i) && subtree[i] > 0` — AN EMPTY FOLDER DRAWS NO CHEVRON (M61).  No
- * transition on the chevron (M59); that is tree.css's business, not this file's.
+ * assert on it without parsing inline styles.  `.tr.d` is every folder, an empty
+ * one included: Obsidian draws a chevron on both.  The chevron turns with a
+ * transition only on the row `armChevron()` arms.
  */
 
 import { chevron, paintIcons } from './icons'
@@ -216,9 +209,7 @@ interface FoldAnim {
  * cursor, `is-being-dragged-over`). Both are painted, not toggled, because
  * the rows are pooled and a direct classList write would be overwritten by
  * the next paint — exactly why ACTIVE/CURSOR/SEL ride the table too.
- *
- * SECRET is the eighth bit and rides for the same reason: a secret file's
- * row draws `is-secret`, resolved from paths in `restore()` and read here. */
+ */
 const CHEV = 1
 const OPEN = 2
 const ACTIVE = 4
@@ -226,9 +217,7 @@ const CURSOR = 8
 const SEL = 16
 const DRAG = 32
 const DROP = 64
-/* The secret row's mark (user feature, 2026-09-16): the eighth bit, painted
- * like every other row state because the rows are pooled and a direct
- * classList write would be overwritten by the next paint. */
+/* The secret row's mark, resolved from the rels of `setSecrets()`. */
 const SECRET = 128
 /* §0.55 E108: an EPUB row's own ink, distinct from a secret note's ice-blue.
  * Read from the blob's kind bit at paint time — no path set, no restore pass. */
@@ -252,10 +241,11 @@ for (let m = 0; m < 1024; m++) {
 }
 
 /**
- * A pooled row.  The four `__` fields are last-written caches — they are what
- * make a steady-state scroll frame one `textContent` write and two style writes
- * in total, and `__n` doubles as the hit-test result so no `data-*` read and no
- * `dataset` allocation is ever needed (spec-04 §5.4, §6.1).
+ * A pooled row.  The `__` fields are last-written caches, and the two text nodes
+ * the paint writes through.  They are what make a steady-state scroll frame one
+ * text write and two style writes in total, and `__n` doubles as the hit-test
+ * result so no `data-*` read and no `dataset` allocation is ever needed
+ * (spec-04 §5.4, §6.1).
  */
 interface PoolRow extends HTMLDivElement {
   __n: number
@@ -278,7 +268,7 @@ interface PoolRow extends HTMLDivElement {
   __g: Text
 }
 
-/** What the tree asks of the rest of the app.  Every member is optional. */
+/** What the tree asks of the rest of the app.  Only `scroller` is required. */
 export interface TreeHost {
   /** `.tree-scroller` — the scroller itself, `tabindex="0" role="tree"`. */
   scroller: HTMLElement
@@ -322,13 +312,15 @@ export interface TreeHost {
   isFrozen?(): boolean
 }
 
-/** The subset of `UiPatch` (§1.5) this module produces. */
+/** What the rest of the app can ask of the tree. */
 export interface TreeController {
   /** §3.5: full rebuild, always, no deltas.  Adopt -> restore -> flatten -> paint. */
   applySnapshot(buffer: ArrayBuffer): void
   /** The live blob, or null before the first snapshot. */
   blob(): TreeBlob | null
-  /** Seed the path-keyed expansion set from `state.json` (§3.4, §7.6). */
+  /** Seed the path-keyed expansion set from `state.json` (§3.4, §7.6).  Call it
+   *  BEFORE the first snapshot, which then applies the set in the same pass that
+   *  resolves the cursor instead of flattening twice. */
   setExpanded(paths: readonly string[]): void
   /** The expansion set, capped at EXPANDED_CAP — what goes into `UiPatch.expanded`.
    *  Insertion-ordered, not sorted: §7.6 specifies a cap and silent truncation
@@ -358,7 +350,8 @@ export interface TreeController {
    * Returns the visible row index, or -1 if the path is not in this blob.
    */
   revealPath(path: string): number
-  /** Restore `scrollTop` from `state.json`, clamped to the current content. */
+  /** Restore `scrollTop` from `state.json`, clamped to the current content — so
+   *  call it AFTER the first snapshot, when there is a height to clamp to. */
   setScrollTop(top: number): void
   /** §7.6: fire the pending 1,000 ms expansion/scrollTop persists NOW, through
    *  `onExpandedChanged`/`onScrollTopChanged`.  A vault switch and a quit call
@@ -369,11 +362,7 @@ export interface TreeController {
 
   /* ── §5.4.2 / §7.3 cases 4 and 11: THE INLINE ROW EDITOR ────────────────
    * The entry being created or renamed is edited IN THE TREE ROW ITSELF, which
-   * is what §5.4.2 describes and what Obsidian does.  Before this seam existed
-   * `TreeController` handed out no host element, so `main.ts` (owner 01) had to
-   * fall back to a small centred dialog and said so in a REPORTED DEVIATION
-   * comment — the primitive `inline-edit.ts` exports for exactly this
-   * (`openInlineRow(host, opts)`) had nowhere to be mounted.
+   * is what §5.4.2 describes and what Obsidian does.
    *
    * Rows are absolutely positioned inside `.sz` and their depth/indent model is
    * §5.2's, owned by this file; the character filter, the 200 ms `.bad` flash
@@ -721,7 +710,7 @@ export function createTree(host: TreeHost): TreeController {
   /**
    * Drop every pooled row's last-written cache.
    *
-   * `paint()`'s four `__` guards are keyed on the NODE INDEX, and a node index
+   * `paint()`'s `__` guards are keyed on the NODE INDEX, and a node index
    * only identifies a name, a depth and a state WITHIN ONE BLOB.  Across a
    * snapshot they identify nothing: rename `b.md` to `bb.md` in a name-sorted
    * vault of `a`, `b`, `c` and the renamed note is still node 1, so `__n === n`
@@ -1250,9 +1239,9 @@ export function createTree(host: TreeHost): TreeController {
    * `animate` DEFAULTS TO FALSE, so every existing caller keeps the instant
    * behaviour it was written against — `reserveRowHost()` opens a collapsed
    * folder to put a create row inside it, and animating that would delay the
-   * field the user is about to type into.  The two deliberate toggles (a click
-   * on the row, and the keyboard's Right/Left) come through `toggle()`, which
-   * opts in.
+   * field the user is about to type into.  The two deliberate toggles, a click
+   * on the row and Enter, come through `toggle()`, which opts in.  The
+   * keyboard's Right and Left call this directly, without the animation.
    */
   function setOpen(i: number, open: boolean, animate = false): void {
     if (!blob || (blob.kind[i]! & 1) === 0) return
@@ -1397,9 +1386,8 @@ export function createTree(host: TreeHost): TreeController {
    * it is the reason this is not two lines of CSS: `.tr` elements are POOLED, so
    * a blanket transition on the chevron would animate every recycled row during
    * a scroll and spin arrows all over the sidebar.  The duration travels as a
-   * custom property because the chevron is a `::before`, and a pseudo-element
-   * has no inline style of its own — it can only inherit one from the element
-   * it belongs to.
+   * custom property on the ROW, which its chevron, an inline `<svg>` child,
+   * inherits.
    *
    * Armed BEFORE the first `paint()`, because that paint is what flips `.o` and
    * a transition only runs when the duration is already non-zero as the
@@ -1419,7 +1407,7 @@ export function createTree(host: TreeHost): TreeController {
     chevRow = null
   }
 
-  /** A deliberate toggle — a click on the row, or the keyboard. Animates. */
+  /** A deliberate toggle — a click on the row, or Enter. Animates. */
   function toggle(i: number): void {
     setOpen(i, (ui[i]! & 1) === 0, true)
   }
@@ -1800,8 +1788,7 @@ export function createTree(host: TreeHost): TreeController {
     if (host.isFrozen?.()) return // §7.3 case 8: frozen — cursor only
     if ((blob.kind[n]! & 1) !== 0) {
       // The chevron is deliberately NOT a separate hit target: the whole folder
-      // row toggles, which is what lets the chevron be a pseudo-element and the
-      // row be one node.
+      // row toggles.
       //
       // A folder click selects nothing but DOES move the anchor there —
       // measured live: click P, shift-click Misc selects P..Misc.
@@ -2252,23 +2239,10 @@ export function createTree(host: TreeHost): TreeController {
   }
 
   /**
-   * §7.2 / §0.13 E15 — THE ROW MENU, and the one line that makes it visible.
+   * §7.2 / §0.13 E15 — THE ROW MENU.  `preventDefault()` keeps the engine's own
+   * menu from opening beside ours.
    *
-   * `ev.preventDefault()` IS LOAD-BEARING AND IT WAS MISSING.  Without it the
-   * ENGINE opens its own menu as well as ours, and on Linux that is fatal rather
-   * than merely ugly: WebKitGTK's menu is a real GTK popup window, taking it
-   * blurs the webview, and menu.ts closes on `window.blur` — so ours is built,
-   * mounted and torn down again inside one event, and the user sees Back /
-   * Forward / Stop / Reload / Inspect Element and nothing else.  MEASURED on the
-   * Debian machine; the tree's own menu had never once been reachable there.
-   *
-   * It looked fine on macOS only because WKWebView shows nothing for a
-   * right-click on non-editable, non-link content, so the missing call had no
-   * observable effect — which is why the end-to-end launch that verified this
-   * app never caught it.  A platform difference hiding a missing line, not a
-   * platform bug.
-   *
-   * The two EARLY RETURNS above are deliberate and are not the same as each
+   * The two EARLY RETURNS below are deliberate and are not the same as each
    * other: `inEdit` lets the inline rename field keep the engine's own
    * cut/copy/paste menu, which this app does not reimplement; the frozen branch
    * suppresses BOTH menus, because §7.3 case 8 forbids acting on a vault that is
@@ -2714,42 +2688,3 @@ export function createTree(host: TreeHost): TreeController {
     },
   }
 }
-
-/* ═══════════════════════════════════════════════════════════════════════════
- * REPORTED WIRING — NOT A TODO IN THIS FILE, A REPORT ABOUT ANOTHER OWNER'S
- * ═══════════════════════════════════════════════════════════════════════════
- *
- * `src/index.html` already ships the boxes this module needs, at line 132:
- *
- *     <div class="tree-scroller" tabindex="0" role="tree" aria-label="Vault">
- *       <div class="sz"></div>
- *     </div>
- *
- * but `src/main.ts` (owner 01) imports only `./chrome`, `./ipc` and `./bench`.
- * `createTree` is therefore NEVER CALLED and this module is not in the bundle —
- * `npm run build` reports the same `js 19179 B` with and without it.  THE TREE
- * SHIPS DEAD until owner 01 adds roughly this to the boot sequence:
- *
- *     const tree = createTree({
- *       scroller: document.querySelector('.tree-scroller')!,
- *       openNote:            (p) => editor.openNote(p),
- *       onExpandedChanged:   (expanded) => state.patch({ expanded }),
- *       onScrollTopChanged:  (scrollTop) => state.patch({ scrollTop }),
- *       onCursorMoved:       () => {},
- *       onActiveVanished:    (p) => editor.markDetached(p),
- *       onContextMenu:       (ev, path, isDir) => menu.openTree(ev, path, isDir),
- *       onRenameRequest:     (path, isDir) => inlineEdit.rename(path, isDir),
- *       onDeleteRequest:     (path, isDir) => menu.confirmDelete(path, isDir),
- *       onEscape:            () => editor.focus(),
- *       isFrozen:            () => chrome.vaultLost(),
- *     })
- *     tree.setExpanded(ui.expanded)          // BEFORE the first snapshot
- *     tree.applySnapshot(await tree_snapshot())
- *     tree.setScrollTop(ui.scrollTop)        // AFTER it — it clamps to content
- *     on('nc://tree-changed', async () => tree.applySnapshot(await tree_snapshot()))
- *
- * The ORDER of those four lines is the load-bearing part.  `setExpanded` before
- * the snapshot means `restore()` applies the persisted set in the same pass that
- * resolves the cursor, instead of flattening twice; `setScrollTop` after it is
- * what lets the clamp see a real content height rather than 0.
- */

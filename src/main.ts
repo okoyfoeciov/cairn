@@ -15,7 +15,7 @@
  * FOUR ORDERING FACTS THAT ARE LOAD-BEARING AND LOOK ARBITRARY:
  *
  *   1. `tree.setExpanded(...)` runs BEFORE the first snapshot and
- *      `tree.setScrollTop(...)` AFTER it (tree.ts's REPORTED WIRING note).
+ *      `tree.setScrollTop(...)` AFTER it (see both in `TreeController`).
  *      Before, because `restore()` then applies the persisted set in the same
  *      pass that resolves the cursor instead of flattening twice; after,
  *      because the clamp needs a real content height rather than 0.
@@ -1584,7 +1584,7 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   search.setVaultNoteCount(info.nNotes)
   if (switched) search.reset(info.nNotes)
 
-  // The tree, in tree.ts's REPORTED WIRING order.
+  // The tree: `setExpanded`, the snapshot, then `setScrollTop`.
   //
   // §7.6.1 (errata 3, Z2) — THE READ PATH, and both halves of it are here.
   // `info.expanded` and `info.scrollTop` are the persisted per-vault view state
