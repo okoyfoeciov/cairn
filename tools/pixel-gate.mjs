@@ -141,6 +141,40 @@ ${'> '.repeat(70)}a prefix longer than a row ${W40}
 The end.
 `
 
+/** A letter with so many accents that it reaches far into the lines above and
+ *  below.  Which of two lines is painted over the other shows only there. */
+const TALL = 'tall x' + '\u0301\u0323'.repeat(9) + 'g '
+const REACHING = `A first line.
+${TALL}plain
+==marked ${TALL}river== and \`code ${TALL}\` and **bold ${TALL}**
+plain ${TALL}
+> quote ${TALL}river
+> > deeper ${TALL}
+plain ${TALL}river
+- item ${TALL}
+- [ ] task ${TALL}river
+1. number ${TALL}
+# Heading ${TALL}
+plain ${TALL}
+
+\`\`\`js
+const river = 1 ${TALL}
+const river = 2 ${TALL}
+\u2502 \u2502 \u251c\u2500\u2500 ${TALL}
+\`\`\`
+${TALL}river
+![pasted image](data:image/png;base64,${PNG_1.toString('base64')}) ${TALL}
+${TALL}river
+
+\`\`\`totp
+# Example
+${SEED}
+\`\`\`
+${TALL}
+---
+${TALL}river
+`
+
 /** The caret blinks; nothing else on screen moves by itself.  And the tick of a
  *  done task is a page of its own at scale 1: a font first used while that page
  *  is laid out keeps its metrics (KNOWN-ISSUES LP-11), so lines move by a pixel
@@ -153,6 +187,7 @@ const FILES = {
   'Note.md': NOTE,
   'Lists.md': LISTS,
   'Edges.md': EDGES,
+  'Reaching.md': REACHING,
   'Second note.md': 'The river again.\nAnd once more, the river.\n',
   'Memoir.md': 'Today I walked along the river.\n',
   'Codes.md': `Codes.\n\n\`\`\`totp\n# Example\n${SEED}\n# On call\n# comment: the shared phone\n${SEED}\n# Broken\n!!!not-base32!!!\n\`\`\`\n\nThe end.\n`,
@@ -414,13 +449,16 @@ const SCENES = [
     await d.caret('outside any list', 0)
     for (let i = 0; i < 8; i++) await app.key('ArrowRight', 39)
   }],
-  ['edges-typed', async (d) => {
+  ['edges-typed', async (d, app) => {
     await d.caret('behind a quote', 12)
     await d.text('typed ')
     await d.caret('- item', 6)
-    // Letter by letter, so the item has its indent before the word is too long.
-    for (let i = 0; i < 18; i++) await d.text('zzzzzzzz')
-    await d.text(' ' + W40)
+    // The item has its indent before the word is too long.  A frame after each
+    // piece, as after a key: how many pieces share one is luck otherwise.
+    for (const piece of [...Array(18).fill('zzzzzzzz'), ' ' + W40]) {
+      await d.text(piece)
+      await app.frames()
+    }
   }],
   ['edges-undone', async (d) => d.chord('z', 90, MOD)],
   ['edges-spaces-gone', async (d, app) => {
@@ -454,6 +492,26 @@ const SCENES = [
     await d.dragSidebar(640)
   }],
   ['edges-middle', async (d) => d.dragSidebar(412)],
+  ['reaching', async (d) => {
+    await d.clickRow('Reaching')
+    await d.waitFor('the tall letters', `document.querySelectorAll('.cm-line .nc-img').length === 1 && !!document.querySelector('.nc-totp-row')`)
+  }],
+  ['reaching-find', async (d) => {
+    await d.caret('A first line.', 0)
+    await d.chord('f', 70, MOD)
+    await d.waitFor('the find bar', `!!document.querySelector('.find-bar:not([hidden]) .find-input')`)
+    await d.text('river')
+    await d.waitFor('matches', `/\\d/.test(document.querySelector('.find-bar:not([hidden]) .find-count').textContent)`)
+  }],
+  ['reaching-selected', async (d, app) => {
+    await d.esc()
+    await app.evaluate(`(V().focus(), V().dispatch({ selection: { anchor: 0, head: V().state.doc.length } }), 1)`)
+    await app.evaluate(SCROLL(0))
+  }],
+  ['reaching-caret', async (d, app) => {
+    await d.caret('const river = 2', 5)
+    await app.evaluate(SCROLL(0))
+  }],
   ['secret-note', async (d) => {
     await d.clickRow('Keys')
     await d.waitFor('the secret view', `document.querySelectorAll('.is-secret .nc-secrets-row').length === 3`)
