@@ -24,7 +24,7 @@ import { launch, SKIP, sleep } from './cdp-drive.mjs'
 
 const MOD_SHIFT = (process.platform === 'darwin' ? 4 : 2) | 8
 const PASSWORD = 'pw-of-the-river-bank'
-const CREDS = `---\ncairn-type: secrets\n---\n\n\`\`\`secret\nThe bank\n${PASSWORD}\n\`\`\`\n`
+const CREDS = `---\ncairn-type: secrets\n---\n\n\`\`\`secret\n# The bank\n${PASSWORD}\n\`\`\`\n`
 
 const main = (hold) => `import { existsSync, writeFileSync } from 'node:fs'
 import { app, ipcMain, session } from 'electron'

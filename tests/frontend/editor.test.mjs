@@ -41,6 +41,7 @@ before(async () => {
   const bundle = await buildBundle(`
     export * from './src/editor.ts'
     export { utf8Length } from './src/inline-edit.ts'
+    export { vaultApplied, vaultReleased } from './src/session.ts'
     export { runScopeHandlers } from '@codemirror/view'
   `, { plugins: [viewShim] })
 
@@ -1022,6 +1023,51 @@ test('§9.6: a memo pointing past the end of a shrunken document is clamped', as
   const sel = view().state.selection.main
   assert.ok(sel.anchor <= view().state.doc.length, 'the memo must be clamped, not thrown')
   assert.equal(sel.anchor, 3)
+})
+
+test('§9.6: a note opened for the first time starts at its top, not at the place of the note before', async () => {
+  const ipc = makeIpc({ 'top-a.md': 'a\n'.repeat(500), 'top-b.md': 'b\n'.repeat(500) })
+  mount(ipc)
+  await ED.openNote('top-a.md')
+  view().scrollDOM.scrollTop = 4000
+  await ED.openNote('top-b.md')
+  assert.equal(view().scrollDOM.scrollTop, 0)
+  await ED.openNote('top-a.md')
+  assert.equal(view().scrollDOM.scrollTop, 4000)
+})
+
+test('§9.6: a place read while another surface hides the editor does not replace the one from before', async () => {
+  const ipc = makeIpc({ 'a.md': 'a\n'.repeat(500), 'b.md': 'b\n' })
+  mount(ipc)
+  await ED.openNote('a.md')
+  view().dispatch({ selection: { anchor: 6 } })
+  view().scrollDOM.scrollTop = 4000
+  ED.rememberCursor()
+  Object.assign(view().scrollDOM, { scrollTop: 0, clientHeight: 0 })
+  ED.showEmpty()
+  view().scrollDOM.clientHeight = 600
+  await ED.openNote('a.md')
+  assert.equal(view().scrollDOM.scrollTop, 4000)
+  assert.equal(view().state.selection.main.anchor, 6)
+})
+
+test('§9.6: the memo belongs to one vault: a note of the same path in the next one is a first open', async () => {
+  const ipc = makeIpc({ 'a.md': 'alpha bravo charlie\n' })
+  mount(ipc)
+  const open = async (root) => {
+    ED.vaultApplied({ root })
+    await ED.openNote('a.md')
+    return [view().state.selection.main.anchor, view().scrollDOM.scrollTop]
+  }
+  const leave = () => { ED.showEmpty(); ED.vaultReleased() }
+  assert.deepEqual(await open('/one'), [0, 0])
+  view().dispatch({ selection: { anchor: 6 } })
+  view().scrollDOM.scrollTop = 4000
+  leave()
+  assert.deepEqual(await open('/two'), [0, 0])
+  leave()
+  assert.deepEqual(await open('/one'), [6, 4000])
+  leave()
 })
 
 /* =========================================================================
