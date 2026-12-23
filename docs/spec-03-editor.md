@@ -725,11 +725,14 @@ Two editor-side rules that follow and that no other document states:
 
 ### 9.6 Per-note cursor memory
 
-A bounded LRU of the last **20** notes' `{ anchor, head, scrollTop }` (three numbers each, ~40 bytes
-per entry, 800 bytes total) restores the caret and scroll position when you come back to a note. It
-stores numbers only — never an `EditorState`, which would pin a whole document.
+A bounded LRU of the last **20** notes' caret, `scrollTop`, text and CodeMirror scroll snapshot
+restores the caret and the reading place when you come back to a note. `scrollTop` alone is another
+line each time, because the height of what was never drawn is a guess. The snapshot is used only when
+the text is the same; otherwise the caret is clamped to the new text and `scrollTop` is set. **The text
+of a credentials note is never kept**, only its viewer's `scrollTop`. A note without an entry opens at
+its top.
 
-Keyed by `VaultPath`, which means two upkeep rules:
+Keyed by the vault's root and the `VaultPath`, which means two upkeep rules:
 
 * **On an in-app rename** of the open note or one of its ancestors — whether it came from the tree's
   menu or from §5.5's inline title — re-key the entry from `RenameResult.path` in the same

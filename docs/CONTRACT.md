@@ -1028,9 +1028,14 @@ against Cairn's 57.0625 before. The 10/9/8/7/6/6 ladder was a hand-made ladder, 
 
 #### §0.31.1 — Obsidian does this in JavaScript, and the offset is measured (E75)
 
-There is no CSS rule for it. A CM6 ViewPlugin (`listHangingIndent`) resets the line's style, THEN
-measures where the text after the prefix begins (`coordsAtPos(line.from + prefix.length, 1)`), and
-writes `text-indent: -k` with `padding-inline-start: k`. **A token could not produce `k`:** `- `,
+There is no CSS rule for it. A CM6 ViewPlugin (`listHangingIndent`) measures where the text after the
+prefix begins (`coordsAtPos(line.from + prefix.length, 1)`) and writes `text-indent: -k` with
+`padding-inline-start: k`. **The answer is always the one a line WITHOUT an indent gives**, which is
+Obsidian's: it resets the line before it measures. Here a line keeps its indent meanwhile, because the
+two styles cancel on the first row, and only a line that does not show the answer that way is reset
+first, all such lines in one go: its text starts on a later row, its prefix has a loose tab, or it
+holds a picture or a rule. After a change of width every line is reset. (Resetting every line costs
+two layouts at every key and every wheel step.) **A token could not produce `k`:** `- `,
 `- [ ] ` and `1. ` measure **22 / 34 / 28 px** in Cairn's own font, and `--list-indent` is
 Obsidian's `tab-size` — how wide a TAB inside the prefix is — a different quantity.
 
@@ -1044,9 +1049,14 @@ group** and a mandatory leading `[>\s]*`, so `> quoted` and a bare indent hang t
 
 CM6 forbids DOM writes from `update`, and a write that changes how a line **wraps** changes its
 height — the precise hazard E62 records. `requestMeasure({read, write})` runs both halves inside
-CM6's own measure cycle, so the heights CM6 records are the heights after the write. The reset
-before measuring is load-bearing for a second reason: without it the second pass measures the first
-pass's own indent and the line walks right on every update.
+CM6's own measure cycle, and a write that changed something asks for one more measure, so the heights
+CM6 records are the heights after the write. A line that is not reset has its own indent taken off the
+measured number, or it would walk right on every update (`hanging-indent.test.mjs`).
+
+**The writes go through CodeMirror's internal `observer.ignore`** (`quietly`). In the open, CodeMirror
+writes every list line's attributes again at the next key, the indents come off and go on again, and
+that costs two layouts (`page-cost.test.mjs`). Where a version has no `ignore`, the write is made in
+the open: the same indents, only slower.
 
 #### §0.31.6 — `.cm-line > * { text-indent: 0 }` is E75's mandatory companion (E76)
 
@@ -4062,12 +4072,14 @@ product defect, not a limitation. What it costs is §6.5's G4.
 Two amendments, both normative:
 
 1. **Threads: 4, not 8, and none for ever** (M40). 8 threads regressed **31%** against 4 on an
-   8-core machine. The four are started by a search, while it waits for the next key, and end 30 s
-   after the last one: starting them takes about 65 ms in Electron's node, more than a search, so
-   not once per query; and the text of the notes stays in the memory of a thread, so not for the
-   whole session. One more thread opens a result, so that this never waits for a search. It is kept
-   10 minutes, because a list can be read for long. A search that is over stops its threads; one
-   that has not stopped after 500 ms waits for a disk, and is left behind.
+   8-core machine. The four are started 1 s after a vault is opened, or by a search that comes
+   sooner. 30 s after the last search a new thread takes the place of each one that has worked:
+   starting them takes about 65 ms in Electron's node, more than a search, so not once per query; and
+   lines of the notes stay in the memory of a thread, so not for the whole session. **The bytes of a
+   note are wiped as soon as it has been looked at**, and a credentials note is known by its bytes,
+   before any of it becomes a string (one exception: KNOWN-ISSUES X-22). One more thread opens a
+   result, so that this never waits for a search; the same 30 s hold for it. A search that is over
+   stops its threads; one that has not stopped after 500 ms waits for a disk, and is left behind.
 2. **A pattern has a size limit, and so has what is remembered about it.** A query over 65,536
    characters, or a pattern that compiles to more than 32,768 steps, is refused with an error. A thread
    remembers at most 262,144 table cells for one pattern and then starts again. So an odd pattern is
@@ -4196,7 +4208,7 @@ The core's constants are in `search.ts`, `search-job.ts`, `search-file.ts` and `
 page's (`src/search.ts`). There is no constant for the filenames' 0 ms: nothing waits.
 
 ```ts
-SEARCH_THREADS          = 4        // §4.1: kept 30 s after the last search
+SEARCH_THREADS          = 4        // §4.1: replaced 30 s after the last search
 MAX_TOKENS              = 8
 MAX_FILES               = 200
 MAX_TOTAL_MATCHES       = 1000
@@ -5440,8 +5452,11 @@ path silently inert. **Tests (mandatory):** core — `viewState` returns the def
 vault, exactly what `save_ui_state` wrote for a known one, `expanded` truncated at 2,000 and
 `scroll_top` 0 for a persisted `NaN`/negative; frontend — both are applied **only when
 `switched` is true** (never on a rescan of the vault already applied, which would stomp every folder
-the user has expanded since), in the order `setExpanded` → `await refreshTree()` → `setScrollTop`,
-because `setScrollTop` clamps to live content.
+the user has expanded since), in the order `setExpanded` → `await drawTree()` → `setScrollTop`,
+because `setScrollTop` clamps to live content. **Then the last note is asked for, and `secret_notes`
+right behind it.** The opening does not wait for the marks, and they are asked for on every path: also
+when there is no last note, or it cannot be read. Until they come, a credentials note has an ordinary
+row in the tree; the viewer and the search look at the note's own text and need no mark.
 
 ## 8. The memory position — retired
 
@@ -5467,7 +5482,7 @@ below are kept as tombstones because code cites them.
 |---|---:|---|
 | Electron's main thread, with `client.ts` | 1 | process |
 | `cairn-core` | 1 | process; every command, the watcher and `state.json`, one command at a time |
-| `cairn-search` | 4 + 1 | from the first search; ended 30 s, and the one that opens results 10 min, after the last (§4.1) |
+| `cairn-search` | 4 + 1 | from 1 s after a vault is opened; one that has worked is replaced 30 s after the last search (§4.1) |
 | `/bin/sh`, a child process that asks `df` and `test -d` | ≤ 1 | from the first question about a disk |
 
 **There are no locks.** One command runs to its end before the next one starts, which is what keeps a

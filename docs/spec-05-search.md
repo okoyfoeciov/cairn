@@ -908,7 +908,7 @@ Measurable, on a 5,000-note / 10–25 MB vault:
 | Trigram substring index | **Rejected.** ~10 M postings ≈ 40 MB of postings alone for a 25 MB vault, on top of the term index it would supplement. |
 | Persisting the index and `mmap`-ing it at startup | **Rejected.** Fixes cold start but not staleness, and touched pages still count toward RSS. Adds an invalidation protocol against an external writer we do not control. |
 | JavaScript's own `RegExp` for the scan | **Rejected.** A pattern such as `/(a*)*b/` can take exponential time, and nothing can stop it on the thread it runs on. It also has another syntax than ripgrep's. |
-| **Threads that are never ended** | **Rejected.** The text of the notes stays in the memory of a thread, for a feature used for seconds per session. They are kept for the next search and end 30 s after the last one; the one that opens results stays 10 minutes, because a list can be read for long. |
+| **Threads that are never ended** | **Rejected.** The text of the notes stays in the memory of a thread, for a feature used for seconds per session. A thread that has worked is kept for the next search, and a new one takes its place 30 s after the last; this holds for the one that opens results too. |
 | Walking the vault per search | **Rejected.** It costs a *measured* 6–12 ms for information the `VaultSnapshot` already has (CONTRACT.md §4.2). |
 | Shelling out to `rg` | **Rejected.** Not a shippable dependency, no cancellation, no structured streaming, and a process spawn per keystroke. |
 | Per-file IPC messages instead of batches | **Rejected.** Each send crosses a thread and a process; 200 of them is 200 main-thread interruptions. Batching at 16 ms costs nothing perceptible. |
