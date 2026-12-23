@@ -1878,7 +1878,7 @@ button — the shortcut is the entry point.
   must be a regular `.epub`, and a destination name collision is uniquified.
 - **Reader.** `src/epub.ts` owns the ZIP central directory (`store` + `deflate` via
   `DecompressionStream`), a lenient XML parser, and OPF/spine/EPUB3-nav/EPUB2-NCX.
-  `src/reader.ts` owns the surface and an allow-list renderer: scripts, styles,
+  `src/reader.ts` owns the surface and `src/reader-render.ts` the allow-list renderer: scripts, styles,
   forms, frames, SVG wrappers, remote images and every link scheme except `http(s)`/`mailto` and
   resolved spine targets are dropped before DOM insertion. No `innerHTML` anywhere. Spine images
   are preloaded and their intrinsic `width`/`height` reserved from the image header before the
@@ -4895,7 +4895,8 @@ src/secrets.ts           03  secret notes
 src/memoir.ts            03  the Memoir tab
 src/draft.ts             03  E117: sends the unsaved text to main, spaced by what a send costs
 src/epub.ts              02  the EPUB container, OPF/spine/TOC and image headers
-src/reader.ts            03  the EPUB reader surface, sanitising renderer and word pick (E109)
+src/reader.ts            03  the EPUB reader surface: open and close, position, find, and the word pick (E109)
+src/reader-render.ts     03  the EPUB reader's sanitising renderer: the allow-list, ids and pictures
 src/find.ts              03  the find bar, shared by the note viewer and the reader
 src/preview.ts           03  E112's preview of an attachment: kind, sniff, banners, ZIP listing, release
 src/bookpick.ts          03  E109's word, sentences and passage — pure, no DOM

@@ -13,7 +13,7 @@
  * no new runtime dependency.  This parser is deliberately non-validating and
  * lenient: an EPUB is user content, and a stray `&nbsp;`, an unclosed `<br>`
  * or a missing DTD must degrade to readable text rather than a failed book.
- * It never executes anything; `reader.ts` sanitises the tree it produces.
+ * It never executes anything; `reader-render.ts` sanitises the tree it produces.
  *
  * ZIP SUPPORT IS STORE + DEFLATE, read from the CENTRAL DIRECTORY.  That is
  * what EPUB 2 and 3 require.  ZIP64, encryption and every other method are
