@@ -17,12 +17,12 @@
  * A note WITHOUT the marker renders exactly as before — including one that
  * holds ```totp fences (the user's `Misc.md` is the standing example).  The
  * marker is the whole of the switch, and `isSecretText` below applies the
- * same strictness as the search backend's exclusion (`core/src/search.rs`
- * §8b: line 1 EXACTLY `---`, a closing `---`, the marker as its own line) so
- * the two detectors always agree on what a secret is.  It is called on the
- * editor's document, and the Rust side reproduces that text from the raw
- * bytes (one BOM stripped, lines split as CodeMirror splits them), so a BOM
- * or a CR-only file cannot be masked here and searchable there.
+ * same strictness as the core's exclusion from search (core-ts/src/secret-head.ts:
+ * line 1 EXACTLY `---`, a closing `---`, the marker as its own line) so the two
+ * detectors always agree on what a secret is.  It is called on the editor's
+ * document, and the core reproduces that text from the raw bytes (one BOM
+ * stripped, lines split as CodeMirror splits them), so a BOM or a CR-only file
+ * cannot be masked here and searchable there.
  *
  * ===========================================================================
  * THE FILE GRAMMAR
@@ -82,17 +82,17 @@ import type { FencedBlock, TotpBlock, TotpEntry, TotpHost } from './totp'
 /** The frontmatter line that makes a note a secret file. */
 export const SECRET_MARKER = 'cairn-type: secrets'
 
-/** Bounds the marker walk, mirroring `SECRET_HEAD_LINES` in search.rs §8b. */
+/** Bounds the marker walk: `MAX_LINES` in core-ts/src/secret-head.ts. */
 const MARKER_MAX_LINES = 64
 
 /**
- * True when `text` is a secret file.  Same strictness as the Rust detector
- * (`core/src/search.rs` §8b) and as `frontmatterEnd`: line 1 EXACTLY `---`,
+ * True when `text` is a secret file.  Same strictness as the core's detector
+ * (core-ts/src/secret-head.ts) and as `frontmatterEnd`: line 1 EXACTLY `---`,
  * a closing line EXACTLY `---`, the marker as its own line in between —
  * nothing trimmed, because an indented marker is a nested YAML key, not this
  * file's type tag.  Scans the head only (never a full split), so calling it
  * per keystroke costs nothing on notes that do not open with `---`.  Pass it
- * the CM6 document's text: the Rust detector mirrors that, not raw bytes.
+ * the CM6 document's text: the core's detector mirrors that, not raw bytes.
  */
 export function isSecretText(text: string): boolean {
   let pos = 0

@@ -5,8 +5,8 @@
  * FRONTEND-owned and PATH-KEYED), §3.5 (full rebuild, always), §5.2 (the box
  * model), §5.12.6 (the new scroll obligation), §7.6 (state.json), M59, M61.
  *
- * Rust carries NO expansion state: `flag::EXPANDED`, `set_expanded` and `reveal`
- * are all STRUCK.  `revealPath()` below is §3.4's "three lines of frontend".
+ * The core carries NO expansion state, and there is no `set_expanded` or `reveal`
+ * command.  `revealPath()` below is §3.4's "three lines of frontend".
  *
  * ── THE ONE OBLIGATION §5.12.6 ADDS ──────────────────────────────────────────
  * Under `AsyncOverflowScrollingEnabled = NO` the `scroll` handler is on the
@@ -93,7 +93,7 @@ export const MEMOIR_PATH = 'Memoir.md'
 
 /**
  * §7.6: `expanded` is capped at 2,000 entries and silently truncated.  Enforced
- * here as well as in `prefs.rs`, so the cap holds even if the patch never
+ * here as well as in core-ts/src/prefs.ts, so the cap holds even if the patch never
  * reaches disk.
  */
 export const EXPANDED_CAP = 2000
@@ -324,7 +324,7 @@ export interface TreeController {
   setExpanded(paths: readonly string[]): void
   /** The expansion set, capped at EXPANDED_CAP — what goes into `UiPatch.expanded`.
    *  Insertion-ordered, not sorted: §7.6 specifies a cap and silent truncation
-   *  and says nothing about order, and `prefs.rs` does not compare the arrays. */
+   *  and says nothing about order, and the core does not compare the arrays. */
   expanded(): string[]
   /** The note open in the note tab (never MEMOIR_PATH — the Memoir tab's note
    *  has no sidebar row, so the shell passes `null` while it is active).
@@ -456,8 +456,8 @@ export function createTree(host: TreeHost): TreeController {
    * §3.4: a `Set<string>` of VAULT-RELATIVE FOLDER PATHS.  Path-keyed, not
    * NodeId-keyed, which is what survives an external `git pull` creating
    * folders and what RESTORES expansion for a folder deleted and recreated by a
-   * `git checkout`.  Dead entries are NOT pruned here on a refresh; pruning
-   * happens once, in Rust, after a successful full scan.
+   * `git checkout`.  Dead entries are NOT pruned on a refresh, here or in the
+   * core; EXPANDED_CAP bounds them.
    */
   const expandedPaths = new Set<string>()
 

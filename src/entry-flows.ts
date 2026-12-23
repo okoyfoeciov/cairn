@@ -281,9 +281,8 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
 
   /**
    * §7.3 case 4.  The new path comes back in `RenameResult.path` and is ADOPTED,
-   * never recomputed here: `rename_entry` updates `AppState.open_note` under the
-   * write lock (M54), and a guessed string would drift from it on the first
-   * sanitised character.
+   * never recomputed here: `rename_entry` also moves the core's open note (M54),
+   * and a guessed string would drift from it on the first sanitised character.
    *
    * [S] The editor is the tree ROW, as in Obsidian's `startRenameFile`, with the
    * whole name selected.  The field shows the name without its extension, and the
@@ -478,11 +477,10 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * change across the awaits between them.
    *
    * WHY IT SETTLES TWICE (§7.1 rule 1, F3).  An autosave never creates a file, so
-   * one issued AFTER the delete cannot bring the note back (`dl_05`).  That does
-   * not stop a write that had already passed step 1b when the delete landed, a
-   * measured 5.04 ms window on an 11 KB note.  The guard returns only when no
-   * write is in flight and none is armed, and only then is `delete_entry` sent.
-   * None of this is redundant.
+   * one issued AFTER the delete cannot bring the note back.  That says nothing
+   * about a write already on its way when the delete is asked for.  The guard
+   * returns only when no write is in flight and none is armed, and only then is
+   * `delete_entry` sent.  None of this is redundant.
    *
    * [S] The confirm is Obsidian 1.13.7's: title `Delete file` / `Delete folder`,
    * the FULL name with its extension (`e.name`, not the stem), a non-empty
