@@ -56,6 +56,11 @@
  *      `--expect-hz` prints the deficit on a machine that has the panel.
  *   4. A GATE ON THE FRAME RATE.  No contract clause sets one.  The pacing block
  *      is a REPORT; the only verdict is §5.12.6(d)'s handler budget.
+ *   5. THE NOTCHES OF A MOUSE.  The gesture glides at one speed; a real wheel
+ *      moves in notches, each with an animation of its own.  The two can
+ *      disagree about which build is smoother: Chromium waits for a page that is
+ *      quick and stops waiting for one that hangs, so in a glide the page with
+ *      the long hangs can show MORE frames.  Look at the longest gaps too.
  *
  * ===========================================================================
  * WHEN A RUN COUNTS
@@ -74,12 +79,15 @@
  * ===========================================================================
  *   node tools/scroll-bench.mjs                      Cairn, tree pane, gate window
  *   node tools/scroll-bench.mjs --pane editor        Cairn, the editor pane
+ *   node tools/scroll-bench.mjs --pane editor --note lists   ... in a note of lists
  *   node tools/scroll-bench.mjs --obsidian           the LIVE Obsidian, same fixture
  *   node tools/scroll-bench.mjs --attach 9222        whatever is on that port
  *   node tools/scroll-bench.mjs --self-test          pure analysis, no app at all
  *   node tools/scroll-bench.mjs --preflight          everything except the launch
  *
  *   --pane tree|editor    which scroller (default tree)
+ *   --note long|lists     the note the editor pane opens (default long: plain
+ *                         text; lists: every kind of list line, the dearest)
  *   --selector CSS        override the scroller selector
  *   --nodes N             flat fixture size (default 50500 -> the 50,000 cap)
  *   --geom WxH            window (default 1920x964, gate G9's window)
@@ -860,14 +868,19 @@ export function containmentCheck(p, env) {
  * dozen; reaching the cap in VISIBLE rows from it needs a flat mode it does
  * not have.
  *
- * `0000-long-note.md` sorts first in both apps' file lists, which is how the
- * editor arm opens it without depending on either app's scripting API.
+ * `0000-long-note.md` and `0001-list-note.md` sort first in both apps' file
+ * lists, which is how the editor arm opens one without depending on either app's
+ * scripting API.  The second is there because plain text hides what a list line
+ * costs: each one is measured for its hanging indent.
  */
+const NOTES = { long: '0000-long-note', lists: '0001-list-note' }
+const LIST_PREFIXES = ['- ', '    - ', '\t- ', '1. ', '- [ ] ', '> - ']
+
 export function generateFlatVault(dir, count, env, longLines = 4000) {
   const c = containmentCheck(dir, env)
   if (!c.ok) throw new Error('CONTAINMENT REFUSED: ' + c.why)
   const manifest = path.join(dir, '.scroll-bench-manifest')
-  const want = 'notes=' + count + ' long=' + longLines + '\n'
+  const want = 'notes=' + count + ' long=' + longLines + ' lists\n'
   if (fs.existsSync(manifest)) {
     if (fs.readFileSync(manifest, 'utf8') === want) return { dir, count, reused: true }
     fs.rmSync(dir, { recursive: true, force: true })
@@ -879,7 +892,13 @@ export function generateFlatVault(dir, count, env, longLines = 4000) {
   }
   let long = 'Body line one, deliberately not a heading.\n\n'
   for (let i = 0; i < longLines; i++) long += 'Line ' + i + ' of the long fixture note, long enough to wrap or not at will.\n'
-  fs.writeFileSync(path.join(dir, '0000-long-note.md'), long)
+  fs.writeFileSync(path.join(dir, NOTES.long + '.md'), long)
+  let lists = 'Body line one, deliberately not a list.\n\n'
+  for (let i = 0; i < longLines; i++) {
+    lists += LIST_PREFIXES[i % LIST_PREFIXES.length] + 'item ' + i + ' with **bold** and `code`, ' +
+      'and enough words behind them to wrap onto a second line in a pane of any width at all. '.repeat(2) + '\n'
+  }
+  fs.writeFileSync(path.join(dir, NOTES.lists + '.md'), lists)
   fs.writeFileSync(manifest, want)
   return { dir, count, reused: false }
 }
@@ -1059,13 +1078,13 @@ async function setWindowBounds(cdp, targetId, { width, height, left = 0, top = 2
   }
 }
 
-/** Open the long fixture note, without depending on either app's scripting API. */
-async function openLongNote(cdp, sid) {
+/** Open a note of the fixture, without depending on either app's scripting API. */
+async function openNote(cdp, sid, name) {
   return await evaluate(cdp, sid, `(() => {
-    const name = '0000-long-note'
+    const name = '${name}'
     // Obsidian's file explorer, then Cairn's tree row, then anything that looks
     // like a row carrying the name.
-    const obs = document.querySelector('.nav-file-title[data-path="0000-long-note.md"]')
+    const obs = document.querySelector('.nav-file-title[data-path="' + name + '.md"]')
     if (obs) { obs.click(); return { via: 'obsidian .nav-file-title' } }
     const rows = [...document.querySelectorAll('.tr')]
     const row = rows.find((r) => (r.textContent || '').includes(name))
@@ -1201,7 +1220,7 @@ function renderPhase(name, phase, out) {
 
 export function renderReport(doc) {
   const out = []
-  out.push('== scroll-bench ==  subject=' + doc.subject.kind + '  pane=' + doc.pane.name + '  ' + doc.when)
+  out.push('== scroll-bench ==  subject=' + doc.subject.kind + '  pane=' + doc.pane.name + (doc.pane.note ? '/' + doc.pane.note : '') + '  ' + doc.when)
   out.push('host        ' + doc.host.platform + ' ' + doc.host.arch + ' ' + doc.host.release +
     ', node ' + doc.host.node + (doc.host.electron ? ', electron ' + doc.host.electron : ''))
   out.push('window      ' + doc.window.inner.join('x') + ' css, dpr ' + doc.window.dpr + ' -> ' +
@@ -1235,7 +1254,7 @@ export function summaryLine(doc) {
   const bits = [
     'SCROLL-BENCH result=' + doc.result,
     'subject=' + doc.subject.kind,
-    'pane=' + doc.pane.name,
+    'pane=' + doc.pane.name + (doc.pane.note ? '/' + doc.pane.note : ''),
     ...(doc.pane.virtualRows === null ? [] : ['rows=' + doc.pane.virtualRows]),
     'pool=' + doc.pane.poolRows,
     'window=' + doc.window.inner.join('x') + '@' + doc.window.dpr,
@@ -1474,10 +1493,22 @@ async function selfTest() {
       refused && fs.existsSync(path.join(root, 'unrelated')) && !fs.existsSync(path.join(root, '.scroll-bench-manifest')))
     const fx = path.join(root, 'fx')
     generateFlatVault(fx, 3, renv, 5)
-    const again = generateFlatVault(fx, 4, renv, 5)
+    const again = generateFlatVault(fx, 4, renv, 6)
     check('generate: a fixture under the root regenerates at a new size, and its neighbour survives',
       !again.reused && fs.readdirSync(fx).filter((f) => f.startsWith('note-')).length === 4 &&
       fs.existsSync(path.join(root, 'unrelated')))
+    const lists = fs.readFileSync(path.join(fx, NOTES.lists + '.md'), 'utf8').split('\n')
+    check('generate: the list note has a line with each kind of prefix, one that wraps',
+      ['- ', '    - ', '\t- ', '1. ', '- [ ] ', '> - '].every((p) => lists.some((l) => l.startsWith(p + 'item ') && l.length > 160)))
+    // A fixture kept from before there was a list note has no such file.
+    fs.rmSync(path.join(fx, NOTES.lists + '.md'))
+    fs.writeFileSync(path.join(fx, '.scroll-bench-manifest'), 'notes=4 long=6\n')
+    check('generate: a fixture without the list note is made again',
+      !generateFlatVault(fx, 4, renv, 6).reused && fs.existsSync(path.join(fx, NOTES.lists + '.md')))
+    const refuses = (argv) => { try { parseArgs(argv); return false } catch { return true } }
+    check('arguments: the list note is for the editor pane, and a note that is not there is refused',
+      refuses(['--note', 'lists']) && refuses(['--pane', 'editor', '--note', 'constructor']) &&
+      parseArgs(['--pane', 'editor', '--note', 'lists']).note === 'lists')
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
     fs.rmSync(outside, { recursive: true, force: true })
@@ -1499,7 +1530,7 @@ const PANES = {
 
 function parseArgs(argv) {
   const o = {
-    pane: 'tree', selector: null, nodes: 50500, geom: '1920x964', speed: 2000, distance: 12000,
+    pane: 'tree', note: 'long', selector: null, nodes: 50500, geom: '1920x964', speed: 2000, distance: 12000,
     events: 400, budget: 2, expectHz: null, vault: null, keepVault: false, trace: null, json: null,
     build: true, port: 9757, obsidian: false, attach: null, preflight: false, selfTest: false, help: false,
     longLines: 4000,
@@ -1508,6 +1539,7 @@ function parseArgs(argv) {
     const a = argv[i]
     switch (a) {
       case '--pane': o.pane = argv[++i]; break
+      case '--note': o.note = argv[++i]; break
       case '--selector': o.selector = argv[++i]; break
       case '--nodes': o.nodes = Number(argv[++i]); break
       case '--geom': o.geom = argv[++i]; break
@@ -1531,6 +1563,8 @@ function parseArgs(argv) {
     }
   }
   if (!PANES[o.pane]) throw new Error('--pane must be tree or editor')
+  if (!Object.hasOwn(NOTES, o.note)) throw new Error('--note must be long or lists')
+  if (o.note !== 'long' && o.pane !== 'editor') throw new Error('--note is for --pane editor')
   if (!/^\d+x\d+$/.test(o.geom)) throw new Error('--geom must be WxH')
   return o
 }
@@ -1561,7 +1595,7 @@ async function main() {
 
   const kind = o.attach ? 'attach' : o.obsidian ? 'obsidian' : 'cairn'
   const [gw, gh] = o.geom.split('x').map(Number)
-  const pane = { name: o.pane, selector: o.selector ?? PANES[o.pane].selector }
+  const pane = { name: o.pane, note: o.pane === 'editor' ? o.note : null, selector: o.selector ?? PANES[o.pane].selector }
 
   // ---- build, so nobody measures yesterday's code with today's probe -------
   if (kind === 'cairn' && o.build) {
@@ -1661,9 +1695,9 @@ async function main() {
          was a race in the harness. */
       await until('a file row to exist', async () =>
         (await evaluate(cdp, sid, `document.querySelectorAll('.tr, .nav-file-title').length`)) > 0, 90000)
-      const opened = await openLongNote(cdp, sid)
-      log('opened the long note: ' + JSON.stringify(opened))
-      if (!opened.via) throw new Error('the long fixture note could not be opened: ' + JSON.stringify(opened))
+      const opened = await openNote(cdp, sid, NOTES[o.note])
+      log('opened the note: ' + JSON.stringify(opened))
+      if (!opened.via) throw new Error('the fixture note could not be opened: ' + JSON.stringify(opened))
       await sleep(1500)
     }
 
