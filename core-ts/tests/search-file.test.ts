@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -11,12 +11,13 @@ import {
   MAX_RANGES_PER_LINE,
   MAX_SNIPPETS_PER_FILE,
   SNIPPET_WINDOW_CHARS,
-  loadNote,
   makeSnippet,
   searchNote,
   snippetWindow,
+  withNote,
 } from '../src/search-file.ts'
 import type { NoteMatches } from '../src/search-file.ts'
+import { patchBuiltin } from './patch-builtin.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'cairn-search-file-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -35,10 +36,11 @@ interface Matches extends Omit<NoteMatches, 'snippets'> {
 }
 type Result = Matches | 'skipped' | 'unreadable' | undefined
 function searchPath(path: string, query: string): Result {
-  const note = loadNote(path)
-  if (typeof note === 'string') return note
-  const found = searchNote(note, matchers(query), MAX_SNIPPETS_PER_FILE)
-  return found && { ...found, snippets: found.snippets() }
+  return withNote(path, (note) => {
+    if (typeof note === 'string') return note
+    const found = searchNote(note, matchers(query), MAX_SNIPPETS_PER_FILE)
+    return found && { ...found, snippets: found.snippets() }
+  })
 }
 const search = (bytes: string | Uint8Array, query: string): Result =>
   searchPath(onDisk(bytes), query)
@@ -156,8 +158,7 @@ test('the search goes on after eight lines while a word is missing', () => {
 })
 
 test('only as many snippets are made as are asked for, the best ones', () => {
-  const note = loadNote(onDisk('aa\nbb\naa bb\nbb\n'))
-  assert.ok(typeof note === 'object')
+  const note = { bytes: Buffer.from('aa\nbb\naa bb\nbb\n'), tooLong: false }
   const found = searchNote(note, matchers('aa bb'), 2)
   assert.deepEqual(found?.snippets().map((s) => s.line), [3, 1])
   assert.equal(found?.matchCount, 4)
@@ -241,6 +242,36 @@ test('only a regular file of at most 8 MB is opened', () => {
   const full = Buffer.alloc(8 * 1024 * 1024, line)
   assert.equal(matches(full, 'needle').matchCount, 8)
   assert.equal(search(Buffer.concat([full, Buffer.from('x')]), 'needle'), 'skipped')
+})
+
+test('the memory that a note was read into is wiped', (t) => {
+  const used = new Set<ArrayBufferLike>()
+  const { fstatSync, readSync } = fs
+  let grows = false
+  patchBuiltin(t, fs, {
+    readSync: ((fd: number, into: Uint8Array, ...rest: [number, number, null]) => {
+      used.add(into.buffer)
+      return readSync(fd, into, ...rest)
+    }) as typeof readSync,
+    fstatSync: ((...args: Parameters<typeof fstatSync>) => {
+      const st = fstatSync(...args)
+      return grows ? Object.assign(st as object, { size: 1n }) : st
+    }) as typeof fstatSync,
+  })
+  const left = (): boolean => [...used].some((memory) => Buffer.from(memory).includes('needle'))
+  const small = 'a needle\n'
+  const large = small.repeat(60_000)
+  for (const text of [small, large, `---\ncairn-type: secrets\n---\n${small}`]) {
+    for (grows of [false, true]) {
+      const path = onDisk(text)
+      const wasThere = withNote(path, (note) => typeof note === 'string' || left())
+      assert.equal(wasThere, true)
+      assert.equal(left(), false, `${text.length} bytes, grows: ${grows}`)
+    }
+  }
+  assert.ok(used.size > 3, 'one for all small notes, and more for the large ones')
+  assert.throws(() => withNote(onDisk(small), () => { throw new Error('stopped') }), /stopped/)
+  assert.equal(left(), false)
 })
 
 /* ── bytes ────────────────────────────────────────────────────────────────── */

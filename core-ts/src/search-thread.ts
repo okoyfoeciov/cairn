@@ -1,6 +1,7 @@
-/* A thread that searches notes. It is started when it is first needed, kept for
- * the next request, and ended after a while without one, because the text of the
- * notes stays in its memory. */
+/* A thread that searches notes. It is there before it is needed, because its start
+ * takes longer than a search. But lines of the notes stay in its memory as strings,
+ * and nothing can wipe those: after a while without a request it is ended, and a
+ * new one takes its place. */
 
 import { Worker } from 'node:worker_threads'
 
@@ -20,6 +21,7 @@ export class SearchThread {
   #free: Promise<void> = Promise.resolve()
   /** How many threads were left behind and still wait for their disk. */
   #held = 0
+  #isOver = false
 
   constructor(url: URL, idleMs: number) {
     this.#url = url
@@ -31,10 +33,9 @@ export class SearchThread {
     return this.#held > 0
   }
 
-  /** Starts it early, for a request that will come soon. */
+  /** Starts it early, for a request that may come. */
   warm(): void {
     this.#start()
-    this.#rest()
   }
 
   /** One request at a time: the next one waits. When `over` aborts, the answer is
@@ -50,10 +51,16 @@ export class SearchThread {
     return promise
   }
 
-  /** The next request starts another one. Settles when the thread has ended,
-   *  which a disk that does not answer can hold up. */
+  /** For good. Settles when the thread has ended, which a disk that does not
+   *  answer can hold up. */
   async end(): Promise<void> {
+    this.#isOver = true
     clearTimeout(this.#idle)
+    await this.#leave()
+  }
+
+  /** The next request starts another one. */
+  async #leave(): Promise<void> {
     const worker = this.#worker
     this.#worker = undefined
     await worker?.terminate()
@@ -80,7 +87,7 @@ export class SearchThread {
       Atomics.store(new Int32Array(task.stop), 0, 1)
       grace = setTimeout(() => {
         this.#held += 1
-        void this.end().finally(() => (this.#held -= 1))
+        void this.#leave().finally(() => (this.#held -= 1))
         /* `terminate` makes the process wait for the thread again. */
         worker.unref()
         resolve([])
@@ -122,6 +129,10 @@ export class SearchThread {
 
   #rest(): void {
     clearTimeout(this.#idle)
-    this.#idle = setTimeout(() => void this.end(), this.#idleMs).unref()
+    if (this.#isOver) return
+    this.#idle = setTimeout(() => {
+      void this.#leave()
+      this.#start()
+    }, this.#idleMs).unref()
   }
 }

@@ -135,6 +135,25 @@ test('the verdict does not depend on how the bytes arrive', () => {
   }
 })
 
+test('what the verdict was read from is wiped, also when the reading fails', () => {
+  const bytes = Buffer.from(`---\ncairn-type: secrets\n${`a: ${'x'.repeat(200)}\r\n`.repeat(40)}---\n`)
+  for (const fails of [false, true]) {
+    const used = new Set<ArrayBufferLike>()
+    let at = 0
+    const read = (into: Uint8Array): number => {
+      used.add(into.buffer)
+      if (fails && at > 5000) throw new Error('EIO')
+      const got = bytes.copy(into, 0, at, at + 1000)
+      at += got
+      return got
+    }
+    if (fails) assert.throws(() => secretVerdict(read), /EIO/)
+    else assert.equal(secretVerdict(read), true)
+    assert.ok(used.size > 1)
+    for (const memory of used) assert.ok(new Uint8Array(memory).every((byte) => byte === 0))
+  }
+})
+
 test('the file is read from its start and its position stays', () => {
   const path = join(dir, 'position.md')
   writeFileSync(path, '---\ncairn-type: secrets\n---\n')

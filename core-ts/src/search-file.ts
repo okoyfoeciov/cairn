@@ -27,7 +27,7 @@ const CR = 0x0d
 /* ── reading ──────────────────────────────────────────────────────────────── */
 
 export interface NoteBytes {
-  /** What is searched, as UTF-8. Valid until the next note is loaded. */
+  /** What is searched, as UTF-8. */
   bytes: Buffer
   /** A line that is too long comes after it. */
   tooLong: boolean
@@ -38,8 +38,21 @@ export type LoadedNote = NoteBytes | 'skipped' | 'unreadable'
 
 /** Enough for nearly every note, so nothing is allocated for them. */
 const space = Buffer.allocUnsafeSlow(256 * 1024)
+/** The memory that the text of a note is in. */
+let filled = space.subarray(0, 0)
 
-export function loadNote(abs: string): LoadedNote {
+/** Runs `use` on a note, and then wipes its bytes. A thread lives long, and only
+ *  the text itself tells that a note is a credentials note. */
+export function withNote<R>(abs: string, use: (note: LoadedNote) => R): R {
+  try {
+    return use(loadNote(abs))
+  } finally {
+    filled.fill(0)
+    filled = space.subarray(0, 0)
+  }
+}
+
+function loadNote(abs: string): LoadedNote {
   let file: ReturnType<typeof openRegular>
   try {
     file = openRegular(abs)
@@ -65,10 +78,14 @@ function readAll(fd: number, size: number): Buffer | undefined {
   for (;;) {
     const got = readSync(fd, into, n, into.length - n, null)
     n += got
-    if (got === 0) return into.subarray(0, n)
+    filled = into.subarray(0, n)
+    if (got === 0) return filled
     if (n < into.length) continue
     if (n > MAX_SCAN_BYTES) return undefined
-    into = Buffer.concat([into], Math.min(2 * n, MAX_SCAN_BYTES + 1))
+    const larger = Buffer.allocUnsafeSlow(Math.min(2 * n, MAX_SCAN_BYTES + 1))
+    larger.set(into)
+    into.fill(0)
+    into = larger
   }
 }
 
@@ -118,8 +135,8 @@ function searchedLength(bytes: Buffer, unmarked: boolean): { end: number; tooLon
 
 export interface NoteMatches {
   /** Lines with more of the query's words first, then in the note's order. Most of
-   *  the work, so only for a result that is shown, and before another note is
-   *  loaded. */
+   *  the work, so only for a result that is shown, and while the note's bytes are
+   *  there. */
   snippets: () => Snippet[]
   matchCount: number
   /** There may be more matching lines than `matchCount`. */

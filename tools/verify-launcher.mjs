@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
- * tools/verify-launcher.mjs -- the /usr/bin/cairn launcher policies.
+ * tools/verify-launcher.mjs -- the flags of /usr/bin/cairn.
  *
- * The launcher is written by tools/package-electron.mjs and, unlike app code,
- * its two flags were each the difference between a window and no window on
- * real hardware; both were too late to set from app-main.mjs. The gate pins
- * the exact shapes that were measured, because every one of them has already
- * been wrong once (2026-09-30):
+ * tools/launcher.sh is that script, and tests/frontend/launcher.test.mjs runs it
+ * on made-up computers. Its two flags were each the difference between a window
+ * and no window on real hardware, and app-main.mjs is too late to set them, so
+ * this gate pins the exact shapes that were measured:
  *
  *   1. `--ozone-platform=wayland` when a Wayland socket is advertised and no
  *      X display exists. With no X server an X11 backend dies before any
@@ -15,8 +14,8 @@
  *      appendSwitch in app-main was measured too late while the command-line
  *      flag works.
  *
- *   2. `--disable-gpu` when the DRM driver is `virtio-pci`. On the portability
- *      VM the virtio GL path cannot initialise: Chromium's own SwiftShader
+ *   2. `--disable-gpu` when the DRM driver is `virtio-pci`. In a virtual machine
+ *      the virtio GL path cannot initialise: Chromium's own SwiftShader
  *      fallback never presents a frame, so the window is visible to Electron
  *      (isVisible() true) and absent from the screen -- screenshot-verified in
  *      both states. Software compositing paints reliably. Gated on virtio so a
@@ -35,23 +34,27 @@ import { fileURLToPath } from 'node:url'
 import { SHELL_FILES } from '../electron-shell/shell-files.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
-const PACKAGER = join(ROOT, 'tools', 'package-electron.mjs')
 
 function fail(reason) {
   process.stdout.write(`LAUNCHER result=FAIL reason=${reason}\n`)
   process.exit(1)
 }
 
-let packager
-try {
-  packager = readFileSync(PACKAGER, 'utf8')
-} catch {
-  fail('packager-unreadable')
+const read = (name) => {
+  try {
+    return readFileSync(join(ROOT, 'tools', name), 'utf8')
+  } catch {
+    fail(`unreadable file=tools/${name}`)
+  }
+}
+const launcher = read('launcher.sh')
+if (!read('package-electron.mjs').includes("cpSync(join(ROOT, 'tools', 'launcher.sh'), join(debRoot, 'usr', 'bin', 'cairn'))")) {
+  fail('launcher-not-packaged')
 }
 
 // 1. Wayland-first when no X display exists.
 for (const token of ['--ozone-platform=wayland', 'WAYLAND_DISPLAY:-', 'DISPLAY:-']) {
-  if (!packager.includes(token)) fail(`ozone-policy-missing token=${token}`)
+  if (!launcher.includes(token)) fail(`ozone-policy-missing token=${token}`)
 }
 
 // 2. Software rendering on a virtio GPU -- and ONLY then.
@@ -60,7 +63,7 @@ for (const token of [
   'virtio-pci',
   '/sys/class/drm/card[0-9]*/device/driver',
 ]) {
-  if (!packager.includes(token)) fail(`gpu-policy-missing token=${token}`)
+  if (!launcher.includes(token)) fail(`gpu-policy-missing token=${token}`)
 }
 
 // 3. The shell must not choose a backend itself -- too late to matter.

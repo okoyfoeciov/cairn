@@ -9,7 +9,8 @@ import type { ForQuery } from './query.ts'
 import { Stopped } from './regex-machine.ts'
 import type { Matcher } from './regex-match.ts'
 import { PatternError } from './regex.ts'
-import { MAX_SNIPPETS_PER_FILE, loadNote, searchNote } from './search-file.ts'
+import { MAX_SNIPPETS_PER_FILE, searchNote, withNote } from './search-file.ts'
+import type { LoadedNote } from './search-file.ts'
 import {
   CHUNK,
   CURSOR,
@@ -49,9 +50,10 @@ function answer({ request, stop }: Task): Snippet[] {
 }
 
 function expand({ abs }: ExpandRequest, matchers: ForQuery<Matcher>): Snippet[] {
-  const note = loadNote(abs)
-  if (typeof note === 'string') return []
-  return searchNote(note, matchers, MAX_SNIPPETS_PER_FILE)?.snippets() ?? []
+  return withNote(abs, (note) => {
+    if (typeof note === 'string') return []
+    return searchNote(note, matchers, MAX_SNIPPETS_PER_FILE)?.snippets() ?? []
+  })
 }
 
 /** The hits are posted on the way. */
@@ -65,9 +67,7 @@ function scan(
   const add = (cell: number, n: number): number => Atomics.add(cells, cell, n)
   const paths = rels === '' ? [] : rels.split('\0')
 
-  function scanNote(id: number): void {
-    if (stopped()) throw new Stopped()
-    const note = loadNote(`${root}/${paths[id]}`)
+  function scanNote(id: number, note: LoadedNote): void {
     if (note !== 'skipped') add(SCANNED, 1)
     const found = typeof note === 'string' ? undefined : searchNote(note, matchers, MAX_SNIPPETS_IPC)
     if (found === undefined) {
@@ -85,6 +85,9 @@ function scan(
     const from = add(CURSOR, CHUNK)
     const to = Math.min(from + CHUNK, paths.length)
     if (from >= to) return
-    for (let id = from; id < to && count(FILES_HIT) < MAX_FILES; id++) scanNote(id)
+    for (let id = from; id < to && count(FILES_HIT) < MAX_FILES; id++) {
+      if (stopped()) throw new Stopped()
+      withNote(`${root}/${paths[id]}`, (note) => scanNote(id, note))
+    }
   }
 }
