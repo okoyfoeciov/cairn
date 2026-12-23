@@ -315,19 +315,10 @@ function adoptReaderPath(oldPath: string, newPath: string): void {
 }
 
 /**
- * MEASURED against Obsidian 1.13.7: neither creation gesture prompts. New note
- * creates `Untitled.md` immediately, opens it, and drops the caret into the
- * inline title with the name selected; New folder opens an inline editor on a
- * fresh row in the tree and creates on commit. Cairn prompted with a centred
- * dialog for both, which is a divergence from the reference on the two most
- * common gestures in the app.
- *
- * The inline machinery was already here and simply unused: `tree.beginCreate`
- * (tree.ts:1331) reserves a row host under `parent` for exactly this, and
- * tree.ts:1403's own wiring example shows it was designed to be driven this
- * way. `promptForName` kept `renameFlow` as its last real caller "for now";
- * that has since gone the same way, so it is a fallback for both and a first
- * choice for neither.
+ * [M] Obsidian 1.13.7 prompts for neither creation gesture.  New note creates
+ * `Untitled.md` at once, opens it and puts the caret in the inline title with
+ * the name selected; New folder opens an inline editor on a fresh row of the
+ * tree and creates on commit.
  */
 function newNoteIn(parent: string): void {
   if (isLost()) return
@@ -368,9 +359,8 @@ function newFolderIn(parent: string): void {
       return { ok: true as const }
     },
   })
-  // A collapsed or off-screen parent has no row to host the editor. Rather
-  // than silently doing nothing, fall back to the dialog that used to be the
-  // only path.
+  // A collapsed or off-screen parent has no row to host the editor: ask in the
+  // dialog rather than silently do nothing.
   if (!handle) {
     promptForName({
       title: 'New folder in ' + (parent === '' ? vaultInfo()?.name ?? 'vault' : parent),
@@ -384,16 +374,13 @@ function newFolderIn(parent: string): void {
 }
 
 /**
- * `New secret file` (user feature, 2026-09-16).  Neither creation gesture
- * prompts (§0.17 E22), so neither does this: the name is taken by the tree's
- * inline row editor — the same one `newFolderIn` drives — and the file opens
- * with the template in it.
+ * `New secret file`.  Like the other two gestures it does not prompt (§0.17
+ * E22): the tree's inline row editor takes the name, and the file opens with
+ * the template in it.
  *
- * `beginCreate` is why there is no dialog AND no second rename path: the
- * name is validated by the shared machinery (reserved characters, 255 bytes,
- * Windows names) and an exact-name `createNote` that collides keeps the row
- * open with the message inline (§7.3 case 11), instead of stranding an
- * `Untitled 3.md` the user never asked for.
+ * `beginCreate` validates the name with the shared rules, and an exact-name
+ * `createNote` that collides keeps the row open with the message under it (§7.3
+ * case 11), instead of leaving an `Untitled 3.md` nobody asked for.
  */
 function newSecretIn(parent: string): void {
   if (isLost()) return
@@ -454,11 +441,10 @@ async function createSecretNote(parent: string, name?: string): Promise<void> {
 /**
  * spec-04 §8.3 step 1 — an in-app folder rename KEEPS ITS SUBTREE EXPANDED.
  *
- * The expansion set is PATH-KEYED (CONTRACT §3.4) and Rust's rename moves every
- * path under the folder at once, so without this the set still holds `old` and
- * `old/…` after the snapshot, `restore()` finds neither, and the folder the user
- * just renamed silently COLLAPSES under them along with everything in it.  It is
- * also why §3.4's pruning rule almost never has a dead entry to prune.
+ * The expansion set is keyed by path (CONTRACT §3.4) and the core's rename moves
+ * every path under the folder at once.  With the old keys still in the set,
+ * `restore()` would find neither, and the folder the user just renamed would
+ * collapse under them.
  *
  * `setExpanded` before `refreshTree()` and never after: `applySnapshot` runs
  * `restore()` against whatever the set holds at that moment.
@@ -480,27 +466,16 @@ function rekeyExpanded(oldPath: string, newPath: string): void {
 }
 
 /**
- * §7.3 case 4.  The new path comes back from Rust in `RenameResult.path` and is
- * ADOPTED, never recomputed here — `rename_entry` updates `AppState.open_note`
- * under the write lock (M54) and a frontend that guessed the string would drift
- * from it on the first sanitised character.
+ * §7.3 case 4.  The new path comes back in `RenameResult.path` and is ADOPTED,
+ * never recomputed here: `rename_entry` updates `AppState.open_note` under the
+ * write lock (M54), and a guessed string would drift from it on the first
+ * sanitised character.
  *
- * §0.17's method applied to the rename: THE EDITOR IS THE TREE ROW, not a
- * dialog.  Obsidian's `startRenameFile` puts a `contenteditable` on the row's
- * own title element with the whole name selected and a 2px accent ring around
- * the row (`app.js` `startRename` -> `sm()`; `app.css` `.is-being-renamed`), and
- * `tree.beginRename` has existed for exactly this since the tree was written.
- * This routed through `promptForName`'s centred backdrop dialog instead — the
- * same divergence §0.17 E22 found on the two create gestures, in the third and
- * last place it survived.  The dialog remains the fallback for a path with no
- * row to host the field, and nothing else.
- *
- * TWO THINGS THE FIELD NO LONGER SHOWS, both Obsidian's:
- *   - `.md`.  Its `getTitle()` is `file.basename` and its
- *     `getNewPathAfterRename` re-appends the ORIGINAL extension, so the user
- *     types a name and gets a note.  Here that is `displayName` + `suffix`, and
- *     Rust's `rename_target` would ensure `.md` even if the suffix were dropped.
- *   - a partial selection.  `sm(innerEl)` selects the lot.
+ * [S] The editor is the tree ROW, as in Obsidian's `startRenameFile`, with the
+ * whole name selected.  The field shows the name without its extension, and the
+ * commit puts the ORIGINAL extension back (`getTitle()` is `file.basename`;
+ * `getNewPathAfterRename` re-appends it).  The dialog is only the fallback for a
+ * path with no row to host the field.
  */
 function renameFlow(path: string, isDir: boolean): void {
   if (isLost()) return
@@ -519,15 +494,12 @@ function renameFlow(path: string, isDir: boolean): void {
   async function commit(name: string): Promise<void> {
     // F35: the rename runs ON the editor's write chain — a write that passed
     // step 1 must not rename its temp over the old path after the move — and
-    // hands the editor the rename ITSELF. `adoptRenamedPath` re-checks the
-    // open note at call time, so a switch during the IPC (which re-walks the
-    // vault before replying) leaves the newly opened note alone. `before` is
-    // not read here at all: a pre-await `currentPath()` is the stale value
-    // the bug relabelled with.
-    // F56: the vault is captured before the IPC for the same reason as
-    // `deleteFlow` — a switch under the rename must not apply its aftermath
-    // elsewhere. The IPC itself cannot be un-sent, but the editor and the
-    // expansion set stay untouched and the refresh shows reality.
+    // hands the editor the rename ITSELF.  `adoptRenamedPath` checks the open
+    // note at call time, so a note opened during the IPC is left alone; a
+    // `currentPath()` read before the await would be stale.
+    // F56: the vault is captured before the IPC for the same reason as in
+    // `deleteFlow`.  The IPC cannot be un-sent, but after a switch the editor and
+    // the expansion set stay untouched and the refresh shows reality.
     const here = stillIn()
     await runOnWriteChain(async () => {
       const r = await renameEntry(path, name)
@@ -610,78 +582,16 @@ function moveFlow(sources: { path: string; isDir: boolean }[], destParent: strin
 }
 
 /**
- * §7.3 case 3 — THE DIRTY-DELETE PATH.  Steps 5 and 6 are this file's half
- * (errata 3, Z5's owner table); steps 1-4 are `editor.ts`'s
- * `guardDeleteOfOpenNote()`, and the modal is `modal.ts`'s `openModal()`.
+ * A FAILED DELETE MUST NEVER LOOK LIKE "NOTHING HAPPENED".  The shipped window
+ * has no error console, so a row that simply stays in the tree would explain
+ * nothing: a denied permission, a locked file, a full disk and a read-only
+ * folder all look the same.
  *
- * WHAT THIS FIXES, stated plainly because it shipped broken.
- * `docs/DATA-LOSS-VERIFICATION.md` finding F1: this function used to show a
- * two-button "<name> will be moved to the Trash" dialog that NEVER CONSULTED
- * `isDirty()`.  Deleting the open note with unsaved edits trashed the PRE-EDIT
- * file and dropped the buffer, so the edits were gone and the Trash copy did
- * not contain them — no recovery path anywhere, behind a sentence that reads as
- * if there were one.  That is the exact class of bug this whole project is a
- * defence against, and it survived to a working app.
- *
- * THE THREE MODALS THIS PATH CAN SHOW ARE SEQUENTIAL, NEVER STACKED (§1.6.1
- * behaviour 5).  Every one of them is `await`ed:
- *
- *   1  "Delete note?"                 — the confirmation.  ALWAYS, dirty or not,
- *                                       open or not.  Cancel is the default.
- *   2  "<name> has unsaved changes."  — §7.3 case 3 step 2, and ONLY when the
- *                                       entry being deleted IS the open note or
- *                                       an ancestor folder of it AND the buffer
- *                                       is dirty.  Owned by the guard, because
- *                                       a caller that reads `isDirty()` and then
- *                                       acts on it is reading a value that can
- *                                       change under it.
- *   3  an error report                — only if `delete_entry` itself refuses.
- *
- * WHY THE GUARD IS CALLED AND NOT INLINED.  Steps 1-4 are "cancel both timers,
- * settle the in-flight write, decide, flush, settle again" and every one of
- * those five verbs is `editor.ts` state.  Reproducing the decision here would
- * mean reading `isDirty()` across two awaits, which is precisely the race Z5's
- * owner table exists to prevent.
- *
- * THE ORDERING THAT LOOKS LIKE BELT AND BRACES AND IS NOT (§7.1 rule 1, F3).
- * `x-create: '0'` on every autosave makes an autosave issued AFTER the delete
- * unable to resurrect the note (`dl_05` proves it).  It does NOT close a write
- * that had already passed step 1b when the delete landed — a measured 5.04 ms
- * window on an 11 KB note.  `guardDeleteOfOpenNote` awaits `settleWrites()`
- * twice for that, and returns only when no write is in flight; this function
- * then invokes `delete_entry` with nothing running and nothing armed.  All
- * three mechanisms are required and none of them is redundant.
- *
- * There is no `(deleted)` tab marker — spec-04 §10.4's row is STRUCK.
- */
-/**
- * A FAILED DELETE MUST NEVER LOOK LIKE "NOTHING HAPPENED".
- *
- * This is the fix for a real bug, not a nicety.  Before it, `deleteFlow`'s only
- * response to a refused delete was `reportError`, which is a `console.error` —
- * and there is no error console in the shipped chrome.  So the user clicked
- * `Delete`, confirmed a destructive modal, and the row STAYED IN THE TREE with
- * no explanation whatsoever.  Every plausible cause looked identical and
- * identically silent: a denied permission, a locked file, a full disk, a
- * read-only vault directory.
- *
- * The old Finder/Apple-Event backend made that failure routine rather than
- * exotic — one Deny on the "Cairn wants to control Finder" TCC prompt turned
- * EVERY subsequent Move to Trash into a silent no-op, and §6.4's per-rebuild
- * signature churn re-raised that prompt every rebuild.  `fsops::move_to_trash`
- * has since dropped the Apple Event, which removes that particular cause — but
- * the silence was a defect independent of which backend won, so it is fixed
- * here on its own merits.  `TrashUnavailable`, `io` and the rest now all land
- * on a dialog.
- *
- * Two buttons, because §1.6.1 allows 2 or 3 and a one-button alert is a shape
- * this app does not have.  The second is not filler: the delete failed, the
- * entry is therefore still on disk, and `Show in Finder` is command 20 — the
- * one affordance that lets the user go deal with the file by hand.  Nothing
- * here offers `permanent: true` as a retry.  `fsops::delete_entry`'s flag is
- * deliberately hard to reach from a retry loop, and an error dialog that
- * answers "the Trash refused" with a one-click unrecoverable `unlink` would be
- * the exact data-loss path the flag exists to prevent.
+ * Two buttons, because §1.6.1 allows two or three.  The entry is still on disk,
+ * so the second is `Show in Finder` (command 20), the one way from here to deal
+ * with the file by hand.  Nothing here offers `permanent: true` as a retry: an
+ * error dialog that answers "the Trash refused" with a one-click `unlink` is the
+ * data loss that flag exists to prevent.
  */
 async function reportDeleteFailure(path: string, isDir: boolean, err: unknown): Promise<void> {
   const kind = kindOf(err)
@@ -700,13 +610,9 @@ async function reportDeleteFailure(path: string, isDir: boolean, err: unknown): 
         ? ' The ' + noun + ' was not moved to the Trash and is still in your vault.'
         : ' The ' + noun + ' was not moved to the Trash.'),
     buttons: [
-      // The id is `keep`, not `ok`, and that is not cosmetic: §1.6.1 [N1] is
-      // enforced by a source scan over every shipped `defaultId`, whose
-      // allowlist is the set of ids that MEAN "change nothing".  Dismissing
-      // this dialog changes nothing — the entry stays exactly where it is — so
-      // `keep` is the accurate word as well as the one that keeps that guard at
-      // full strength.  The label the user reads is still `OK`; §1.6.1 says the
-      // id is "stable, not the label" precisely so the two can differ.
+      // The id is `keep`, not `ok`: a test holds every shipped `defaultId` to the
+      // ids that MEAN "change nothing" (§1.6.1 [N1]), and dismissing this dialog
+      // changes nothing.  The label the user reads may differ from the id.
       { id: 'keep', label: 'OK' },
       { id: 'reveal', label: 'Show in Finder' },
     ],
@@ -721,10 +627,9 @@ async function reportDeleteFailure(path: string, isDir: boolean, err: unknown): 
 }
 
 /**
- * The secret entry's delete confirm (user request, 2026-09-16): the Delete
- * button sits one click from Copy and a misclick destroys a credential, so
- * it asks through the app's one modal in §7.3 case 5/6's shape — title,
- * quoted name, Cancel + solid-red Delete.
+ * The secret entry's delete confirm.  Its Delete button sits one click from Copy
+ * and a misclick destroys a credential, so it asks through the app's one modal,
+ * in the file confirm's shape.
  *
  * ONE deliberate divergence from the file confirm: NO `focusId`.  The file
  * confirm focuses Delete, as measured — but a file delete lands in the Trash
@@ -748,13 +653,30 @@ async function confirmDeleteSecret(label: string): Promise<boolean> {
 }
 
 /**
- * The delete confirm, transcribed from Obsidian 1.13.7 (2026-09-14, app.js +
- * live measurement at dpr 1.25): title `Delete file` / `Delete folder`, body
- * `Are you sure you want to delete “<name>”?` (the FULL name WITH extension —
- * `e.name`, not the stem) + `It will be moved to your system trash.`, a
- * non-empty folder's two amber rows, Cancel + SOLID-red Delete with Delete
- * focused, an X that answers Cancel, and NO checkbox (user ruling — Obsidian's
- * `Don't ask again` is deliberately not transcribed).
+ * §7.3 case 3 — THE DIRTY-DELETE PATH.  Steps 5 and 6 are here; steps 1-4 are
+ * `editor.ts`'s `guardDeleteOfOpenNote()`.
+ *
+ * The dialogs come one after the other, never stacked (§1.6.1 behaviour 5): the
+ * confirm, always; the guard's "has unsaved changes", only when the open note is
+ * dirty and goes too, itself or with its folder; an error report, only when
+ * `delete_entry` refuses.
+ *
+ * WHY THE GUARD IS CALLED AND NOT INLINED.  Its steps — cancel both timers,
+ * settle the write in flight, decide, flush, settle again — are all `editor.ts`
+ * state.  To read `isDirty()` here and then act on it is to use a value that can
+ * change across the awaits between them.
+ *
+ * WHY IT SETTLES TWICE (§7.1 rule 1, F3).  An autosave never creates a file, so
+ * one issued AFTER the delete cannot bring the note back (`dl_05`).  That does
+ * not stop a write that had already passed step 1b when the delete landed, a
+ * measured 5.04 ms window on an 11 KB note.  The guard returns only when no
+ * write is in flight and none is armed, and only then is `delete_entry` sent.
+ * None of this is redundant.
+ *
+ * [S] The confirm is Obsidian 1.13.7's: title `Delete file` / `Delete folder`,
+ * the FULL name with its extension (`e.name`, not the stem), a non-empty
+ * folder's two amber rows, Cancel and a SOLID-red Delete that has the focus, an
+ * X that answers Cancel.  [C] Obsidian's `Don't ask again` is left out.
  *
  * Returns whether the caller should CONTINUE a multi-delete: `'cancelled'`
  * (the confirm, or the dirty guard behind it, said stop) breaks the loop;
@@ -816,14 +738,11 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
     await deleteEntry(path, false)
   } catch (err) {
     reportError(err, 'delete')
-    // STEP 6 RUNS EVEN WHEN STEP 5 FAILS, and that is not a tidy-up: a
-    // `'proceed'` from the guard means step 4 already cleared the editor's open
-    // note, so the pane is showing text it can no longer save.  Nothing is lost
-    // by closing it — every path that reaches here has either written the
-    // buffer to disk ("Save and delete", or a clean buffer) or been told
-    // explicitly to drop it ("Delete without saving").  Leaving it on screen
-    // would be the state that LOOKS recoverable and is not, which is the exact
-    // shape of the bug this function is fixing.
+    // STEP 6 RUNS EVEN WHEN STEP 5 FAILS: a `'proceed'` from the guard means
+    // step 4 already cleared the editor's open note, so the pane shows text it
+    // can no longer save.  Nothing is lost by closing it — the buffer was
+    // written to disk, or the user said to drop it — and text left on screen
+    // would LOOK recoverable and not be.
     //
     // Only while nothing else holds the tab.  The file is still there, so a
     // book needs no closing, and neither does the note if it was opened again.
@@ -863,19 +782,15 @@ async function deleteFlow(path: string, isDir: boolean): Promise<'deleted' | 'fa
 }
 
 /**
- * User ruling, 2026-09-14: Delete applies to a whole shift-selection, not
- * just the row under the cursor.  Obsidian's own shape for this
- * (`onDeleteSelectedFiles` → `removeSelection` → one `promptForDeletion` PER
- * file) is transcribed rather than invented: there is no bulk-confirm copy
- * anywhere in its bundle, so N files mean N sequential confirms — each with
- * its own name in it — and a Cancel stops the sequence rather than skipping
- * to the next file.
+ * [C] Delete applies to a whole shift-selection, not just the row under the
+ * cursor.  [S] The shape is Obsidian's (`onDeleteSelectedFiles` →
+ * `removeSelection` → one `promptForDeletion` PER file): N files mean N confirms,
+ * each with its own name in it, and a Cancel stops the sequence rather than
+ * skipping to the next file.
  *
- * A folder swallows its selected descendants (deleting it deletes them; a
- * second confirm for a note that is already gone would read as a bug, and its
- * `notFound` report would send the user hunting for a file that does not
- * exist).  That dedupe is derived, not transcribed, and it is the only half
- * of this function that is.
+ * [D] A folder swallows its selected descendants: a second confirm for a note
+ * that is already gone would read as a bug, and its `notFound` report would send
+ * the user hunting for a file that does not exist.
  */
 async function deleteTargets(entries: { path: string; isDir: boolean }[]): Promise<void> {
   const roots = entries.filter(
@@ -887,20 +802,20 @@ async function deleteTargets(entries: { path: string; isDir: boolean }[]): Promi
 }
 
 /**
- * User feature (2026-11-15) — `Copy file content`.  The pasted text is the
- * FILE NAME, a blank line, then the body as it sits on disk, so a snippet
- * pasted elsewhere still says which note it came from.
+ * `Copy file content`.  The pasted text is the FILE NAME, a blank line, then the
+ * body as it sits on disk, so a snippet pasted elsewhere still says which note
+ * it came from.
  *
  * THE READ DOES NOT CLAIM THE NOTE.  `readNote(path, false)` is command 8's
- * unclaimed form: reading a row to copy it must not make it Rust's `open_note`,
- * or the watcher would stop reporting external changes to the note the editor
- * actually holds.
+ * unclaimed form: reading a row to copy it must not make it the core's
+ * `open_note`, or the watcher would stop reporting external changes to the note
+ * the editor actually holds.
  *
- * THE WRITE TRIES THE ASYNC CLIPBOARD FIRST and command 23 second, the note
- * viewer's Copy order: `navigator.clipboard` has no length cap, while
- * `copy_text` refuses more than 4,096 characters.  Unlike `copyAbsolutePath`,
- * this handler has already awaited the file read before it has text to write,
- * so the IPC fallback is what carries an unfocused window.
+ * THE WRITE TRIES THE ASYNC CLIPBOARD FIRST and command 23 second:
+ * `navigator.clipboard` has no length cap, while `copy_text` refuses more than
+ * 4,096 characters.  This handler has already awaited the file read, so unlike
+ * `copyAbsolutePath` it can lose the click or the focus, and then the command
+ * carries it.
  */
 async function copyFileContent(path: string): Promise<void> {
   let text: string
@@ -922,32 +837,17 @@ async function copyFileContent(path: string): Promise<void> {
 }
 
 /**
- * §0.12 E14 — `Copy absolute path`.  The row's whole implementation.
+ * §0.12 E14 — `Copy absolute path`.  No IPC and no command: `VaultInfo.root` is
+ * already the absolute vault root (§1.5), and §1.3's table is closed.
  *
- * NO IPC AND NO COMMAND: `VaultInfo.root` is already the absolute vault root in
- * this module (§1.5), so the string is composed here and written straight to the
- * clipboard.  §1.3's table is closed, and this path adds no command to it.
+ * NOT `async`, and nothing may be awaited before the write: the engine wants it
+ * to start inside the click, which is why `menu.ts`'s `activate()` calls
+ * `onSelect()` in the click's own task.
  *
- * `writeText` MUST BE REACHED SYNCHRONOUSLY FROM THE CLICK.  WebKit gates the
- * async clipboard on TRANSIENT ACTIVATION (`ClipboardAccessPolicy` defaults to
- * `RequiresUserGesture`), and menu.ts's `activate()` calls `onSelect()` inside
- * the click task for exactly this reason.  Anything awaited before this line —
- * a path lookup, a round trip to Rust — would consume the activation and the
- * promise would reject with `NotAllowedError` for no visible reason.  Do not
- * make this function `async`.
- *
- * A rejection is REPORTED, not swallowed: a copy that silently did nothing is
- * indistinguishable from one that worked until the user pastes.
- *
- * BOTH FAILURE SHAPES ARE CAUGHT, and they are different shapes.  A REJECTED
- * promise (`NotAllowedError`, a lost activation) is the `.catch`.  A missing
- * `navigator.clipboard` — a non-secure context, or a WebKit build without the
- * async clipboard — makes `navigator.clipboard.writeText` a TypeError thrown
- * SYNCHRONOUSLY, before any promise exists for `.catch` to attach to, and it
- * would escape this function into menu.ts's click listener as an uncaught
- * exception.  Every reading of the evidence says the API is there on both
- * platforms; the `try` is here because the cost of being wrong about that is an
- * uncaught error and the cost of the guard is three lines.
+ * A failure is REPORTED, not swallowed: a copy that silently did nothing looks
+ * like one that worked until the user pastes.  There are two shapes of it: a
+ * rejected promise, which `.catch` takes, and a missing `navigator.clipboard`,
+ * which throws before there is a promise, so the `try` takes that one.
  */
 function copyAbsolutePath(rel: string): void {
   const root = vaultRoot()
@@ -964,14 +864,10 @@ function copyAbsolutePath(rel: string): void {
 }
 
 /**
- * §0.16 E18 — THREE MENUS, AND THE CREATE ROWS APPEAR IN TWO OF THEM.
- *
- * A user decision, and Obsidian's own shape: its create rows are built inside
- * `if (t instanceof ZT)`, the folder branch. So a create is only ever offered
- * where its destination is unambiguous — INSIDE this folder, or at the ROOT from
- * empty space — and `destinationFor()` is gone with the ambiguity it existed to
- * paper over. A folder's destination is the folder itself, which needs no helper
- * to say.
+ * §0.16 E18 — three menus, and the create rows are in two of them.  [S] Like
+ * Obsidian's (built inside `if (t instanceof ZT)`, its folder branch), a create
+ * is offered only where its destination is plain: INSIDE this folder, or at the
+ * ROOT from empty space.
  */
 function rowMenu(ev: MouseEvent, path: string | null, isDir: boolean): void {
   const opts = { x: ev.clientX, y: ev.clientY, label: 'Row actions' }
@@ -983,7 +879,7 @@ function rowMenu(ev: MouseEvent, path: string | null, isDir: boolean): void {
         newSecret: () => newSecretIn(''),
         importEpub: () => { void importEpubInto('') },
         // '' IS the vault root (§1.1), and `absolutePath(root, '')` is the
-        // root alone — no trailing slash.  User ruling, 2026-10-23.
+        // root alone — no trailing slash.
         copyPath: () => copyAbsolutePath(''),
       }),
       opts
@@ -994,9 +890,9 @@ function rowMenu(ev: MouseEvent, path: string | null, isDir: boolean): void {
   const onThis = {
     rename: () => renameFlow(path, isDir),
     copyPath: () => copyAbsolutePath(path),
-    // User ruling, 2026-09-14: when the row sits inside a shift-selection the
-    // menu deletes the WHOLE selection, not just the row — the standard
-    // file-browser subject rule, and the dialog names every file anyway.
+    // When the row sits inside a shift-selection the menu deletes the WHOLE
+    // selection, not just the row — the standard file-browser subject rule, and
+    // the dialog names every file anyway.
     remove: () => { void deleteTargets(deleteSubject(path, isDir)) },
   }
   if (!isDir) {
@@ -1032,19 +928,6 @@ function deleteSubject(path: string, isDir: boolean): { path: string; isDir: boo
   return [{ path, isDir }]
 }
 
-/** The one route into the editor.  `openNote` FLUSHES FIRST and ABORTS on a
- *  rejection (§9.2) — the buffer is never dropped to open something else — so
- *  everything this has to do afterwards is report the failure.
- *
- *  `Memoir.md` never reaches the editor: it is the Memoir page's file and
- *  opens as the page, through the same flush-first rule.
- *
- *  The reverse direction lives here too: the page holds its own dirty buffer
- *  outside the editor, so ANY route into the editor (tree click, search hit,
- *  link, restore — not just the note tab) flushes the page first and steps it
- *  aside, aborting on a refused write.  The tab-only version of this lived in
- *  `switchTab` and missed the tree entirely (reported 2026-09-17: selecting a
- *  row from inside Memoir kept the page on screen). */
 function hideFind(): void {
   find?.hide()
 }
@@ -1073,6 +956,13 @@ function toggleFind(): void {
   find?.toggle()
 }
 
+/** The one route into the editor.  `openNote` FLUSHES FIRST and ABORTS on a
+ *  rejection (§9.2), so the buffer is never dropped to open something else, and
+ *  what is left to do here is to report the failure.
+ *
+ *  `Memoir.md` never reaches the editor: it opens as the Memoir page.  From
+ *  inside Memoir every route here (tree click, search hit, link, restore) steps
+ *  the page aside first, not a click on the note tab alone. */
 async function openNoteAt(path: string): Promise<boolean> {
   if (isLost()) return false
   if (path === MEMOIR_PATH) return openMemoir()
@@ -1242,10 +1132,9 @@ async function openPreviewAt(path: string): Promise<boolean> {
 }
 
 /**
- * THE MEMOIR PAGE (user feature, 2026-09-15; rebuilt as a page 2026-09-17).
- * Vault-root `Memoir.md` is shown ONLY in the fixed second tab, and as the
- * journal page — never as a CodeMirror note.  The sidebar never holds its row
- * (tree.ts's MEMOIR_PATH); search results and `[[Memoir]]` links resolve
+ * THE MEMOIR PAGE.  Vault-root `Memoir.md` is shown ONLY in the fixed second tab,
+ * and as the journal page — never as a CodeMirror note.  The sidebar never holds
+ * its row (tree.ts's MEMOIR_PATH); search results and `[[Memoir]]` links resolve
  * through the intact blob and land here through `openNoteAt`'s intercept.
  *
  * LAZY, and that is load-bearing: nothing on the vault-open path writes, so a
@@ -1304,11 +1193,11 @@ async function closeMemoir(): Promise<boolean> {
 }
 
 /**
- * Tab click, either direction.  Fire-and-forget BY DESIGN: the click already
- * happened and there is nothing to answer — success moves the tab, and a
- * refused flush keeps the current one, which IS the "flush + block on
- * conflict" ruling.  `tabs.path` is the note tab's note and survives a Memoir
- * visit untouched, so switching back reopens it rather than guessing.
+ * A tab click, or Mod-1 / Mod-2.  Nothing waits for it: success moves the tab.
+ * On the way INTO Memoir a note that cannot be written keeps the note tab; on the
+ * way out the journal steps aside even when its write is refused (`closeMemoir`).
+ * `tabs.path` is the note tab's document and survives a Memoir visit, so coming
+ * back reopens it.
  */
 function switchTab(which: TabId): void {
   void (async () => {
@@ -1539,40 +1428,16 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   // §3.3: both banners, both independent bits.  They are siblings of the
   // scroller and shorten it; the vault bar does not move.
   setCapBanners(info.truncated, info.truncatedDepth)
-  // §7.3 case 16 / §0.12 E14 — THE READ PATH FOR `watching`, and it is BOTH
-  // directions, not just the clear.
+  // §7.3 case 16 — `watching` decides in BOTH directions, because the event can be
+  // missed: the vault opens on its own thread and may report before this page
+  // listens.  A missed one would leave a dead tree with no bar, and the bar is the
+  // only host of `[ Refresh ]`.  The hint is empty: only the event carries it.
   //
-  // This line used to be `if (info.watching) clearWatchDegraded()` and nothing
-  // else, so the bar was drawn ONLY by the `nc://watch-degraded` event. That was
-  // survivable while the toolbar existed, because nav slot 4's Refresh button
-  // was in the markup unconditionally and a missed event cost only its lit
-  // state. E14 deleted that button and made this bar the ONLY host of the
-  // `[ Refresh ]` that calls `rescan_all()` — so a missed event now costs the
-  // control itself, and `watching: false` with no bar is a vault whose tree is
-  // silently dead for the whole session.
-  //
-  // WHAT THIS DELIBERATELY DOES NOT FIX (§0.12.2, a user decision): a NETWORK
-  // vault (NFS/SMB, §7.3 case 9) has `watching: true` — the watch registers, it
-  // simply never fires — so no bar is drawn and there is no route to
-  // `rescan_all()` at all. That is ACCEPTED, not overlooked: a menu row and a
-  // keybinding were both offered and declined, because neither is worth a
-  // permanent affordance for a configuration this user does not have. A network
-  // vault picks up external changes on its next OPEN. Do not "fix" it by
-  // drawing the bar when `watching` is true — that would put a warning about a
-  // broken watcher on every healthy network vault, which is a lie.
-  //
-  // The event IS missable, and by design rather than by accident. `setup()`
-  // spawns the vault open on its own thread, which can emit both
-  // `nc://watch-degraded` and `nc://vault-opened` before this page has parsed
-  // the bundle and registered a listener; Tauri drops an event with no
-  // listener rather than queueing it. §7.5's `current_vault()` fallback exists
-  // precisely because that race is real — it is how the vault gets applied at
-  // all when the events are lost — and `VaultInfo.watching` is the same fact,
-  // carried on a value instead of an event.
-  //
-  // So: `watching` is authoritative and this is Z2's shape again (a read path
-  // for a fact that only had a write path). `hint` is deliberately empty here —
-  // only the event carries Rust's hint, and the line alone is true without it.
+  // A NETWORK vault (NFS/SMB, case 9) registers a watch that never fires, so
+  // `watching` is true and no bar is drawn.  That is a user decision (§0.12.2): it
+  // picks up outside changes on its next open.  Never draw the bar while
+  // `watching` is true: it would warn about a broken watcher on every healthy
+  // network vault.
   if (info.watching) clearWatchDegraded()
   else setWatchDegraded('watch-error', '')
   bar.setVault(info)
@@ -1584,26 +1449,15 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   search.setVaultNoteCount(info.nNotes)
   if (switched) search.reset(info.nNotes)
 
-  // The tree: `setExpanded`, the snapshot, then `setScrollTop`.
+  // The tree: `setExpanded`, the snapshot, then `setScrollTop`, in that order
+  // (this file's header, rule 1).  §7.6.1: `info.expanded` and `info.scrollTop` are
+  // the view state saved for this vault.  Rust has already truncated `expanded` to
+  // 2,000 and clamped `scrollTop` finite and >= 0, so nothing is re-validated here.
   //
-  // §7.6.1 (errata 3, Z2) — THE READ PATH, and both halves of it are here.
-  // `info.expanded` and `info.scrollTop` are the persisted per-vault view state
-  // that `prefs.rs` has always stored and that nothing sent back until Z2
-  // widened `VaultInfo`; without them the tree opened fully collapsed and the
-  // sidebar at the top on every launch.  Rust has already truncated `expanded`
-  // to 2,000 and clamped `scrollTop` finite and >= 0, so nothing is re-validated
-  // here.
-  //
-  // ONLY WHEN `switched`, and that is normative, not an optimisation: a
-  // `rescan_all` and a re-emitted `nc://vault-opened` both carry the state as it
-  // was PERSISTED, and re-applying it on a refresh would collapse every folder
-  // the user has expanded since the vault opened (the debounce means the newest
-  // expansions are not in that set yet). See
-  // `applyVaultInfo` in tests/frontend/vault-restore.test.mjs.
-  //
-  // The ORDER does not move: `setExpanded` BEFORE the snapshot, because
-  // `restore()` then applies the set in the same pass that resolves the cursor;
-  // `setScrollTop` AFTER it, because the clamp needs real content height.
+  // ONLY WHEN `switched`: a `rescan_all` and a re-emitted `nc://vault-opened` both
+  // carry the state as it was last SAVED, and the debounce means that the newest
+  // expansions are not in it.  Applied on a refresh, it would collapse folders the
+  // user has just opened.
   //
   // The recovered text goes in BEFORE the snapshot, so that the tree's own
   // check of the open note marks one whose file has gone (§7.3 case 5).
@@ -1631,24 +1485,13 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
     resumeAfterVaultRestored()
   }
 
-  // §0.12 E14 — SORTING IS PINNED TO FILE NAME A-Z, and this is the whole of it.
+  // §0.12 E14 — SORTING IS PINNED TO FILE NAME A-Z.  There is no sort menu, so a
+  // vault whose saved `sort` is another order would keep it with nothing on screen
+  // to change it back.  It is corrected once here, and `patchUi` persists it.
   //
-  // E14 deleted the sort menu at the user's request.  The four orders, §1.3
-  // command 7 and the persisted per-vault `sort` all SURVIVE — the ruling was
-  // "no UI", not "no sorter" — which leaves exactly one hole: a vault whose
-  // state.json already says 2 would open by modified-time forever, with nothing
-  // left on screen that could change it back.  So a non-zero mode is corrected
-  // ONCE, here, on the path every vault open goes through.
-  //
-  // Deliberately AFTER `lastNote` opens and after the tree is drawn: the
-  // correction is rare (only a vault sorted before E14 shipped), and doing it
-  // late means the common case pays nothing and the rare case redraws a tree
-  // that is already on screen rather than delaying the first paint.
-  //
-  // `patchUi` persists it, so the SECOND open of the same vault takes this
-  // branch no more.  A failure is reported and dropped: the vault is perfectly
-  // usable in the wrong order, and a modal about sort order on every launch
-  // would be worse than the wrong order.
+  // AFTER `lastNote` opens and the tree is drawn: the rare vault that needs it
+  // redraws a tree already on screen, and the first paint is never delayed.  A
+  // failure is only reported: the vault is perfectly usable in the wrong order.
   if (info.sort !== 0) {
     try {
       await setSort(0)
@@ -1661,26 +1504,15 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
     if (replaced()) return
   }
 
-  // §7.4 row 3.  On a vault with no `lastNote` — every first open of a new
-  // vault — the tab must not be left showing the note from the vault before it.
-  //
-  // WHAT THIS LINE IS FOR CHANGED TWICE IN ONE DAY, so it is worth stating what
-  // it does NOW rather than what it used to. It was originally about
-  // `.empty-state`: `setFirstRun(true)` hid that element and `setFirstRun(false)`
-  // did not put it back, so without this call a bare vault showed nothing at
-  // all. §0.44 E89 deleted the first-run panel and §0.45 E91 deleted
-  // `.empty-state` itself, so BOTH halves of that reason are gone — and the
-  // call stays, because `setNote(null)` also hides the TAB, which is §7.4 row 3
-  // and is now the only thing that distinguishes "no note open" on screen.
+  // §7.4 row 3.  On a vault with no `lastNote` the tab must not go on showing the
+  // note of the vault before it; a hidden tab is all that says "no note open".
   // `noteTabPath`, not what is on screen: a book or a file stepped aside for
   // Memoir still holds the tab.
   if (noteTabPath() === null) tabs.setNote(null)
 
-  // §5.11, "run it": on the first animation frame AFTER `nc://vault-opened`,
-  // and — per the fixture — after the note is OPEN.  Running it in `boot()`,
-  // as the scaffold did, measures a `.tab` that §7.4 correctly hides when no
-  // note is open, which is four guaranteed FAILs in a gate whose whole
-  // condition is `fail === 0 && skip === 0`.
+  // §5.11, "run it": on the first animation frame AFTER `nc://vault-opened` and
+  // after the note is OPEN.  In `boot()` it would measure a `.tab` that §7.4 hides
+  // while no note is open, and gate G9 allows no failure and no skip.
   if (!probeDone) {
     probeDone = true
     runGeometryProbe()
@@ -1812,35 +1644,16 @@ async function flushForReload(): Promise<void> {
 function boot(): void {
   mountChrome()
 
-  /* THE WHEEL GLIDE IS DELETED WITH THE WEBKIT SHELL (§8.2 step 10).
-     `src/wheel.ts` existed to reproduce CHROMIUM's wheel glide on WebKit, whose
-     own law (`min(distance/1000, 200ms)`, no floor) turns a small notch into a
-     three-frame step.  On Chromium the engine already IS the glide, and the
-     module SUPPRESSED the native one by calling `preventDefault()` on a
-     non-passive listener — measured on the first Electron run, spike P §5.
-     Withholding it was the fix; deleting it with the engine it was written for
-     is the end of that story, exactly as spike P said it should be. */
 
   // §7.4 row 3: with no note open the tab is NOT RENDERED.  `mountChrome()`
-  // above has already hidden it, before any await, so the scaffold's visible
-  // `.tab is-active` never reaches a frame.
+  // above has already hidden the one `index.html` ships.
 
-  // CONTRACT §6.1: the window is created `visible: false` and shown by the
-  // frontend on its first animation frame, and §7.5: `setup()` MUST NOT block
-  // on the vault walk.  Together those are what keep an empty grey rectangle
-  // off the screen during the walk.
+  // §6.1, §7.5: the window is created hidden and shown on this page's first frame,
+  // so no empty rectangle is on screen while the vault is walked.  The timer is for
+  // a frame that never comes: a locked screen, a covered window.
   //
-  // Raced with a timeout: if the first frame is ever delayed or lost — locked
-  // screen, occluded window, compositor hiccup — the app still appears instead
-  // of sitting invisible.
-  // `show()` is idempotent, so whichever fires first wins and the other is a
-  // no-op; on the normal path rAF wins and behaviour is unchanged.
-  //
-  // `emitFrontendReady` is the same moment through the other channel: the
-  // direct `show()` above needs `core:window:allow-show`, which dl_28
-  // deliberately withholds from the webview (gap G-b), so where it is denied
-  // Rust shows the window on this event instead (lib.rs, unrestricted side).
-  // Either path maps the same window; both firing is a harmless no-op.
+  // Both calls show the window, and a second show changes nothing.
+  // `frontend-ready` also tells `app-main.mjs` that this page is listening.
   let shown = false;
   const showOnce = (): void => {
     if (shown) return;
@@ -1976,10 +1789,9 @@ function boot(): void {
   })
 
   /* ── the tab strip and the vault bar. ─────────────────────────────────── */
-  // User ruling 2026-09-16: BOTH tabs are FIXED and carry no close button, so
-  // the strip takes no flush/close deps — only tab selection.  Delete, vault
-  // switch and quit all go through `showEmpty` and leave the pane empty with
-  // Memoir one click away.
+  // BOTH tabs are FIXED and carry no close button, so the strip takes no
+  // flush/close deps — only tab selection.  Delete, vault switch and quit all go
+  // through `showEmpty` and leave the pane empty with Memoir one click away.
   // In-note find is NOTE VIEWER ONLY: the bar overlays `main.editor` (which
   // also hosts the Memoir page), so it is mounted on the pane but the toggle
   // refuses while the page is visible and every route to the page hides it.
@@ -1995,9 +1807,6 @@ function boot(): void {
     onDocChanged: (cb) => onFindDocChanged(cb),
   })
   tabs = createTabStrip({
-    // §0.30 E71 — NO `newNote` HERE ANY MORE.  It was the tab strip's `+`, and
-    // that button is deleted; Mod-N below is unchanged and still carries the
-    // same destination rule.
     onSelect: (which) => switchTab(which),
   })
 
@@ -2014,15 +1823,9 @@ function boot(): void {
 
   /* ── the chrome: the banners, the window controls, seven shortcuts. ─────── */
   chromeHandle = wireChrome({
-    // Mod-N creates BESIDE the cursor, which is what `destinationFor(_, false)`
-    // computed before §0.16 E18 deleted it: that helper's only other caller was
-    // the row menu, and its `isDir` branch died with the file menu's create
-    // rows, leaving `parentOf` under a second name.
-    //
-    // REPORTED, NOT CHANGED: with the cursor ON A FOLDER this still creates the
-    // note in that folder's PARENT, which is not what E18's own model would
-    // predict. It is pre-existing, it is not what the user asked about, and
-    // changing a keyboard shortcut's destination is not a silent edit.
+    // Mod-N creates BESIDE the cursor.  REPORTED, NOT CHANGED: with the cursor ON
+    // A FOLDER that is the folder's PARENT, while §0.16 E18's rule would put the
+    // note inside it.  Where a shortcut creates is not a silent edit.
     newNote: () => newNoteIn(parentOf(tree.cursorPath() ?? '')),
     // §7.3 case 16's `[ Refresh ]`.  The VaultInfo it resolves to is discarded
     // on purpose: §1.4 makes `nc://vault-opened` the ONE application point, and
@@ -2031,8 +1834,8 @@ function boot(): void {
     toggleSearch: () => search.toggle(),
     toggleFind: () => toggleFind(),
     switchVault: () => bar.openPopup(),
-    // User ruling 2026-09-16: Mod-1 / Mod-2 select the note / Memoir tab —
-    // the same flush-first `switchTab` the tab clicks go through.
+    // Mod-1 / Mod-2 select the note / Memoir tab — the same flush-first
+    // `switchTab` the tab clicks go through.
     selectTab: (which) => switchTab(which),
     // §0.7 E9.  Straight into the SAME debounced patch every other persisted
     // dimension uses — no new command, no new event, no second write path.
@@ -2092,14 +1895,9 @@ function boot(): void {
   void currentVault()
     .then((st) => {
       if (st.state === 'none') {
-        // §0.44 E89 — THE PROMPT IS GONE; THE STATE IS NOT.  `setFirstRun(true)`
-        // drew a centred `Open folder as vault…` button here and the user ruled
-        // it out: the vault bar's switcher at the bottom left is the picker, in
-        // this state as in every other.  What is left is telling the bar that
-        // there is no vault, which is the `null` arm `VaultBar.setVault` has
-        // always documented — it gives the button the "Open a vault" label
-        // instead of "Switch vault — <name>", and a screen reader has no other
-        // way to tell the two apart.
+        // §0.44 E89: no prompt is drawn here, by ruling; the vault bar's switcher
+        // is the picker in this state too.  `null` gives its button the "Open a
+        // vault" label, and a screen reader has no other way to tell.
         bar.setVault(null)
         // Held text and no vault: the vault was lost before the page died, or
         // while it was dead.  The text waits, read-only, behind the same bar.
