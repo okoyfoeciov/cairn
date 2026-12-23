@@ -17,10 +17,12 @@
  * publish -- three things CONTRACT §9 E5 says this app will never do.
  * ============================================================================
  *
- * WHAT IT REFUSES TO DO. It does not build. `cairn.node` and
- * `electron-shell/app/` must already exist and be current, and it says so
+ * WHAT IT REFUSES TO DO. It does not build `cairn.node` or
+ * `electron-shell/app/`: both must already exist and be current, and it says so
  * rather than quietly packaging a stale artefact -- which is exactly how gate
  * G9 lost a day on 2026-09-08 (docs/PENDING-USER-ACTIONS.md item 1).
+ * `electron-shell/core/` it does build, every time: esbuild takes milliseconds,
+ * so there is no reason to risk a stale one.
  *
  *   node electron-shell/build-native.mjs && node electron-shell/build-app.mjs
  *   node tools/package-electron.mjs [--deb]
@@ -35,6 +37,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SHELL_FILES } from '../electron-shell/shell-files.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SHELL = join(ROOT, 'electron-shell')
@@ -43,10 +46,11 @@ const OUT = join(ROOT, 'out')
 
 const DEB = process.argv.includes('--deb')
 
-/* §9 E1's identity, from `package.json` -- its last home. It lived in
-   `tauri.conf.json` until step 10 deleted that file, and there is exactly one
-   copy of it: `app-main.mjs` reads the same field for `state.json`'s directory,
-   so the bundle and the state file cannot drift apart. */
+/* §9 E1's identity, from `package.json`.  A checkout reads the same field for
+   `state.json`'s folder.  The packaged app does not: the package.json staged
+   below has no `identifier`, so there the name written in app-main.mjs's
+   prefsPath() counts.  Change both together (shell-syntax.test.mjs compares
+   them), or the installed app keeps its old folder. */
 const conf = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 const NAME = conf.productName ?? 'Cairn'
 const ID = conf.identifier ?? 'com.cairn.app'
@@ -66,6 +70,11 @@ if (!existsSync(join(SHELL, 'cairn.node')))
   fail('no-addon', 'run: node electron-shell/build-native.mjs')
 if (!existsSync(join(SHELL, 'app', 'index.html')))
   fail('no-bundle', 'run: node electron-shell/build-app.mjs')
+try {
+  execFileSync(process.execPath, [join(SHELL, 'build-core.mjs')], { stdio: 'inherit' })
+} catch {
+  fail('core-build', 'node electron-shell/build-core.mjs failed')
+}
 
 /* THE BUNDLE MUST BE SELF-CONTAINED. `build-app.mjs` used to link the stylesheet
    out to `../../src/styles/`, which works from a checkout and renders a
@@ -77,19 +86,9 @@ if (indexHtml.includes('../../src/'))
   fail('bundle-not-self-contained', 'electron-shell/app/index.html still links out to src/')
 
 /* ── the app payload: what goes under resources/app ───────────────────────── */
-const APP_FILES = [
-  'app-main.mjs',
-  'confine.mjs', // imported by app-main.mjs: without it the package cannot start
-  'drafts.mjs', // likewise
-  'native.mjs',
-  'preload.cjs',
-  'cairn.node',
-  'app', // the built frontend: index.html (CSS inlined) + app.js
-]
-
 function stageApp(appDir) {
   mkdirSync(join(appDir, 'electron-shell'), { recursive: true })
-  for (const f of APP_FILES) cpSync(join(SHELL, f), join(appDir, 'electron-shell', f), { recursive: true })
+  for (const f of SHELL_FILES) cpSync(join(SHELL, f), join(appDir, 'electron-shell', f), { recursive: true })
 
   /* CONTRACT §5.11's probe, shipped. The Tauri build ships it too --
      `lib.rs:103` compiles it in with `include_str!` -- and gate G10 will need a

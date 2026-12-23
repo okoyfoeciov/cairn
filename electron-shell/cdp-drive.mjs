@@ -10,7 +10,7 @@
  *
  * The editor view is reached through CM6's own DOM back-pointer
  * (`.cm-content` -> `cmTile.root.view`, which is what `EditorView.findFromDOM`
- * reads), so no harness seam is needed in `preload.cjs`.  `ready()` fails
+ * reads), so no harness seam is needed in `preload.cjs`.  `launch` fails
  * loudly if that pointer ever stops resolving.
  */
 
@@ -42,6 +42,61 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** The page-side accessor every `evaluate` expression can call as `V()`. */
 const VIEW = "const V = () => document.querySelector('.cm-content').cmTile.root.view;"
+
+/**
+ * The DevTools connection to the page of an app started with
+ * `--remote-debugging-port=0`, for `launch` and for the suites with a launch of
+ * their own.  Call it in the same tick as the spawn, or the start of stderr is
+ * lost.  It never ends the app, on a failure either: the caller started it.
+ *
+ * `onEvent` gets every message that is not the answer to a `send`.
+ */
+export async function connect(child, { onEvent } = {}) {
+  let err = ''
+  child.stdout.on('data', () => {})
+  child.stderr.on('data', (d) => { err += d })
+  const port = await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('no DevTools port within 30s\n' + err)), 30_000)
+    const scan = () => {
+      const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(err)
+      if (m) { clearTimeout(t); resolve(Number(m[1])) }
+    }
+    child.stderr.on('data', scan)
+    child.once('exit', () => { clearTimeout(t); reject(new Error('app exited before DevTools came up\n' + err)) })
+    scan()
+  })
+  const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+  let target = null
+  for (let i = 0; i < 200 && !target; i++) {
+    target = (await targets()).find((t) => t.type === 'page' && /index\.html/.test(t.url)) ?? null
+    if (!target) await sleep(100)
+  }
+  if (!target) throw new Error('no page target\n' + err)
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
+  let id = 0
+  const pending = new Map()
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data)
+    if (!m.id) { onEvent?.(m); return }
+    const answer = pending.get(m.id)
+    pending.delete(m.id)
+    answer?.(m)
+  }
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const n = ++id
+    const t = setTimeout(() => { pending.delete(n); reject(new Error(method + ' timed out')) }, 20_000)
+    pending.set(n, (m) => {
+      clearTimeout(t)
+      if (m.error) reject(new Error(method + ': ' + JSON.stringify(m.error)))
+      else resolve(m.result)
+    })
+    ws.send(JSON.stringify({ id: n, method, params }))
+  })
+  // Never throws: the caller's next step is to end the app.
+  const close = () => { try { ws.close() } catch {} }
+  return { port, targets, send, close, stderr: () => err }
+}
 
 /**
  * Launch the app with `files` ({ relPath: text }) as its vault and `note` as
@@ -83,56 +138,19 @@ export async function launch({ files, note, env = {}, state, main, bin }) {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  let err = ''
-  child.stdout.on('data', () => {})
-  child.stderr.on('data', (d) => { err += d })
   const exited = new Promise((r) => child.once('exit', r))
 
-  let ws = null
+  let cdp = null
   const close = async () => {
-    try { ws && ws.close() } catch {}
+    cdp?.close()
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     await exited
     try { rmSync(work, { recursive: true, force: true }) } catch {}
   }
 
   try {
-    const port = await new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('no DevTools port within 30s\n' + err)), 30_000)
-      const scan = () => {
-        const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(err)
-        if (m) { clearTimeout(t); resolve(Number(m[1])) }
-      }
-      child.stderr.on('data', scan)
-      child.once('exit', () => { clearTimeout(t); reject(new Error('app exited before DevTools came up\n' + err)) })
-      scan()
-    })
-    let target = null
-    for (let i = 0; i < 200 && !target; i++) {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-      target = list.find((t) => t.type === 'page' && /index\.html/.test(t.url)) ?? null
-      if (!target) await sleep(100)
-    }
-    if (!target) throw new Error('no page target\n' + err)
-    ws = new WebSocket(target.webSocketDebuggerUrl)
-    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
-    let id = 0
-    const pending = new Map()
-    ws.onmessage = (ev) => {
-      const m = JSON.parse(ev.data)
-      const p = m.id && pending.get(m.id)
-      if (p) { pending.delete(m.id); p(m) }
-    }
-    const send = (method, params = {}) => new Promise((resolve, reject) => {
-      const n = ++id
-      const t = setTimeout(() => { pending.delete(n); reject(new Error(method + ' timed out')) }, 20_000)
-      pending.set(n, (m) => {
-        clearTimeout(t)
-        if (m.error) reject(new Error(method + ': ' + JSON.stringify(m.error)))
-        else resolve(m.result)
-      })
-      ws.send(JSON.stringify({ id: n, method, params }))
-    })
+    cdp = await connect(child)
+    const { port, send, stderr } = cdp
     const evaluate = async (expr) => {
       const r = await send('Runtime.evaluate', {
         expression: `(async () => { ${VIEW} return (${expr}) })()`,
@@ -163,10 +181,10 @@ export async function launch({ files, note, env = {}, state, main, bin }) {
       ok = await evaluate(`(() => { try { return V().state.doc.length > 0 } catch { return false } })()`)
       if (!ok) await sleep(100)
     }
-    if (!ok) throw new Error('the editor view never resolved through cmTile, or the note never loaded\n' + err)
+    if (!ok) throw new Error('the editor view never resolved through cmTile, or the note never loaded\n' + stderr())
     await evaluate('(V().focus(), 1)')
     await frames()
-    return { pid: child.pid, vault, stateDir, port, send, evaluate, frames, key, click, close, stderr: () => err }
+    return { pid: child.pid, vault, stateDir, port, send, evaluate, frames, key, click, close, stderr }
   } catch (e) {
     await close()
     throw e

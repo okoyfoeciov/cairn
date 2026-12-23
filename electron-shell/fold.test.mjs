@@ -46,34 +46,9 @@
  */
 
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import process from 'node:process'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { NO_DISPLAY } from './have-display.mjs'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = dirname(HERE)
-
-function electronBinary() {
-  const dist = join(ROOT, 'node_modules', 'electron', 'dist')
-  if (process.platform === 'darwin') {
-    return join(dist, 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  }
-  return join(dist, 'electron')
-}
-
-const BIN = electronBinary()
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
+import { SKIP } from './cdp-drive.mjs'
+import { runProbe } from './run-probe.mjs'
 
 /**
  * The row pitch — READ FROM THE PROBE (`d.rowH`), never a literal.  It was a
@@ -86,68 +61,20 @@ const NEAR = (value, rowH, tol = 0.02) => {
   return Math.min(rem, rowH - rem) < tol
 }
 
-function runProbe() {
-  return new Promise((resolve, reject) => {
-    const work = mkdtempSync(join(tmpdir(), 'cairn-fold-'))
-    const cleanup = () => {
-      try { rmSync(work, { recursive: true, force: true }) } catch {}
-    }
-    const vault = join(work, 'vault')
-    // TWO folders, because assertion 5 needs a SECOND collapsible row to prove
-    // the arming is not global. `Agent` sorts first, so it is the `.tr.d` the
-    // probe clicks; `Moldco` is the control.
-    mkdirSync(join(vault, 'Agent'), { recursive: true })
-    mkdirSync(join(vault, 'Moldco'), { recursive: true })
-    writeFileSync(join(vault, 'Agent', 'Memory.md'), 'm\n')
-    writeFileSync(join(vault, 'Agent', 'settings.md'), 's\n')
-    writeFileSync(join(vault, 'Moldco', 'plan.md'), 'p\n')
-    // Sorts after both folders, so it is the row the fold has to push down.
-    writeFileSync(join(vault, 'zz-after.md'), 'z\n')
-
-    const child = spawn(BIN, [join(HERE, 'app-main.mjs')], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        CAIRN_HEADLESS: '1',
-        CAIRN_FOLD_PROBE: '1',
-        CAIRN_VAULT: vault,
-        // Hermetic (spike-M D1): a test that boots the app must not rewrite the
-        // vault, recents or geometry of the person running it.
-        CAIRN_STATE_DIR: join(work, 'state'),
-        CAIRN_ELECTRON_GEOM: '1200x800',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
-    let out = ''
-    let err = ''
-    child.stdout.on('data', (d) => { out += d })
-    child.stderr.on('data', (d) => { err += d })
-
-    const kill = setTimeout(() => {
-      child.kill('SIGKILL')
-      cleanup()
-      reject(new Error('fold probe timed out after 90s\nstdout:\n' + out + '\nstderr:\n' + err))
-    }, 90_000)
-
-    child.on('error', (e) => { clearTimeout(kill); cleanup(); reject(e) })
-    child.on('exit', () => {
-      clearTimeout(kill)
-      const line = out.split('\n').find((l) => l.startsWith('FOLD '))
-      if (!line) {
-        cleanup()
-        reject(new Error('no FOLD line\nstdout:\n' + out + '\nstderr:\n' + err))
-        return
-      }
-      const result = JSON.parse(line.slice('FOLD '.length))
-      cleanup()
-      resolve(result)
-    })
-  })
+// TWO folders, because assertion 5 needs a SECOND collapsible row to prove the
+// arming is not global. `Agent` sorts first, so it is the `.tr.d` the probe
+// clicks; `Moldco` is the control.
+const FILES = {
+  'Agent/Memory.md': 'm\n',
+  'Agent/settings.md': 's\n',
+  'Moldco/plan.md': 'p\n',
+  // Sorts after both folders, so it is the row the fold has to push down.
+  'zz-after.md': 'z\n',
 }
 
 let cached = null
-const probeOnce = async () => (cached ??= await runProbe())
+const probeOnce = async () =>
+  (cached ??= await runProbe({ tag: 'FOLD', env: { CAIRN_FOLD_PROBE: '1' }, files: FILES }))
 
 /** The named row's `translateY` in one sampled frame, or `null`. */
 const yOf = (frame, name) => {
@@ -224,7 +151,7 @@ test('§0.44 E90 the children HOLD their positions and the row below slides — 
     'the row below the folder must be pushed down by the band, got ' + travel)
   // Exact where it can be: the fold must END on a whole number of rows.  A
   // small tolerance, not `=== 0`: `yOf()`'s reading is itself rounded to 2
-  // decimals (app-main.mjs's `num()`), which a non-integer ROW_H can put a
+  // decimals (harness/fold.mjs's `num()`), which a non-integer ROW_H can put a
   // few thousandths off an exact multiple.
   assert.ok(NEAR(yOf(last, 'zz-after'), ROW_H),
     'the fold settled on a fractional row: ' + yOf(last, 'zz-after') + ' (rowH ' + ROW_H + ')')

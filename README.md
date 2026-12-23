@@ -65,7 +65,8 @@ so it never touches the real one.
 ## Where things live
 
 - `electron-shell/` — `app-main.mjs` (the shell), `native.mjs` (the addon seam), `preload.cjs`, the
-  build scripts. `npm run electron:app` ends in `electron app-main.mjs`.
+  build scripts, and `harness/` (the probes the real-engine suites read).
+  `npm run electron:app` ends in `electron app-main.mjs`.
 - `core/` — the Rust core. `core/src/` is the library, `core/napi/` the Node-API wrapper,
   `core/tests/` the data-loss and vault suites.
 - `src/` — the frontend. `main.ts` boots and wires; every other file owns one subject. The EPUB

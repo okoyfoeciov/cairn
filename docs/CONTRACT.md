@@ -562,7 +562,7 @@ nothing else), and **the watcher started**. `CAIRN_DIAG=1` logs the event bus in
 
 #### §0.21.1 — DELETED (a deleted app's artefacts outlive the deletion; a measurement of a stale binary is not a measurement).
 
-#### §0.21.3 — DELETED (G10's instrument — E37; G10 and `tools/g10.mjs` were removed. `tools/png.mjs` remains as a PNG reader/writer; there is no pixel-diff or capture-app tool any more, and the one capture path is the `CAIRN_CAPTURE` seam in `app-main.mjs`).
+#### §0.21.3 — DELETED (G10's instrument — E37; G10 and `tools/g10.mjs` were removed. `tools/png.mjs` remains as a PNG reader/writer; there is no pixel-diff or capture-app tool any more, and the one capture path is the `CAIRN_CAPTURE` seam in `electron-shell/harness/capture.mjs`).
 
 ### §0.22 — macOS runs, the gate window, the watcher (E39–E45)
 
@@ -791,9 +791,11 @@ the cell as well applied the em twice and every value compounded to 12.25px. The
 #### §0.24.10 — The template-literal trap
 
 A backtick inside a comment in a page script passed to `executeJavaScript` ends the template
-literal and makes `app-main.mjs` a `SyntaxError` at load, presenting as a launch that hangs with no
-output. `tests/frontend/shell-syntax.test.mjs` runs `node --check` over every `.mjs` / `.cjs` in
-`electron-shell/`, in about 40 ms, and fails with the diagnosis rather than with a timeout.
+literal and makes its file a `SyntaxError` at load. The page scripts are the probes in
+`electron-shell/harness/`: `app-main.mjs` names the probe that did not load and exits 1. In a file
+`app-main.mjs` imports itself the same mistake presents as a launch that hangs with no output.
+`tests/frontend/shell-syntax.test.mjs` runs `node --check` over every `.mjs` / `.cjs` in
+`electron-shell/` and its `harness/`, in about 40 ms a file, and fails with the diagnosis.
 
 
 
@@ -1783,8 +1785,7 @@ only at 1.25. On a dpr-1 host, CDP `Emulation` alone lays a 1.2px box out at **1
 grid) and `contain: paint` against `none` differ in **0 of 2,892,000 px**; with the real
 `--force-device-scale-factor` the box is 1.2000000477 and they differ by **8,372 px**. Tests that
 depend on snapping launch with the REAL switch and assert the rasterisation scale, not merely
-`devicePixelRatio`. `app-main.mjs`'s `CAIRN_CAPTURE_DPR` comment claiming emulation *"is the better
-lever here"* was stale for any capture whose scale differs from the host's; it is struck in place.
+`devicePixelRatio`. The same goes for any `CAIRN_CAPTURE_DPR` capture whose scale is not the host's.
 **E100 is measured working on macOS** — §0.52.5's predicate says which (dpr, sidebar) pairs
 separate, and the test pre-flights one.
 
@@ -2721,8 +2722,8 @@ non-note under it, and the opened root became the next startup vault and a recen
   binary with `CAIRN_CONFINE_BIN`; C12c, Memoir's fixed `127.0.0.1:8770` origin, binds that
   port itself and never sends to an 8770 it did not bind: while ai-service holds it, C12c re-runs
   alone in a private network namespace on Linux, whose loopback is its own, and skips elsewhere),
-  `tests/frontend/confine.test.mjs` (the rules under plain node, `aiOrigins`, `pickVaultCommand`
-  and `gatedOpenVault`, the gate's `CAIRN_VAULT` and recents wiring, the window's
+  `tests/frontend/confine.test.mjs` (the rules under plain node, `aiOrigins`, `createPickVault`
+  and `createOpenVault`, the gate's `CAIRN_VAULT` and recents wiring, the window's
   `webPreferences`), the core's `app::tests::search_expand_reads_only_what_the_arena_holds` and
   `special_files.rs`'s `search_expand_does_not_block_on_a_note_replaced_by_a_fifo`, and
   `electron-shell/explain.test.mjs` (ai-service through the hook, against a fake that sends no CORS
@@ -2878,7 +2879,7 @@ fetches the clip for it (§0.63 E116, user ruling 2026-12-07).
     - U9 (`egressProxy`), U11 (`egressHostRules`), U10 (the levers' values, and `withFeaturesOff`
       adding `FedCm` to what the command line had);
     - the wiring test: one filterless `onBeforeRequest`, the proxy and the resolver rules built
-      from `aiOrigins()`, `--disable-features` appended once at module top, the Blink switch and the
+      from `aiOrigins`, `--disable-features` appended once at module top, the Blink switch and the
       WebRTC policy, all before the window.
   - `electron-shell/confinement.test.mjs`, launches 3 and 4, in the dev shell and against the
     packaged binary with `CAIRN_CONFINE_BIN`:
@@ -2938,7 +2939,7 @@ included, to the system browser or mail client with no input at all (measured wi
 `open_external({url:'mailto:a@b.example?body=DATA-ipc'})` returned `{ok:true}`, and the stub logged
 `xdg-email mailto:a@b.example?body=DATA-ipc`).
 
-- **Command 22's order** (`openExternalCommand` in `app-main.mjs`):
+- **Command 22's order** (`createOpenExternal` in `commands.mjs`):
   1. the URL parses (`Not a URL.`);
   2. E85's scheme allowlist, unchanged and still first;
   3. the gesture check. A refusal is §1.5 `invalidPath` with the reason *"Cairn opens a link only
@@ -2975,7 +2976,7 @@ included, to the system browser or mail client with no input at all (measured wi
   through `parent.cairn` (the sender is still the main frame, which holds no activation); a worker,
   which has no bridge (`typeof self.cairn` is `'undefined'`), relaying its URL through the page; a
   page-world redefinition of `userActivation`; a timer 6 s after a real click.
-- **`cairn:invoke` takes only an own string key** (`invokeCommand`). `['open_external']` named
+- **`cairn:invoke` takes only an own string key** (`createInvoke`). `['open_external']` named
   command 22 by coercion (measured: it reached `xdg-open …/array`), and a prototype name is not a
   command, so anything else throws `unknown command`. The IPC event goes to the command as its
   second argument; only command 22 reads it.
@@ -3015,9 +3016,9 @@ included, to the system browser or mail client with no input at all (measured wi
       typed `invalidPath`;
     - U19 (`cairn:invoke`): only an own string key names a command, and the command gets the IPC
       event;
-    - "the clip and the gesture — app-main's wiring": `cairn:invoke` is `invokeCommand`, command 22
-      is `openExternalCommand`, `shell.openExternal(` appears exactly once, and the permission
-      handler is installed exactly once, before the window.
+    - "the clip and the gesture — app-main's wiring": `cairn:invoke` is `createInvoke(COMMANDS)`,
+      command 22 is `createOpenExternal`, `shell.openExternal(` appears exactly once in the shipped
+      shell files, and the permission handler is installed exactly once, before the window.
   - `electron-shell/confinement.test.mjs`, launch 5, Linux only (off Linux `shell.openExternal`
     ignores `PATH`, so no stub can stand in for the browser, and these cases skip):
     - C23: with no real input, command 22 reaches no launcher: a direct call, a `mailto:`, a
@@ -3431,7 +3432,7 @@ One namespace: **`nc://`**. `vault://`, `note://` and `tree:` are STRUCK everywh
 | `reload-ready` | `{ ok: boolean, detail?: string }` | the page's answer to `nc://flush-for-reload` | `electron-shell/app-main.mjs` |
 | `draft` | `{ kind: "note" \| "memoir", draft: Draft \| null }` | unsaved text, for main to hold in memory; `null` once it is safe (§0.64 E117). Never logged, `CAIRN_DIAG` included | `electron-shell/app-main.mjs` |
 | `nc://window-state` | `{ maximized: boolean }` | the WM maximizes/unmaximizes, or the app toggles it | chrome (§0.5 E7) |
-| `geometry-report` | the probe result object | `--pixeltest` only | `electron-shell/app-main.mjs` — §5.11 |
+| `geometry-report` | the probe result object | `--pixeltest` only | `electron-shell/harness/pixeltest.mjs` — §5.11 |
 
 `nc://tree-changed` carries **the epoch and nothing else**. `dirs` and `total` are STRUCK: the
 frontend rebuilds wholesale, so a changed-directory list has no consumer. `epoch` is a `u64`
@@ -4926,14 +4927,21 @@ src/styles/*             05  search.css; the rest are 01/03/04 by module
 core/src/*               02  fsops, tree, scan, watcher, search, prefs, note_frame, error, app
 core/napi/src/lib.rs     07  the binding layer — no logic, no wire types (§6.2)
 core/tests/*             02  vault_ops, dataloss, path_safety, search_int, frame_fixtures, …
-electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112), capture probes
-electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
-electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text and the crash-loop count; no electron import
+electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112)
+electron-shell/harness/*.mjs   07  the test probes, loaded only when a CAIRN_* harness variable asks; index.mjs is the table
+electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; the loopback rule and the ai-service origins; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
+electron-shell/commands.mjs   07  the shell's own commands that hold a rule (1, 2's gate, 22) and the cairn:invoke handler; no electron import
+electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text, the crash-loop count and its dialog; no electron import
+electron-shell/menu.mjs       07  the application menu as data, for both systems (no reload roles); no electron import
+electron-shell/window-args.mjs 07  the window's size and the values main hands the preload; no electron import
 electron-shell/preload.cjs    07  the page bridge
 electron-shell/native.mjs     07  the addon loader and the value envelope
+electron-shell/shell-files.mjs 07  the one list of shell files the package ships
 electron-shell/build-app.mjs  07  the frontend build (§6.3)
 electron-shell/build-native.mjs 07  core/cairn.node, release by default
 electron-shell/app-chrome.css 07  the drag region (§5.7)
+electron-shell/run-probe.mjs  07  one launch of the app for a suite that reads a probe
+electron-shell/cdp-drive.mjs  07  one launch for a suite that drives the page over DevTools
 electron-shell/*.test.mjs     07  the real-engine suites; `ls electron-shell/*.test.mjs` is the
                                   list, so this table cannot fall behind it
 tools/verify-geometry.js      01  the G9 probe (§5.11)
@@ -5406,7 +5414,7 @@ deliberately does **not** clamp against the window, which only the page knows th
 respect: GLOBAL, applied above the per-vault early return, an `Option` whose absence means "never
 resized" (the band opens at 320), and never clamped against the window. Its band is `[140, 4000]`:
 a value outside it is refused on apply, so the stored height stays, and dropped on load.
-`app-main.mjs` repeats that band when it reads the raw file for `additionalArguments`, and a test
+`window-args.mjs` repeats that band when it reads the raw file for `additionalArguments`, and a test
 pins the two copies together.
 
 `bookmarks` is keyed by the vault-relative `.epub` path (§0.55 E108), capped at **500**, and

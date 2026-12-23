@@ -10,9 +10,9 @@
  * test contains the secret string or the ran-marker.
  *
  * HOW.  Dev mode does NOT run `electron-shell/app-main.mjs` in place: it copies
- * the shell (`app-main.mjs`, `native.mjs`, `confine.mjs`, `preload.cjs`,
- * `cairn.node`, `app/`) into the work dir, because `HERE` follows the module, so
- * the copy serves its own `app/`, and that copy gets two real symlinks,
+ * the shell (what the package ships, shell-files.mjs) into the work dir, because
+ * `HERE` follows the module, so the copy serves its own `app/`, and that copy
+ * gets two real symlinks,
  * `app/link-out -> outside/secret.txt` and `app/dir-link -> outside`.  The repo
  * is never touched.  `CAIRN_CONFINE_BIN=<packaged binary>` runs the packaged
  * app instead and puts the same two links into ITS bundle (an extracted copy,
@@ -68,6 +68,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
 import { SKIP as DEV_SKIP, launch, sleep } from './cdp-drive.mjs'
 import { NO_DISPLAY } from './have-display.mjs'
+import { SHELL_FILES } from './shell-files.mjs'
 import { fixture as epubFixture } from '../tests/frontend/_epub-fixture.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -818,7 +819,7 @@ function fixtures() {
   if (!PKG_BIN) {
     // The copied shell (T-1): HERE follows the module, so the copy serves its own app/.
     mkdirSync(shellDir, { recursive: true })
-    for (const f of ['app-main.mjs', 'native.mjs', 'confine.mjs', 'drafts.mjs', 'preload.cjs', 'cairn.node', 'app']) {
+    for (const f of SHELL_FILES) {
       if (existsSync(join(HERE, f))) cpSync(join(HERE, f), join(shellDir, f), { recursive: true })
     }
     if (OVERLAY) for (const f of readdirSync(OVERLAY)) cpSync(join(OVERLAY, f), join(shellDir, f), { recursive: true })

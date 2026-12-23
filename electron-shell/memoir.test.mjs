@@ -28,98 +28,34 @@
  */
 
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import process from 'node:process'
-import { test, after } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { test } from 'node:test'
 import { decodePng } from '../tools/png.mjs'
-import { launch as cdpLaunch } from './cdp-drive.mjs'
-import { NO_DISPLAY } from './have-display.mjs'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = dirname(HERE)
-
-function electronBinary() {
-  const dist = join(ROOT, 'node_modules', 'electron', 'dist')
-  if (process.platform === 'darwin') {
-    return join(dist, 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  }
-  return join(dist, 'electron')
-}
-
-const BIN = electronBinary()
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
-
-const dirs = []
-after(() => {
-  for (const d of dirs) {
-    try { rmSync(d, { recursive: true, force: true }) } catch {}
-  }
-})
-
-function runProbe() {
-  return new Promise((resolve, reject) => {
-    const work = mkdtempSync(join(tmpdir(), 'cairn-memoir-'))
-    dirs.push(work)
-    const vault = join(work, 'vault')
-    mkdirSync(join(vault, 'Agent'), { recursive: true })
-    writeFileSync(join(vault, 'Agent', 'Memory.md'), 'a memoir probe note\n')
-
-    const child = spawn(BIN, [join(HERE, 'app-main.mjs')], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        CAIRN_HEADLESS: '1',
-        CAIRN_MEMOIR_PROBE: '1',
-        CAIRN_VAULT: vault,
-        CAIRN_STATE_DIR: join(work, 'state'),
-        CAIRN_ELECTRON_GEOM: '1200x800',
-        CAIRN_PIXELTEST_EXPANDED: 'Agent',
-        CAIRN_PIXELTEST_NOTE: 'Agent/Memory.md',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
-    let out = ''
-    let err = ''
-    child.stdout.on('data', (d) => { out += d })
-    child.stderr.on('data', (d) => { err += d })
-
-    const kill = setTimeout(() => {
-      child.kill('SIGKILL')
-      reject(new Error('memoir probe timed out\nstdout:\n' + out + '\nstderr:\n' + err))
-      // The live leg bills one Cerebras turn and waits up to 2m for its cards.
-    }, process.env.CAIRN_MEMOIR_LIVE === '1' ? 240_000 : 90_000)
-
-    child.on('error', (e) => { clearTimeout(kill); reject(e) })
-    child.on('exit', () => {
-      clearTimeout(kill)
-      const line = out.split('\n').find((l) => l.startsWith('MEMOIR '))
-      if (!line) {
-        reject(new Error('no MEMOIR line\nstdout:\n' + out + '\nstderr:\n' + err))
-        return
-      }
-      resolve({ d: JSON.parse(line.slice('MEMOIR '.length)), vault })
-    })
-  })
-}
+import { launch as cdpLaunch, SKIP } from './cdp-drive.mjs'
+import { runProbe } from './run-probe.mjs'
 
 let cached = null
-const probe = async () => (cached ??= await runProbe())
+const probe = async () => (cached ??= await runProbe({
+  tag: 'MEMOIR',
+  env: {
+    CAIRN_MEMOIR_PROBE: '1',
+    CAIRN_PIXELTEST_EXPANDED: 'Agent',
+    CAIRN_PIXELTEST_NOTE: 'Agent/Memory.md',
+  },
+  files: { 'Agent/Memory.md': 'a memoir probe note\n' },
+  // The live leg bills one Cerebras turn and waits up to 2m for its cards.
+  timeoutMs: process.env.CAIRN_MEMOIR_LIVE === '1' ? 240_000 : 90_000,
+  beforeCleanup(vault, d) {
+    try { d.onDisk = readFileSync(join(vault, 'Memoir.md'), 'utf8') } catch { d.onDisk = null }
+  },
+}))
 
 test('Memoir — two tabs, memoir visible beside the open note, exactly one active', {
   skip: SKIP,
 }, async () => {
-  const { d } = await probe()
+  const d = await probe()
   assert.equal(d.error, undefined, 'probe error: ' + JSON.stringify(d.error))
 
   assert.equal(d.before.tabs, 2, 'the strip does not hold two tabs')
@@ -146,7 +82,7 @@ test('Memoir — two tabs, memoir visible beside the open note, exactly one acti
 test('Memoir — selecting it lazily creates Memoir.md and shows the page', {
   skip: SKIP,
 }, async () => {
-  const { d, vault } = await probe()
+  const d = await probe()
 
   assert.equal(d.onMemoir.memoirActive, true, 'clicking the memoir tab did not activate it')
   assert.equal(d.onMemoir.noteActive, false, 'both tabs are active — G9 would read either')
@@ -174,17 +110,12 @@ test('Memoir — selecting it lazily creates Memoir.md and shows the page', {
   // first select is what creates the file, empty — or holding the live leg's
   // typed sentence when that leg ran in the same shared probe run (its
   // content is asserted exactly by the live test below).
-  const memoirPath = join(vault, 'Memoir.md')
-  assert.equal(existsSync(memoirPath), true, 'selecting the memoir tab created no file')
-  if (d.live) {
-    assert.equal(readFileSync(memoirPath, 'utf8'), 'Yesterday I go to office at morning.')
-  } else {
-    assert.equal(readFileSync(memoirPath, 'utf8'), '')
-  }
+  assert.notEqual(d.onDisk, null, 'selecting the memoir tab created no file')
+  assert.equal(d.onDisk, d.live ? 'Yesterday I go to office at morning.' : '')
 })
 
 test('Memoir — selecting a tree note leaves the page for the note viewer', { skip: SKIP }, async () => {
-  const { d } = await probe()
+  const d = await probe()
 
   assert.ok(d.treeNote, 'the Memory tree row is missing from the sidebar')
   assert.equal(d.treeNote.memoirVisible, false, 'selecting a tree note kept the Memoir page on screen')
@@ -195,7 +126,7 @@ test('Memoir — selecting a tree note leaves the page for the note viewer', { s
 })
 
 test('Memoir — the note tab brings the note back and hides the page', { skip: SKIP }, async () => {
-  const { d } = await probe()
+  const d = await probe()
 
   assert.equal(d.backOnNote.noteActive, true, 'clicking the note tab did not switch back')
   assert.equal(d.backOnNote.memoirActive, false)
@@ -214,14 +145,10 @@ test('Memoir — typing autosaves to disk and Check returns issues', {
     ? false
     : 'live LLM turn not requested (CAIRN_MEMOIR_LIVE=1 to run it)'),
 }, async () => {
-  const { d, vault } = await probe()
+  const d = await probe()
   assert.equal(d.live && d.live.error, undefined, 'live leg error: ' + JSON.stringify(d.live))
   assert.equal(d.live.saved, true, 'typing never reached the Saved status')
-  assert.equal(
-    readFileSync(join(vault, 'Memoir.md'), 'utf8'),
-    'Yesterday I go to office at morning.',
-    'the typed sentence is not on disk',
-  )
+  assert.equal(d.onDisk, 'Yesterday I go to office at morning.', 'the typed sentence is not on disk')
   assert.ok((d.live.issues | 0) >= 2, 'expected issues, got: ' + JSON.stringify(d.live))
   assert.match(d.live.reason || '', /tense|preposition|article/,
     'first issue reason is not the known error: ' + JSON.stringify(d.live.reason))

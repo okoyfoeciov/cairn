@@ -239,8 +239,16 @@ async function shoot(app, dpr) {
   await app.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: dpr, mobile: false })
   let last = null
   // Two identical pictures in a row: whatever was still settling has settled.
+  // The end of an easing moves less than a pixel per picture, so nothing may be
+  // animating either; an endless animation (the caret) does not count.
+  const MOVING = `document.getAnimations().some((a) =>
+    a.playState === 'running' && Number.isFinite(a.effect.getComputedTiming().endTime))`
   for (let i = 0; i < 25; i++) {
     await app.frames()
+    if (await app.evaluate(MOVING)) {
+      await sleep(60)
+      continue
+    }
     const { data } = await app.send('Page.captureScreenshot', { format: 'png' })
     if (data === last) return Buffer.from(data, 'base64')
     last = data

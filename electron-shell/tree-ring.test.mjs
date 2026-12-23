@@ -58,34 +58,10 @@
  */
 
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { NO_DISPLAY } from './have-display.mjs'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = dirname(HERE)
-
-function electronBinary() {
-  const dist = join(ROOT, 'node_modules', 'electron', 'dist')
-  if (process.platform === 'darwin') {
-    return join(dist, 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  }
-  return join(dist, 'electron')
-}
-
-const BIN = electronBinary()
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
+import { SKIP } from './cdp-drive.mjs'
+import { runProbe } from './run-probe.mjs'
 
 /** Obsidian's `has-focus` ring, app.css:10454: `0 0 0 2px
  *  var(--background-modifier-border-focus)`.  Obsidian's dark value is
@@ -119,75 +95,30 @@ const assertNearHexMap = (actual, expected, msg) => {
   }
 }
 
-function runProbe() {
-  const work = mkdtempSync(join(tmpdir(), 'cairn-ring-'))
-  const vault = join(work, 'vault')
-  // `A` holds the four rows the gesture uses. Alphabetical, so the tree is
-    // A, Alpha, Beta, Delta, Gamma, Z, … — Alpha is R1, Gamma is R2, ArrowDown
-    // from Alpha lands on Beta, and Delta is the "another row" plain click.
-    mkdirSync(join(vault, 'A'), { recursive: true })
-    for (const n of ['Alpha', 'Beta', 'Gamma', 'Delta']) writeFileSync(join(vault, 'A', n + '.md'), 'x\n')
-    // `Z` is what makes the tree overflow: 65 rows x 27 against a ~717px band
-    // at 1200x800. A plain click folds it to 5 rows, which does not.
-    mkdirSync(join(vault, 'Z'), { recursive: true })
-    for (let i = 0; i < 60; i++) {
-      writeFileSync(join(vault, 'Z', 'Note ' + String(i).padStart(3, '0') + '.md'), 'x\n')
-    }
+// `A` holds the four rows the gesture uses. Alphabetical, so the tree is
+// A, Alpha, Beta, Delta, Gamma, Z, … — Alpha is R1, Gamma is R2, ArrowDown
+// from Alpha lands on Beta, and Delta is the "another row" plain click.
+const FILES = Object.fromEntries(['Alpha', 'Beta', 'Gamma', 'Delta'].map((n) => [`A/${n}.md`, 'x\n']))
+// `Z` is what makes the tree overflow: 65 rows x 27 against a ~717px band
+// at 1200x800. A plain click folds it to 5 rows, which does not.
+for (let i = 0; i < 60; i++) FILES[`Z/Note ${String(i).padStart(3, '0')}.md`] = 'x\n'
 
-    // `-AppleShowScrollBars Always` pins CLASSIC scroll bars for this process
-    // only (NSArgumentDomain; nothing is written to the user's defaults).
-    // Measured 2026-09-15: the same Mac reads 15px with a mouse attached and
-    // 0px without one (overlay bars), and at 0px C cannot tell the two insets
-    // apart — it refused the run as vacuous, correctly, on a machine with no
-    // mouse.  Pinning makes C a test of the mechanism on every Mac.
-    const macBars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : []
-    const inner = new Promise((resolve, reject) => {
-    const child = spawn(BIN, [join(HERE, 'app-main.mjs'), '--force-device-scale-factor=1', ...macBars], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        CAIRN_HEADLESS: '1',
-        CAIRN_TREE_RING_PROBE: '1',
-        CAIRN_VAULT: vault,
-        // Hermetic (spike-M D1): never the state, recents or lock of the person
-        // running it.
-        CAIRN_STATE_DIR: join(work, 'state'),
-        CAIRN_ELECTRON_GEOM: '1200x800',
-        CAIRN_PIXELTEST_EXPANDED: 'A,Z',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // Its own process group, so a timeout reaps every Electron helper too.
-      detached: true,
-    })
-
-    let out = ''
-    let err = ''
-    child.stdout.on('data', (d) => { out += d })
-    child.stderr.on('data', (d) => { err += d })
-
-    const kill = setTimeout(() => {
-      try { process.kill(-child.pid, 'SIGKILL') } catch { /* already gone */ }
-      reject(new Error('tree-ring probe timed out after 90s\nstdout:\n' + out + '\nstderr:\n' + err))
-    }, 90_000)
-
-    child.on('error', (e) => { clearTimeout(kill); reject(e) })
-    child.on('close', () => {
-      clearTimeout(kill)
-      const line = out.split('\n').find((l) => l.startsWith('TREE_RING '))
-      if (!line) {
-        reject(new Error('no TREE_RING line\nstdout:\n' + out + '\nstderr:\n' + err))
-        return
-      }
-      resolve(JSON.parse(line.slice('TREE_RING '.length)))
-    })
-    })
-  return inner.finally(() => {
-    try { rmSync(work, { recursive: true, force: true }) } catch {}
-  })
-}
+// `-AppleShowScrollBars Always` pins CLASSIC scroll bars for this process
+// only (NSArgumentDomain; nothing is written to the user's defaults).
+// Measured: the same Mac reads 15px with a mouse attached and 0px without
+// one (overlay bars), and at 0px C cannot tell the two insets apart — it
+// refused the run as vacuous, correctly, on a machine with no mouse.
+// Pinning makes C a test of the mechanism on every Mac.
+const macBars = process.platform === 'darwin' ? ['-AppleShowScrollBars', 'Always'] : []
 
 let cached = null
-const probeOnce = async () => (cached ??= await runProbe())
+const probeOnce = async () => (cached ??= await runProbe({
+  tag: 'TREE_RING',
+  env: { CAIRN_TREE_RING_PROBE: '1', CAIRN_PIXELTEST_EXPANDED: 'A,Z' },
+  files: FILES,
+  args: ['--force-device-scale-factor=1', ...macBars],
+  ownGroup: true,
+}))
 
 /** Every test starts here: a probe that errored, or a run where the engine's
  *  Shift heuristic never fired, proves nothing about the ring. */

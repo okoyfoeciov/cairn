@@ -43,28 +43,18 @@
 
 import { strict as assert } from 'node:assert'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { NO_DISPLAY } from './have-display.mjs'
+import { BIN, connect, SKIP } from './cdp-drive.mjs'
 import { CONTAINER, zip } from '../tests/frontend/_epub-fixture.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
-const BIN = process.platform === 'darwin'
-  ? join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  : join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
 const LIVE = process.env.CAIRN_EXPLAIN_LIVE === '1'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -488,63 +478,29 @@ async function launch({ vault, state, base, expect = base, geom = '1200x800', no
   const child = spawn(BIN, ['--remote-debugging-port=0', join(HERE, 'app-main.mjs')], {
     cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'],
   })
-  let err = ''
-  child.stdout.on('data', () => {})
-  child.stderr.on('data', (d) => { err += d })
   const exited = new Promise((r) => child.once('exit', r))
-  let ws = null
+  let cdp = null
   const consoleLines = []
   const exceptions = []
   const listeners = new Set()
   const close = async () => {
-    try { ws && ws.close() } catch {}
+    cdp?.close()
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     await exited
   }
   try {
-    const port = await new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('no DevTools port within 30s\n' + err)), 30_000)
-      const scan = () => {
-        const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(err)
-        if (m) { clearTimeout(t); resolve(Number(m[1])) }
-      }
-      child.stderr.on('data', scan)
-      child.once('exit', () => { clearTimeout(t); reject(new Error('app exited before DevTools came up\n' + err)) })
-      scan()
+    cdp = await connect(child, {
+      onEvent(m) {
+        if (m.method === 'Runtime.consoleAPICalled') {
+          consoleLines.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' '))
+        } else if (m.method === 'Runtime.exceptionThrown') {
+          exceptions.push(JSON.stringify(m.params.exceptionDetails).slice(0, 500))
+        }
+        for (const h of listeners) h(m)
+      },
     })
-    const pages = async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json())
-      .filter((t) => t.type === 'page')
-    let target = null
-    for (let i = 0; i < 200 && !target; i++) {
-      target = (await pages()).find((t) => /index\.html/.test(t.url)) ?? null
-      if (!target) await sleep(100)
-    }
-    if (!target) throw new Error('no page target\n' + err)
-    ws = new WebSocket(target.webSocketDebuggerUrl)
-    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
-    let id = 0
-    const pending = new Map()
-    ws.onmessage = (ev) => {
-      const m = JSON.parse(ev.data)
-      if (m.method === 'Runtime.consoleAPICalled') {
-        consoleLines.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' '))
-      } else if (m.method === 'Runtime.exceptionThrown') {
-        exceptions.push(JSON.stringify(m.params.exceptionDetails).slice(0, 500))
-      }
-      const p = m.id && pending.get(m.id)
-      if (p) { pending.delete(m.id); p(m) }
-      else if (m.method) for (const h of listeners) h(m)
-    }
-    const send = (method, params = {}) => new Promise((resolve, reject) => {
-      const n = ++id
-      const t = setTimeout(() => { pending.delete(n); reject(new Error(method + ' timed out')) }, 20_000)
-      pending.set(n, (m) => {
-        clearTimeout(t)
-        if (m.error) reject(new Error(method + ': ' + JSON.stringify(m.error)))
-        else resolve(m.result)
-      })
-      ws.send(JSON.stringify({ id: n, method, params }))
-    })
+    const { send } = cdp
+    const pages = async () => (await cdp.targets()).filter((t) => t.type === 'page')
     const ev = async (expr) => {
       const r = await send('Runtime.evaluate', {
         expression: `(async () => (${expr}))()`, awaitPromise: true, returnByValue: true,

@@ -59,6 +59,38 @@ export function appHandler(appReal, fetchFile, onDeny = () => {}) {
     loadURL): without this handler that one shows the file (measured). */
 export const refuseFile = () => new Response(null, { status: 404 })
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+/** `raw` cut down to its origin when it is http on this machine, else null: the
+    one rule for every variable that moves a service, because none of them may
+    send anything off the machine. */
+export function loopbackOrigin(raw) {
+  let u
+  try { u = new URL(raw) } catch { return null }
+  return u.protocol === 'http:' && LOOPBACK_HOSTS.has(u.hostname) ? u.origin : null
+}
+
+const AI_DEFAULT = 'http://127.0.0.1:8770'
+const AI_BASE_REFUSED = 'http://127.0.0.1:9'
+
+/** §0.56 E109: the ai-service CAIRN_AI_BASE gives the explanation panel, or null
+    when it is not set.  The engine suites serve a fake one, so no test reaches a
+    billed route; so a value that is refused FAILS CLOSED, on port 9, never on the
+    billed default.  Chromium itself refuses a fetch to that port, and the band
+    says it cannot reach 127.0.0.1:9. */
+export function explainBase(raw) {
+  return raw ? loopbackOrigin(raw) ?? AI_BASE_REFUSED : null
+}
+
+/** §0.60 E113: the origins the page's ai-service requests go to -- memoir's fixed
+    MEMOIR_API (src/memoir.ts) and the explain base (src/main.ts).
+    aiPatterns() writes the port of each, so `CAIRN_AI_BASE=http://localhost`
+    cannot widen the hook to every localhost port. */
+export function aiOrigins(raw) {
+  const base = explainBase(raw)
+  return base === null ? [AI_DEFAULT] : [AI_DEFAULT, base]
+}
+
 /** The ai-service routes the page calls -- src/explain-thread.ts (`/api/pron`,
     `/api/explain`) and src/memoir.ts (`/api/memoir/check`) -- and NO other. A
     route outside this list keeps failing its CORS check, so the page cannot read
@@ -264,16 +296,12 @@ export function clipSource(url) {
   return keys.length === 1 && keys[0] === 'src' ? clipPath(u.searchParams.get('src')) : null
 }
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
-
 /** Where main fetches clips: Merriam-Webster, or the test seam
     CAIRN_MW_ORIGIN reduced to its origin when it is loopback http (as
     CAIRN_AI_BASE is).  Any other value is null, and then no clip is fetched. */
 export function clipOrigin(raw) {
   if (raw === undefined || raw === null || raw === '') return MW_ORIGIN
-  let u
-  try { u = new URL(raw) } catch { return null }
-  return u.protocol === 'http:' && LOOPBACK_HOSTS.has(u.hostname) ? u.origin : null
+  return loopbackOrigin(raw)
 }
 
 export const CLIP_MAX_BYTES = 1024 * 1024

@@ -2,11 +2,10 @@
  * tests/frontend/confine.test.mjs — CONTRACT §0.60 E113's, §0.61 E114's,
  * §0.62 E115's and §0.63 E116's rules, under plain node.
  *
- * `electron-shell/confine.mjs` imports no `electron`, so every rule in it runs
- * here with no window and no display.  The pieces that live in app-main.mjs
- * (`aiOrigins`, `pickVaultCommand`, `gatedOpenVault`) are lifted out of the file
- * (`_source.mjs`) and run against fakes, because the module cannot be imported
- * without Electron.
+ * `electron-shell/confine.mjs` and `commands.mjs` import no `electron`, so every
+ * rule in them runs here with no window and no display.  What app-main.mjs does
+ * with them is checked in its source, because it cannot be imported without
+ * Electron.
  * `electron-shell/confinement.test.mjs` is the real-engine half.
  */
 
@@ -18,20 +17,30 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   AI_ROUTES, APP_HOST, APP_INDEX, APP_PRIVILEGES, APP_SCHEME, DEAD_PROXY, EGRESS_BLINK_OFF, EGRESS_FEATURES_OFF, WEBRTC_POLICY,
-  aiPatterns, appHandler, createVaultGate, egressAllowed, egressHostRules, egressProxy, refuseFile, resolveAppPath, withCors,
-  withFeaturesOff,
+  aiOrigins, aiPatterns, appHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules, egressProxy, explainBase,
+  loopbackOrigin, refuseFile, resolveAppPath, withCors, withFeaturesOff,
 } from '../../electron-shell/confine.mjs'
 // The clip and gesture rules, through the namespace: a missing export fails its
 // own test rather than the whole file.
 import * as confine from '../../electron-shell/confine.mjs'
 import { createServer } from 'node:http'
-import { braceBlock, declLine, functionSource } from './_source.mjs'
+import { createInvoke, createOpenExternal, createOpenVault, createPickVault } from '../../electron-shell/commands.mjs'
+import { SHELL_FILES } from '../../electron-shell/shell-files.mjs'
+import { braceBlock } from './_source.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const appMain = readFileSync(join(ROOT, 'electron-shell', 'app-main.mjs'), 'utf8')
+/** Every script the shell ships.  What main does only once, or never, is counted
+ *  here: a second call in another file has the same effect as one in app-main.mjs. */
+const shipped = SHELL_FILES.filter((f) => /\.[mc]js$/.test(f)).map((f) => readFileSync(join(ROOT, 'electron-shell', f), 'utf8')).join('\n')
+const calls = (text) => shipped.split(text).length - 1
 
-const appFn = (name) => functionSource(appMain, name, 'app-main.mjs')
-const appDecl = (kind, name) => declLine(appMain, kind, name, 'app-main.mjs')
+/** Catches what is said on stderr for the rest of the test `t`. */
+function errorsOf(t) {
+  const errors = []
+  t.mock.method(console, 'error', (...a) => errors.push(a.join(' ')))
+  return errors
+}
 
 /* ── the bundle tree U1/U2 resolve against ────────────────────────────────── */
 
@@ -183,30 +192,68 @@ test('U4 E113 aiPatterns — the three page routes per origin, the port always w
   assert.deepEqual(aiPatterns(['https://127.0.0.1:1', 'app://cairn', 'nonsense', '']), [])
 })
 
-/** U5: aiOrigins and the E109 helpers it uses, lifted and bound to `env`. */
-function liftAiOrigins(env) {
-  const body = [
-    appDecl('const', 'AI_BASE_HOSTS'),
-    appDecl('const', 'AI_BASE_REFUSED'),
-    appFn('loopbackAiBase'),
-    appDecl('const', 'AI_DEFAULT'),
-    appFn('aiOrigins'),
-    'return aiOrigins',
-  ].join('\n')
-  // eslint-disable-next-line no-new-func
-  return new Function('process', body)({ env })
-}
+const LOOPBACK = [
+  ['http://127.0.0.1:9123', 'http://127.0.0.1:9123'],
+  ['http://127.0.0.1:9123/', 'http://127.0.0.1:9123'],
+  ['http://localhost:9000/api/explain?x=1#y', 'http://localhost:9000'],
+  ['http://LOCALHOST:9000', 'http://localhost:9000'],
+  ['http://[::1]:7000/', 'http://[::1]:7000'],
+  ['http://[0:0:0:0:0:0:0:1]:7000', 'http://[::1]:7000'],
+  ['http://127.0.0.1', 'http://127.0.0.1'],
+  ['http://127.0.0.1:80', 'http://127.0.0.1'],
+  ['http://user:secret@127.0.0.1:5/', 'http://127.0.0.1:5'],
+  // The URL parser normalises these to 127.0.0.1 — still the loopback.
+  ['http://127.1:8770', 'http://127.0.0.1:8770'],
+  ['http://0x7f000001:8770', 'http://127.0.0.1:8770'],
+]
+const ELSEWHERE = [
+  'https://127.0.0.1:9123',
+  'ws://127.0.0.1:9123',
+  'file:///tmp/fake',
+  'javascript:alert(1)',
+  'http://example.com',
+  'http://127.0.0.1.example.com',
+  'http://localhost.example.com',
+  'http://localhost.',
+  'http://example.com@evil.example',
+  'http://127.0.0.1@evil.example',
+  'http://192.168.1.20:8770',
+  'http://10.0.0.1:8770',
+  'http://0.0.0.0:8770',
+  'http://[::2]:8770',
+  'localhost:8770',
+  '127.0.0.1:8770',
+  'not a url',
+]
+
+test('E109/E116 loopbackOrigin — one rule for every variable that moves a service', () => {
+  for (const [raw, origin] of LOOPBACK) {
+    for (const f of [loopbackOrigin, explainBase, clipOrigin]) assert.equal(f(raw), origin, `${f.name} ${raw}`)
+  }
+  for (const raw of ELSEWHERE) {
+    assert.equal(loopbackOrigin(raw), null, raw)
+    // Fail closed: a dead port for the panel, no clip at all for the badge.
+    assert.equal(explainBase(raw), 'http://127.0.0.1:9', raw)
+    assert.equal(clipOrigin(raw), null, raw)
+  }
+  // Not set is not refused.
+  for (const raw of [undefined, '']) {
+    assert.equal(loopbackOrigin(raw), null)
+    assert.equal(explainBase(raw), null)
+    assert.equal(clipOrigin(raw), 'https://media.merriam-webster.com')
+  }
+})
 
 test('U5 E113 aiOrigins — ai-service\'s fixed origin plus the reduced CAIRN_AI_BASE', () => {
-  assert.deepEqual(liftAiOrigins({})(), ['http://127.0.0.1:8770'])
-  assert.deepEqual(liftAiOrigins({ CAIRN_AI_BASE: 'http://127.0.0.1:40000/x' })(),
+  assert.deepEqual(aiOrigins(undefined), ['http://127.0.0.1:8770'])
+  assert.deepEqual(aiOrigins('http://127.0.0.1:40000/x'),
     ['http://127.0.0.1:8770', 'http://127.0.0.1:40000'])
   // Refused (not loopback): the hook follows the panel to the dead port 9.
-  assert.deepEqual(liftAiOrigins({ CAIRN_AI_BASE: 'http://0.0.0.0:8770' })(),
+  assert.deepEqual(aiOrigins('http://0.0.0.0:8770'),
     ['http://127.0.0.1:8770', 'http://127.0.0.1:9'])
   // `CAIRN_AI_BASE=http://localhost` must not widen the hook to every localhost port.
   for (const raw of ['http://127.0.0.1', 'http://localhost', 'http://127.0.0.1:80']) {
-    const ps = aiPatterns(liftAiOrigins({ CAIRN_AI_BASE: raw })())
+    const ps = aiPatterns(aiOrigins(raw))
     assert.ok(ps.length >= 6, `${raw}: ${JSON.stringify(ps)}`)
     assert.deepEqual(ps.filter((p) => !PORTED.test(p)), [], `${raw} produced a portless pattern`)
   }
@@ -235,74 +282,65 @@ test('U6 E113 createVaultGate — an exact string the user chose, nothing else',
   assert.equal(await odd.allows(''), false, 'an empty CAIRN_VAULT admits nothing')
 })
 
-/** U7: command 1 and the `open_vault` wrapper, lifted and run with fakes. */
-function liftVaultCommands({ dialogResult, gate }) {
+/** U7: commands 1 and 2, on fakes that write down what is asked and when. */
+function vaultCommands({ dialogResult, gate }) {
   const log = []
-  const errors = []
-  const body = [
-    appDecl('const', 'VAULT_NOT_CHOSEN'),
-    appDecl('let', 'gateRefusalLogged'),
-    appFn('vaultError'),
-    appFn('pickVaultCommand'),
-    appFn('gatedOpenVault'),
-    'return { pickVaultCommand, gatedOpenVault, VAULT_NOT_CHOSEN }',
-  ].join('\n')
-  const win = { fake: 'win' }
+  let win = null
   const dialog = {
     showOpenDialog: async (w, opts) => {
       assert.equal(w, win)
-      assert.deepEqual(opts.properties, ['openDirectory', 'createDirectory'])
+      assert.deepEqual(opts, { title: 'Open folder as vault', properties: ['openDirectory', 'createDirectory'] })
       log.push('dialog')
       return dialogResult
     },
   }
-  const fakeGate = {
+  const vaultGate = {
     notePicked: (p) => { log.push('picked:' + p); gate.notePicked(p) },
-    noteOpened: (p) => gate.noteOpened(p),
     allows: (p) => gate.allows(p),
   }
-  const injectProbe = async () => { log.push('probe') }
-  const openVaultNative = async (args) => { log.push('native:' + JSON.stringify(args)); return { root: args.path } }
-  const fakeConsole = { error: (...a) => errors.push(a.join(' ')) }
-  // eslint-disable-next-line no-new-func
-  const fns = new Function('dialog', 'win', 'vaultGate', 'injectProbe', 'openVaultNative', 'console', body)(
-    dialog, win, fakeGate, injectProbe, openVaultNative, fakeConsole,
-  )
-  return { ...fns, log, errors }
+  const pickVault = createPickVault({ dialog, getWindow: () => win, vaultGate })
+  const openVault = createOpenVault({
+    vaultGate,
+    openVault: async (args) => { log.push('native:' + JSON.stringify(args)); return { root: args.path } },
+    beforeOpen: async () => { await null; log.push('probe') },
+  })
+  // As in app-main.mjs: the commands are made before there is a window.
+  win = { fake: 'win' }
+  return { pickVault, openVault, log }
 }
 
 const REASON = 'Cairn only opens a folder you chose in the folder picker or the vault list.'
 
-test('U7 E113 pick_vault registers the pick before the renderer sees it; open_vault refuses before the addon', async () => {
+test('U7 E113 pick_vault registers the pick before the renderer sees it; open_vault refuses before the addon', async (t) => {
+  const errors = errorsOf(t)
   const gate = createVaultGate({ recentRoots: async () => ['/recent'], envVault: undefined })
-  const h = liftVaultCommands({ dialogResult: { canceled: false, filePaths: ['/picked', '/second'] }, gate })
-  assert.equal(h.VAULT_NOT_CHOSEN, REASON)
-  const got = await h.pickVaultCommand()
+  const h = vaultCommands({ dialogResult: { canceled: false, filePaths: ['/picked', '/second'] }, gate })
+  const got = await h.pickVault()
   h.log.push('resolved:' + got)
   assert.deepEqual(h.log, ['dialog', 'picked:/picked', 'resolved:/picked'], 'the pick was not registered before it was returned')
 
   // A refusal: the §1.5 envelope, and neither the probe nor the addon is reached.
   h.log.length = 0
   for (const [path, shown] of [['/elsewhere', '/elsewhere'], ['/picked/', '/picked/'], [42, ''], [undefined, '']]) {
-    await assert.rejects(h.gatedOpenVault({ path }), (e) => {
+    await assert.rejects(h.openVault({ path }), (e) => {
       assert.equal(e.message, 'cairn.VaultError:' + JSON.stringify({ kind: 'invalidPath', path: shown, reason: REASON }))
       return true
     }, `admitted ${JSON.stringify(path)}`)
   }
   assert.deepEqual(h.log, [], 'a refused open reached the probe or the addon')
-  assert.deepEqual(h.errors, ['cairn: open_vault refused a folder the user did not choose (shown once)'], 'not logged exactly once')
+  assert.deepEqual(errors, ['cairn: open_vault refused a folder the user did not choose (shown once)'], 'not logged exactly once')
 
   // Allowed: the probe first, then the addon with the caller's own args.
   for (const path of ['/picked', '/recent']) {
     h.log.length = 0
-    assert.deepEqual(await h.gatedOpenVault({ path }), { root: path })
+    assert.deepEqual(await h.openVault({ path }), { root: path })
     assert.deepEqual(h.log, ['probe', 'native:' + JSON.stringify({ path })], path)
   }
 
   // A cancelled dialog registers nothing and returns null.
   for (const dialogResult of [{ canceled: true, filePaths: [] }, { canceled: false, filePaths: [] }]) {
-    const c = liftVaultCommands({ dialogResult, gate: createVaultGate({ recentRoots: async () => [], envVault: undefined }) })
-    assert.equal(await c.pickVaultCommand(), null)
+    const c = vaultCommands({ dialogResult, gate: createVaultGate({ recentRoots: async () => [], envVault: undefined }) })
+    assert.equal(await c.pickVault(), null)
     assert.deepEqual(c.log, ['dialog'], 'a cancel registered a path')
   }
 })
@@ -313,13 +351,14 @@ test('E113 app-main — the wiring the unit rules depend on', () => {
   has(/protocol\.registerSchemesAsPrivileged\(\[\{ scheme: APP_SCHEME, privileges: APP_PRIVILEGES \}\]\)/, 'app: is not registered privileged')
   has(/protocol\.handle\(APP_SCHEME, (withClips\([\s\S]{0,1500}?)?appHandler\(/, 'app: has no confined handler')
   has(/protocol\.handle\('file', refuseFile\)/, 'the file: backstop is not installed')
-  has(/^  const origins = aiOrigins\(\)$/m, 'the hooks do not share one aiOrigins() reading')
+  has(/^  const origins = aiOrigins\(process\.env\.CAIRN_AI_BASE\)$/m, 'the hooks do not share one aiOrigins() reading')
   has(/webRequest\.onHeadersReceived\(\{ urls: aiPatterns\(origins\) \}/, 'the CORS hook is not scoped by aiPatterns(origins)')
   has(/await win\.loadURL\(APP_INDEX\)/, 'the page is not loaded from APP_INDEX')
-  assert.ok(!/\.loadFile\(/.test(appMain), 'a loadFile survives: the page would be file:// again')
+  assert.equal(calls('.loadFile('), 0, 'a loadFile survives: the page would be file:// again')
   // Every renderer open goes through the gate, and every open the core reports is recorded.
-  has(/^COMMANDS\.open_vault = gatedOpenVault$/m, 'open_vault is not the gated wrapper')
-  has(/pick_vault: pickVaultCommand,/, 'pick_vault is not pickVaultCommand')
+  has(/^COMMANDS\.open_vault = createOpenVault\(\{\n  vaultGate,\n  openVault: COMMANDS\.open_vault,\n  beforeOpen: \(\) => harness\?\.beforeOpenVault\(win\),\n\}\)$/m,
+    'open_vault is not the gated wrapper')
+  has(/^ {2}pick_vault: createPickVault\(\{ dialog, getWindow: \(\) => win, vaultGate \}\),$/m, 'pick_vault does not tell the gate what was picked')
   has(/if \(event === 'nc:\/\/vault-opened'\) vaultGate\.noteOpened\(payload\?\.root\)/, 'opened roots are not recorded')
 })
 
@@ -456,7 +495,6 @@ test('U8b E114 egressAllowed — local schemes pass the hook; no origins means n
 })
 
 test('U8c E114 egressAllowed — accepted and refused CAIRN_AI_BASE values, through aiOrigins', () => {
-  const at = (raw) => liftAiOrigins(raw === undefined ? {} : { CAIRN_AI_BASE: raw })()
   const rows = [
     // [CAIRN_AI_BASE, allowed, refused]
     [undefined, ['http://127.0.0.1:8770/api/memoir/check'], ['http://127.0.0.1:40000/api/explain', 'http://127.0.0.1:9/api/explain']],
@@ -475,7 +513,7 @@ test('U8c E114 egressAllowed — accepted and refused CAIRN_AI_BASE values, thro
   ]
   const wrong = []
   for (const [raw, yes, no] of rows) {
-    const o = at(raw)
+    const o = aiOrigins(raw)
     for (const w of [...judge(o, yes, true), ...judge(o, no, false)]) wrong.push(`${raw}: ${w}`)
   }
   assert.deepEqual(wrong, [], 'a CAIRN_AI_BASE variant was judged wrongly')
@@ -490,7 +528,7 @@ test('U9 E114 egressProxy — a dead proxy, loopback not bypassed, the ai origin
     '<-loopback>,http://127.0.0.1:80,http://localhost:5,http://[::1]:7')
   // Not http, or not a URL: no bypass at all, and loopback stays proxied.
   assert.equal(egressProxy(['https://127.0.0.1:1', 'ws://127.0.0.1:2', 'nonsense', '']).proxyBypassRules, '<-loopback>')
-  for (const o of [AI, liftAiOrigins({ CAIRN_AI_BASE: 'http://localhost' })()]) {
+  for (const o of [AI, aiOrigins('http://localhost')]) {
     const rules = egressProxy(o).proxyBypassRules.split(',')
     assert.equal(rules[0], '<-loopback>', 'the implicit loopback bypass is kept')
     assert.deepEqual(rules.slice(1).filter((r) => !/:\d+$/.test(r)), [], 'a bypass without its port: ' + rules)
@@ -510,10 +548,10 @@ test('U11 E114 egressHostRules — no name resolves but an ai host\'s, and a .lo
   assert.equal(egressHostRules(['https://example.com', 'ws://localhost:1', 'nonsense', '']), MAP)
   // Through aiOrigins: memoir's 127.0.0.1 always stays, and a refused CAIRN_AI_BASE adds nothing.
   for (const raw of [undefined, 'http://127.0.0.1:40000', 'http://0.0.0.0:8770', 'https://127.0.0.1:1', 'http://example.com:80']) {
-    const o = liftAiOrigins(raw === undefined ? {} : { CAIRN_AI_BASE: raw })()
+    const o = aiOrigins(raw)
     assert.equal(egressHostRules(o), `${MAP}, EXCLUDE 127.0.0.1`, String(raw))
   }
-  assert.equal(egressHostRules(liftAiOrigins({ CAIRN_AI_BASE: 'http://localhost:5555' })()), `${MAP}, EXCLUDE 127.0.0.1, EXCLUDE localhost`)
+  assert.equal(egressHostRules(aiOrigins('http://localhost:5555')), `${MAP}, EXCLUDE 127.0.0.1, EXCLUDE localhost`)
 })
 
 test('U10 E114 the levers for what the hook cannot see', () => {
@@ -530,9 +568,9 @@ test('U10 E114 the levers for what the hook cannot see', () => {
 test('E114 app-main — one filterless onBeforeRequest, and every lever, before the window', () => {
   const has = (re, why) => assert.ok(re.test(appMain), why)
   // Electron keeps ONE listener per event per session: a second would replace this one.
-  assert.equal(appMain.split('.onBeforeRequest(').length - 1, 1, 'onBeforeRequest must be registered exactly once')
+  assert.equal(calls('.onBeforeRequest('), 1, 'onBeforeRequest must be registered exactly once')
   // No filter: a pattern list that omits a scheme lets that scheme through unseen.
-  has(/session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) => \{?[\s\S]{0,40}egressAllowed\(d\.url, aiOrigins\(\)\)|session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) =>[\s\S]{0,200}egressAllowed\(d\.url, origins\)/,
+  has(/session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) => \{?[\s\S]{0,40}egressAllowed\(d\.url, aiOrigins\(process\.env\.CAIRN_AI_BASE\)\)|session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) =>[\s\S]{0,200}egressAllowed\(d\.url, origins\)/,
     'the egress hook is not a filterless onBeforeRequest deciding by egressAllowed(d.url, …)')
   has(/await session\.defaultSession\.setProxy\(egressProxy\(origins\)\)/, 'the dead proxy is not set from egressProxy(origins)')
   has(/^\s*disableBlinkFeatures: EGRESS_BLINK_OFF,$/m, 'the window does not turn SharedWorker off')
@@ -544,15 +582,15 @@ test('E114 app-main — one filterless onBeforeRequest, and every lever, before 
     assert.ok(at >= 0 && at < win, `${s} is not installed before the window`)
   }
   // Read when the network service starts: at module top, never inside whenReady.
-  const hrr = appMain.indexOf("app.commandLine.appendSwitch('host-resolver-rules', egressHostRules(aiOrigins()))")
-  assert.ok(hrr >= 0, 'the host resolver rules are not appended from egressHostRules(aiOrigins())')
+  const hrr = appMain.indexOf("app.commandLine.appendSwitch('host-resolver-rules', egressHostRules(aiOrigins(process.env.CAIRN_AI_BASE)))")
+  assert.ok(hrr >= 0, 'the host resolver rules are not appended from egressHostRules(aiOrigins(…))')
   assert.ok(hrr < appMain.indexOf('app.whenReady()'), 'the host resolver rules are appended after whenReady')
   assert.ok(/^app\.commandLine\.appendSwitch\('host-resolver-rules'/m.test(appMain), 'the host resolver rules are not appended at module top')
   // FedCM: read with the feature list at startup, so module top too.
   const fedcm = "app.commandLine.appendSwitch('disable-features', withFeaturesOff(app.commandLine.getSwitchValue('disable-features')))"
   assert.ok(appMain.includes('\n' + fedcm + '\n'), 'FedCM is not turned off at module top through withFeaturesOff')
   assert.ok(appMain.indexOf(fedcm) < appMain.indexOf('app.whenReady()'), 'FedCM is turned off after whenReady')
-  assert.equal(appMain.split("appendSwitch('disable-features'").length - 1, 1, 'a second disable-features would replace the first')
+  assert.equal(calls("appendSwitch('disable-features'"), 1, 'a second disable-features would replace the first')
   const rtc = appMain.indexOf('setWebRTCIPHandlingPolicy(WEBRTC_POLICY)')
   assert.ok(rtc > win && rtc < load, 'the WebRTC policy is not set between the window and its first load')
 })
@@ -959,67 +997,48 @@ test('U17 hasUserActivation — true only when the main frame says exactly true,
 
 const NO_GESTURE = 'Cairn opens a link only right after a click or a key press.'
 
-/** open_external, lifted out of app-main.mjs and run against fakes. */
-function liftOpenExternal(activated) {
+/** Command 22 on a fake OS. */
+function openExternalOn() {
   const opened = []
-  const asked = []
-  const errors = []
-  const body = [
-    appDecl('const', 'NO_GESTURE'),
-    appDecl('const', 'OPENABLE_SCHEMES'),
-    appDecl('let', 'gestureRefusalLogged'),
-    appFn('vaultError'),
-    appFn('openExternalCommand'),
-    'return openExternalCommand',
-  ].join('\n')
-  const shell = { openExternal: async (u) => { opened.push(u) } }
-  const hasUserActivation = async (e) => { asked.push(e); return activated }
-  // eslint-disable-next-line no-new-func
-  const fn = new Function('shell', 'hasUserActivation', 'console', body)(shell, hasUserActivation, { error: (...a) => errors.push(a.join(' ')) })
-  return { fn, opened, asked, errors }
+  return { open: createOpenExternal({ shell: { openExternal: async (u) => { opened.push(u) } } }), opened }
 }
 
-test('U18 open_external — the scheme allowlist first, then a real gesture, then the OS; a refusal is quiet and typed', async () => {
-  const evt = { tag: 'ipc event' }
-  const on = liftOpenExternal(true)
-  await on.fn({ url: 'https://example.com/a b' }, evt)
-  await on.fn({ url: 'mailto:a@example.com?subject=x' }, evt)
+test('U18 open_external — the scheme allowlist first, then a real gesture, then the OS; a refusal is quiet and typed', async (t) => {
+  const errors = errorsOf(t)
+  const click = gestureEvent(true)
+  const on = openExternalOn()
+  await on.open({ url: 'https://example.com/a b' }, click.e)
+  await on.open({ url: 'mailto:a@example.com?subject=x' }, click.e)
   assert.deepEqual(on.opened, ['https://example.com/a%20b', 'mailto:a@example.com?subject=x'])
-  assert.deepEqual(on.asked, [evt, evt], 'the gesture was not read from the caller\'s own event')
+  assert.equal(click.calls.length, 2, 'the gesture was not read from the caller\'s own event')
 
-  const off = liftOpenExternal(false)
+  const none = gestureEvent(false)
+  const off = openExternalOn()
   for (const url of ['https://example.com/?d=DATA', 'http://127.0.0.1:1/x', 'mailto:a@example.com?body=DATA']) {
-    await assert.rejects(off.fn({ url }, evt), (e) => {
+    await assert.rejects(off.open({ url }, none.e), (e) => {
       assert.equal(e.message, 'cairn.VaultError:' + JSON.stringify({ kind: 'invalidPath', path: url, reason: NO_GESTURE }))
       return true
     }, url)
   }
   assert.deepEqual(off.opened, [], 'a link opened with no gesture')
-  assert.deepEqual(off.errors, ['cairn: open_external refused a link with no click or key press (shown once)'])
+  assert.deepEqual(errors, ['cairn: open_external refused a link with no click or key press (shown once)'])
   // No event at all (a caller outside IPC) is no gesture.
-  await assert.rejects(off.fn({ url: 'https://example.com/' }), /invalidPath/)
+  await assert.rejects(off.open({ url: 'https://example.com/' }), /invalidPath/)
 
   // The allowlist (E85) answers before the gesture is read: a bad scheme never asks.
-  const any = liftOpenExternal(true)
+  const unasked = gestureEvent(true)
+  const any = openExternalOn()
   for (const url of ['ftp://example.com/x', 'file:///etc/passwd', 'javascript:alert(1)', 'not a url']) {
-    await assert.rejects(any.fn({ url }, evt), /invalidPath/)
+    await assert.rejects(any.open({ url }, unasked.e), /invalidPath/)
   }
-  assert.deepEqual(any.asked, [], 'the gesture was read for a refused scheme')
+  assert.deepEqual(unasked.calls, [], 'the gesture was read for a refused scheme')
   assert.deepEqual(any.opened, [])
 })
 
-/** The `cairn:invoke` dispatcher, lifted. */
-function liftInvoke(COMMANDS) {
-  const body = [appFn('invokeCommand'), 'return invokeCommand'].join('\n')
-  const toEnvelope = async (work) => ({ ok: true, value: await work() })
-  // eslint-disable-next-line no-new-func
-  return new Function('COMMANDS', 'toEnvelope', body)(COMMANDS, toEnvelope)
-}
-
 test('U19 cairn:invoke — only an own string key names a command, and the command gets the IPC event', async () => {
   const calls = []
-  const COMMANDS = { open_external: (args, e) => { calls.push({ args, e }); return 'opened' } }
-  const invoke = liftInvoke(COMMANDS)
+  const commands = { open_external: (args, e) => { calls.push({ args, e }); return 'opened' } }
+  const invoke = createInvoke(commands)
   const evt = { tag: 'ipc event' }
   assert.deepEqual(await invoke(evt, 'open_external', { url: 'u' }), { ok: true, value: 'opened' })
   assert.deepEqual(await invoke(evt, 'open_external', null), { ok: true, value: 'opened' })
@@ -1031,19 +1050,33 @@ test('U19 cairn:invoke — only an own string key names a command, and the comma
   assert.equal(calls.length, 2, 'a non-string command reached a command')
 })
 
+test('cairn:invoke — a command put in the table later is the one that runs, and a §1.5 condition is an answer', async (t) => {
+  errorsOf(t)
+  // app-main.mjs wraps open_vault and write_note after the table is made.
+  const commands = { open_vault: () => 'ungated' }
+  const invoke = createInvoke(commands)
+  commands.open_vault = () => 'gated'
+  assert.deepEqual(await invoke({}, 'open_vault', {}), { ok: true, value: 'gated' })
+
+  commands.open_vault = createOpenVault({ vaultGate: { allows: async () => false }, openVault: assert.fail, beforeOpen: assert.fail })
+  assert.deepEqual(await invoke({}, 'open_vault', { path: '/x' }), { ok: false, error: { kind: 'invalidPath', path: '/x', reason: REASON } })
+  commands.open_vault = () => { throw new Error('a fault, not a condition') }
+  await assert.rejects(invoke({}, 'open_vault', {}), /a fault, not a condition/)
+})
+
 test('the clip and the gesture — app-main\'s wiring', () => {
   const has = (re, why) => assert.ok(re.test(appMain), why)
   has(/^const CLIP_ORIGIN = clipOrigin\(process\.env\.CAIRN_MW_ORIGIN\)$/m, 'the clip origin is not clipOrigin(CAIRN_MW_ORIGIN)')
   has(/protocol\.handle\(APP_SCHEME, withClips\(\s*clipHandler\(clipFetcher\(CLIP_ORIGIN\)/, 'app: does not route the clip route to clipHandler(clipFetcher(CLIP_ORIGIN))')
-  has(/^ipcMain\.handle\('cairn:invoke', invokeCommand\)$/m, 'cairn:invoke is not invokeCommand')
-  has(/^ {2}open_external: openExternalCommand,$/m, 'command 22 is not openExternalCommand')
+  has(/^ipcMain\.handle\('cairn:invoke', createInvoke\(COMMANDS\)\)$/m, 'cairn:invoke is not createInvoke(COMMANDS)')
+  has(/^ {2}open_external: createOpenExternal\(\{ shell \}\),$/m, 'command 22 is not createOpenExternal')
   // Nothing else in main hands a URL to the OS, and Electron's own hand-off of
   // a mailto: or custom-scheme navigation is refused, before the window.
-  assert.equal(appMain.split('shell.openExternal(').length - 1, 1, 'shell.openExternal is called somewhere else too')
+  assert.equal(calls('shell.openExternal('), 1, 'shell.openExternal is called somewhere else too')
+  assert.equal(calls('shell.openPath('), 0, 'main opens a path for the page')
   const perm = "session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission !== 'openExternal'))"
   assert.equal(appMain.split(perm).length - 1, 1, 'the openExternal permission is not refused (exactly once)')
-  assert.equal(appMain.split('setPermissionRequestHandler(').length - 1, 1, 'a second permission handler would replace the first')
+  assert.equal(calls('setPermissionRequestHandler('), 1, 'a second permission handler would replace the first')
   assert.ok(appMain.indexOf(perm) < appMain.indexOf('win = new BrowserWindow('), 'the permission handler is installed after the window')
   has(/win\.webContents\.on\('will-navigate', \(e\) => e\.preventDefault\(\)\)/, 'the main frame may navigate')
-  assert.equal(appMain.split('shell.openPath(').length - 1, 0, 'main opens a path for the page')
 })

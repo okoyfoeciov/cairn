@@ -262,7 +262,8 @@ test('guard 1: a DROPPED baseMtimeMs is refused, and it is NOT a §1.5 condition
   }
   assert.ok(err, 'a missing baseMtimeMs must not write')
   assert.equal(err.code, 'InvalidArg')
-  assert.match(err.message, /none of these types/)
+  // napi's wording from the Rust addon, or the TypeScript core's own.
+  assert.match(err.message, /none of these types|expected a timestamp/)
   // AND IT MUST NOT WEAR §1.5's CLOTHES. A dropped field is a caller bug, not a
   // vault condition the UI should draw a conflict bar for -- so `toEnvelope`
   // must RE-THROW it rather than turning it into `{ok:false}`.

@@ -84,11 +84,11 @@
  * Mac as (emulation only / with the switch) 1.1875 / 1.2000 at 1.25, and
  * 1.1875 / 1.1979167 at 1.5.
  *
- * app-main.mjs records (§0.19.1) that a Wayland compositor overrides that
- * switch through `wp_fractional_scale`. That was measured for `=1` on a 1.25
- * desktop; on Debian the first rung below asks for 1.25, the desktop's own
- * scale, so switch, emulation and compositor all agree. A rung where the
- * compositor wins fails the grid row by name instead of producing a picture.
+ * A Wayland compositor can override that switch through `wp_fractional_scale`.
+ * That was measured for `=1` on a 1.25 desktop; on Debian the first rung below
+ * asks for 1.25, the desktop's own scale, so switch, emulation and compositor
+ * all agree. A rung where the compositor wins fails the grid row by name instead
+ * of producing a picture.
  *
  * (2) THE DOT'S OFFSET FROM THE PANE IS FONT-DEPENDENT, SO NO FIXED FIXTURE IS
  * SAFE. Write the offset in device px as `k + f` and the pane's origin
@@ -121,35 +121,13 @@
  */
 
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import process from 'node:process'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { decodePng } from '../tools/png.mjs'
-import { NO_DISPLAY } from './have-display.mjs'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = dirname(HERE)
-
-function electronBinary() {
-  const dist = join(ROOT, 'node_modules', 'electron', 'dist')
-  if (process.platform === 'darwin') {
-    return join(dist, 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  }
-  return join(dist, 'electron')
-}
-
-const BIN = electronBinary()
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
+import { SKIP } from './cdp-drive.mjs'
+import { runProbe } from './run-probe.mjs'
 
 /** The reported shape: a nested bullet under an ordered item. */
 const NOTE = [
@@ -229,66 +207,41 @@ function assertRealScale(e, dpr) {
   assert.ok(Math.abs(e.gridH - want) < 1e-4,
     `a ${GRID_PROBE_PX}px box laid out as ${e.gridH}, not ${want} -- the page reports dpr ` +
     `${e.dpr} but was NOT rasterised at ${dpr} (emulation without the real scale, or a ` +
-    'compositor that overrode --force-device-scale-factor, CONTRACT §0.19.1). ' +
+    'compositor that overrode --force-device-scale-factor). ' +
     'Containment cannot move a pixel in that frame, so this test would prove nothing')
 }
 
-function runCapture({ sidebar, dpr }) {
-  return new Promise((resolve, reject) => {
-    const work = mkdtempSync(join(tmpdir(), 'cairn-panepaint-'))
-    const vault = join(work, 'vault')
-    const state = join(work, 'state')
-    mkdirSync(join(vault, 'Notes'), { recursive: true })
-    mkdirSync(state, { recursive: true })
-    writeFileSync(join(vault, 'Notes', 'bullets.md'), NOTE)
-    writeFileSync(join(vault, 'root.md'), 'root file\n')
+async function runCapture({ sidebar, dpr }) {
+  const work = mkdtempSync(join(tmpdir(), 'cairn-panepaint-'))
+  try {
     // The shell reads `sidebar_w` straight out of state.json before the window
-    // opens (`persistedSidebarW`), which is the only way to pin it from here.
-    writeFileSync(join(state, 'state.json'), JSON.stringify({ v: 1, sidebar_w: sidebar }))
+    // opens (`savedSizes`), which is the only way to pin it from here.
+    writeFileSync(join(work, 'state.json'), JSON.stringify({ v: 1, sidebar_w: sidebar }))
     const png = join(work, 'shot.png')
-
-    // The REAL scale switch AND the emulation, at the same value: the switch is
-    // what makes Chromium lay out and snap on that scale's device grid (hole 1),
-    // and the emulation is what keeps a Wayland desktop at the asked-for scale
-    // where it agrees (§0.19.1). `assertRealScale` is what says which one won.
-    const child = spawn(BIN, [join(HERE, 'app-main.mjs'), `--force-device-scale-factor=${dpr}`], {
-      cwd: ROOT,
+    const report = await runProbe({
+      tag: 'CAPTURE',
       env: {
-        ...process.env,
-        CAIRN_HEADLESS: '1',
-        CAIRN_VAULT: vault,
         CAIRN_PIXELTEST_EXPANDED: 'Notes',
         CAIRN_PIXELTEST_NOTE: 'Notes/bullets.md',
-        CAIRN_STATE_DIR: state,
+        CAIRN_STATE_DIR: work,
         CAIRN_ELECTRON_GEOM: '1920x964',
         CAIRN_CAPTURE: png,
         CAIRN_CAPTURE_DPR: String(dpr),
         CAIRN_CAPTURE_EVAL: EVAL,
         CAIRN_CAPTURE_SETTLE: '2500',
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      files: { 'Notes/bullets.md': NOTE, 'root.md': 'root file\n' },
+      // The REAL scale switch AND the emulation, at the same value: the switch is
+      // what makes Chromium lay out and snap on that scale's device grid (hole 1),
+      // and the emulation is what keeps a Wayland desktop at the asked-for scale
+      // where it agrees. `assertRealScale` is what says which one won.
+      args: [`--force-device-scale-factor=${dpr}`],
     })
-
-    let out = ''
-    let err = ''
-    child.stdout.on('data', (d) => { out += d })
-    child.stderr.on('data', (d) => { err += d })
-    const kill = setTimeout(() => {
-      child.kill('SIGKILL')
-      reject(new Error('capture timed out after 90s\nstdout:\n' + out + '\nstderr:\n' + err))
-    }, 90_000)
-    child.on('error', (e) => { clearTimeout(kill); reject(e) })
-    child.on('exit', () => {
-      clearTimeout(kill)
-      const line = out.split('\n').find((l) => l.startsWith('CAPTURE '))
-      if (!line) { reject(new Error('no CAPTURE line\nstdout:\n' + out + '\nstderr:\n' + err)); return }
-      const report = JSON.parse(line.slice('CAPTURE '.length))
-      if (!report.ok) { reject(new Error('capture failed: ' + JSON.stringify(report))); return }
-      const shot = readFileSync(png)
-      rmSync(work, { recursive: true, force: true })
-      resolve({ report, png: shot, sidebar, dpr })
-    })
-  })
+    if (!report.ok) throw new Error('capture failed: ' + JSON.stringify(report))
+    return { report, png: readFileSync(png), sidebar, dpr }
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
 }
 
 /** THE PRE-FLIGHT (header, hole 2). Returns the capture to assert on, plus a

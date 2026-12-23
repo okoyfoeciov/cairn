@@ -38,34 +38,9 @@
  */
 
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import process from 'node:process'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
-import { NO_DISPLAY } from './have-display.mjs'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = dirname(HERE)
-
-function electronBinary() {
-  const dist = join(ROOT, 'node_modules', 'electron', 'dist')
-  if (process.platform === 'darwin') {
-    return join(dist, 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  }
-  return join(dist, 'electron')
-}
-
-const BIN = electronBinary()
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
+import { SKIP } from './cdp-drive.mjs'
+import { runProbe } from './run-probe.mjs'
 
 /** RFC 6238's seed, and "Hello!" — both public, neither anybody's credential. */
 const SEED_A = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
@@ -88,60 +63,18 @@ const NOTE = [
   '',
 ].join('\n')
 
-function runProbe() {
-  return new Promise((resolve, reject) => {
-    const work = mkdtempSync(join(tmpdir(), 'cairn-totp-'))
-    const cleanup = () => {
-      try { rmSync(work, { recursive: true, force: true }) } catch {}
-    }
-    const vault = join(work, 'vault')
-    mkdirSync(join(vault, 'Notes'), { recursive: true })
-    writeFileSync(join(vault, 'Notes', 'creds.md'), NOTE)
-
-    const child = spawn(BIN, [join(HERE, 'app-main.mjs')], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
-        CAIRN_HEADLESS: '1',
-        CAIRN_TOTP_PROBE: '1',
-        CAIRN_VAULT: vault,
-        CAIRN_PIXELTEST_EXPANDED: 'Notes',
-        CAIRN_PIXELTEST_NOTE: 'Notes/creds.md',
-        CAIRN_STATE_DIR: join(work, 'state'),
-        CAIRN_ELECTRON_GEOM: '1300x800',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
-    let out = ''
-    let err = ''
-    child.stdout.on('data', (d) => { out += d })
-    child.stderr.on('data', (d) => { err += d })
-
-    const kill = setTimeout(() => {
-      child.kill('SIGKILL')
-      cleanup()
-      reject(new Error('totp probe timed out\nstdout:\n' + out + '\nstderr:\n' + err))
-    }, 120_000)
-
-    child.on('error', (e) => { clearTimeout(kill); cleanup(); reject(e) })
-    child.on('exit', () => {
-      clearTimeout(kill)
-      const line = out.split('\n').find((l) => l.startsWith('TOTP '))
-      if (!line) {
-        cleanup()
-        reject(new Error('no TOTP line\nstdout:\n' + out + '\nstderr:\n' + err))
-        return
-      }
-      const result = JSON.parse(line.slice('TOTP '.length))
-      cleanup()
-      resolve(result)
-    })
-  })
-}
-
 let cached = null
-const probeOnce = async () => (cached ??= await runProbe())
+const probeOnce = async () => (cached ??= await runProbe({
+  tag: 'TOTP',
+  env: {
+    CAIRN_TOTP_PROBE: '1',
+    CAIRN_PIXELTEST_EXPANDED: 'Notes',
+    CAIRN_PIXELTEST_NOTE: 'Notes/creds.md',
+    CAIRN_ELECTRON_GEOM: '1300x800',
+  },
+  files: { 'Notes/creds.md': NOTE },
+  timeoutMs: 120_000,
+}))
 
 test('§0.46 E94 the block renders one row per entry', { skip: SKIP }, async () => {
   const d = await probeOnce()

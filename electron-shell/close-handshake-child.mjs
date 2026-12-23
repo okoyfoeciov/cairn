@@ -25,14 +25,9 @@ const SCENARIO = process.argv[2]
 const SENTINEL = 'CLOSE-HANDSHAKE-SENTINEL'
 
 const work = mkdtempSync(join(tmpdir(), 'cairn-close-'))
-/* ONE TEMP DIRECTORY PER CHILD, AND THREE CHILDREN PER RUN, so this leaked a
-   directory per scenario per run -- 24 of them had accumulated in $TMPDIR by
-   2026-09-09. The same defect in `wire.test.mjs` was fixed in `d92db5a`; this
-   copy was missed because the leak is in the CHILD, and the parent (which
-   cleans up after itself) is where anyone would look.
-   Safe to delete on exit: the parent reads this child's STDOUT `RESULT` line
-   and never opens its directory -- `stateNow()` is read in-process, at the
-   instant of the quit, which is the whole point of doing it here. */
+/* Safe to delete on exit: the parent reads this child's STDOUT `RESULT` line and
+   never opens its directory -- `stateNow()` is read in-process, at the instant of
+   the quit, which is the whole point of doing it here. */
 process.on('exit', () => { try { rmSync(work, { recursive: true, force: true }) } catch {} })
 const vault = join(work, 'vault')
 const statePath = join(work, 'state.json')

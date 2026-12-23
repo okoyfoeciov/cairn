@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createCrashLoop, createDraftStore } from '../../electron-shell/drafts.mjs'
+import { askAfterCrashLoop, createCrashLoop, createDraftStore } from '../../electron-shell/drafts.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const draft = (over = {}) => ({
@@ -122,25 +122,21 @@ test('three crashes inside a minute stop the reloads; three spread out do not', 
   assert.deepEqual([l.crashed(30_000), l.crashed(80_000), l.crashed(120_000)], [false, false, false])
 })
 
-/** `askAfterCrashLoop` lifted out of app-main.mjs, which needs Electron. */
-function liftAsk(held, answers) {
-  const src = readFileSync(join(ROOT, 'electron-shell', 'app-main.mjs'), 'utf8')
-  const at = src.indexOf('async function askAfterCrashLoop()')
-  const body = src.slice(at, src.indexOf('\n}\n', at) + 2)
+/** Answers the crash dialog, one answer per time it is shown. */
+async function askWith(drafts, answers) {
   const boxes = []
   const copied = []
-  const fn = new Function('dialog', 'clipboard', 'drafts', 'win', body + '; return askAfterCrashLoop')(
-    { showMessageBox: async (_w, o) => { boxes.push(o); return { response: o.buttons.indexOf(answers.shift()) } } },
-    { writeText: (t) => copied.push(t) },
-    { all: () => held },
-    {},
-  )
-  return { fn, boxes, copied }
+  const pick = await askAfterCrashLoop({
+    held: () => drafts,
+    ask: async (o) => { boxes.push(o); return { response: o.buttons.indexOf(answers.shift()) } },
+    copy: (t) => copied.push(t),
+  })
+  return { pick, boxes, copied }
 }
 
 test('the crash dialog can hand over the unsaved text before quitting', async () => {
-  const { fn, boxes, copied } = liftAsk([draft({ text: 'one' }), draft({ text: 'two' })], ['Copy unsaved text', 'Quit'])
-  assert.equal(await fn(), 'quit')
+  const { pick, boxes, copied } = await askWith([draft({ text: 'one' }), draft({ text: 'two' })], ['Copy unsaved text', 'Quit'])
+  assert.equal(pick, 'quit')
   assert.deepEqual(copied, ['one\n\ntwo'])
   assert.equal(boxes.length, 2, 'copying does not answer the question')
   assert.match(boxes[1].detail, /[Pp]aste it/, 'the copy dies with the app on some desktops, so it says to paste first')
@@ -148,9 +144,25 @@ test('the crash dialog can hand over the unsaved text before quitting', async ()
 })
 
 test('with nothing unsaved the dialog offers no copy', async () => {
-  const { fn, boxes } = liftAsk([], ['Try again'])
-  assert.equal(await fn(), 'retry')
+  const { pick, boxes } = await askWith([], ['Try again'])
+  assert.equal(pick, 'retry')
   assert.deepEqual(boxes[0].buttons, ['Try again', 'Quit'])
+})
+
+test('app-main.mjs shows that dialog on its window, about the drafts it holds', () => {
+  const src = readFileSync(join(ROOT, 'electron-shell', 'app-main.mjs'), 'utf8')
+  assert.ok(src.includes(`askAfterCrashLoop({
+      held: () => drafts.all(),
+      ask: (options) => dialog.showMessageBox(win, options),
+      copy: (text) => clipboard.writeText(text),
+    })`))
+})
+
+test('drafts.mjs can neither print the text nor write it to disk', () => {
+  // One of the notes is the credentials note (§7.2: no journal file either).
+  const src = readFileSync(join(ROOT, 'electron-shell', 'drafts.mjs'), 'utf8')
+  assert.doesNotMatch(src, /\bconsole\s*[.[]/)
+  assert.doesNotMatch(src, /^\s*import\b|\bimport\s*\(|\brequire\s*\(|\bprocess\./m, 'it needs no module, so it can reach no file')
 })
 
 /* ── the page's sender ─────────────────────────────────────────────────── */

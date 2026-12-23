@@ -17,12 +17,13 @@
 import assert from 'node:assert/strict'
 import { test, before } from 'node:test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { NO_DISPLAY } from './have-display.mjs'
+import { SHELL_FILES } from './shell-files.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
@@ -74,8 +75,13 @@ test('the staged package is complete and its entry point exists', { skip: SKIP }
 
   // THIRD-PARTY-NOTICES.md: the OFL on the inlined Lora faces asks for its
   // licence text with every copy (CONTRACT §0.56 E109).
-  for (const f of ['electron-shell/confine.mjs', 'electron-shell/drafts.mjs', 'electron-shell/native.mjs', 'electron-shell/preload.cjs', 'electron-shell/cairn.node', 'electron-shell/app/app.js', 'tools/verify-geometry.js', 'THIRD-PARTY-NOTICES.md']) {
+  for (const f of [...SHELL_FILES.map((n) => 'electron-shell/' + n), 'electron-shell/app/app.js', 'tools/verify-geometry.js', 'THIRD-PARTY-NOTICES.md']) {
     assert.ok(existsSync(join(app, f)), 'missing from the package: ' + f)
+  }
+
+  // A thread of the TypeScript core starts from its own file, by its path.
+  for (const f of ['client', 'worker', 'search-worker']) {
+    assert.ok(lstatSync(join(app, 'electron-shell', 'core', f + '.mjs')).isFile(), `core/${f}.mjs is not a real file`)
   }
 
   // The binary is the product name -- it is what shows in `ps` and in a crash
@@ -92,7 +98,7 @@ test('the staged package is complete and its entry point exists', { skip: SKIP }
   )
 })
 
-test('the PACKAGED app boots, renders the vault, and writes a note to disk', { skip: SKIP }, () => {
+for (const core of ['rust', 'ts']) test(`the PACKAGED app boots, renders the vault, and writes a note to disk (CAIRN_CORE=${core})`, { skip: SKIP }, () => {
   const work = mkdtempSync(join(tmpdir(), 'cairn-pkg-'))
   try {
   const vault = join(work, 'vault')
@@ -113,6 +119,7 @@ test('the PACKAGED app boots, renders the vault, and writes a note to disk', { s
       CAIRN_VAULT: vault,
       CAIRN_STATE_DIR: work,
       CAIRN_ELECTRON_GEOM: '',
+      CAIRN_CORE: core,
     },
     encoding: 'utf8',
     timeout: 120_000,
@@ -136,4 +143,71 @@ test('the PACKAGED app boots, renders the vault, and writes a note to disk', { s
   } finally {
     try { rmSync(work, { recursive: true, force: true }) } catch {}
   }
+})
+
+test('both threads of the packaged TypeScript core start', { skip: SKIP }, () => {
+  const work = mkdtempSync(join(tmpdir(), 'cairn-pkg-core-'))
+  try {
+    const vault = join(work, 'vault')
+    mkdirSync(vault)
+    writeFileSync(join(vault, 'Welcome.md'), 'a river note\n')
+    const client = pathToFileURL(join(STAGE, 'resources', 'app', 'electron-shell', 'core', 'client.mjs')).href
+    // A search is answered by the search thread, which the core thread starts.
+    writeFileSync(join(work, 'ask.mjs'), `
+      import * as core from ${JSON.stringify(client)}
+      const answer = Promise.withResolvers()
+      setTimeout(() => process.exit(3), 20_000) // the core's threads do not keep a process alive
+      core.start((event, payload) => {
+        if (event !== 'search:1') return
+        console.log(JSON.stringify(payload))
+        if (payload.kind === 'complete' || payload.kind === 'error') answer.resolve()
+      }, () => {}, null)
+      await core.openVault(${JSON.stringify(vault)})
+      await core.searchStart('river', 1, 'search:1')
+      await answer.promise
+      process.exit(0)
+    `)
+    const r = spawnSync(join(STAGE, 'cairn'), [join(work, 'ask.mjs')], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 30_000,
+    })
+    assert.equal(r.status, 0, `the core never answered\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`)
+    assert.match(r.stdout, /Welcome/, 'the search thread found nothing')
+    assert.match(r.stdout, /"complete"/, 'the search did not finish')
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+})
+
+/** Runs the packaged binary on its own vault and state, and gives back what it printed. */
+function runPackaged(env) {
+  const work = mkdtempSync(join(tmpdir(), 'cairn-pkg-'))
+  try {
+    const vault = join(work, 'vault')
+    mkdirSync(vault)
+    writeFileSync(join(vault, 'Welcome.md'), 'Body line one, deliberately not a heading.\n')
+    return spawnSync(join(STAGE, 'cairn'), [], {
+      env: { ...process.env, CAIRN_HEADLESS: '1', CAIRN_VAULT: vault, CAIRN_STATE_DIR: work, ...env },
+      encoding: 'utf8',
+      timeout: 60_000,
+    })
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+test('gate G9 can be asked of the PACKAGED app', { skip: SKIP }, () => {
+  const r = runPackaged({ CAIRN_PIXELTEST: '1', CAIRN_PIXELTEST_NOTE: 'Welcome.md', CAIRN_ELECTRON_GEOM: '' })
+  const line = (r.stdout ?? '').split('\n').filter((l) => l.startsWith('{')).pop()
+  assert.ok(line, `no report\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`)
+  const report = JSON.parse(line)
+  // Not its verdict: this vault has no folders, so the tree rows it wants are not there.
+  assert.equal(report.error, undefined, 'the probe never reached a verdict')
+  assert.equal(report.inner, '1920x964')
+  assert.ok(report.results.length > 50, 'the report has no rows')
+})
+
+test('a probe the package does not carry is refused at once, by name', { skip: SKIP }, () => {
+  const r = runPackaged({ CAIRN_TOTP_PROBE: '1', CAIRN_ELECTRON_GEOM: '' })
+  assert.equal(r.status, 1, `it did not stop\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`)
+  assert.match(r.stderr, /CAIRN_TOTP_PROBE: harness\/totp\.mjs did not load/)
 })
