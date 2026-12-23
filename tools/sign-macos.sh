@@ -66,12 +66,11 @@
 # ONE invocation signs both artifacts -- there is no app-only path, because
 # step 4's inside-the-.dmg check is the verdict and it needs the .dmg.
 #
-# THE ONE REAL COST OF AD-HOC, AND IT IS NOT GOING AWAY.  The build is NOT
-# reproducible (`touch src/lib.rs` with no source change yields a different
-# binary) and the ad-hoc designated requirement is a bare `cdhash`, so every
-# rebuild is a NEW CODE IDENTITY to the system.  TCC keys its grants to that
-# identity, so **Files-and-Folders access is RE-PROMPTED after every rebuild**
-# once the vault sits in ~/Documents, ~/Desktop, iCloud Drive or an external
+# THE ONE REAL COST OF AD-HOC, AND IT IS NOT GOING AWAY.  The ad-hoc designated
+# requirement is a bare `cdhash`, which covers every byte of the app, so every
+# rebuild that changes one is a NEW CODE IDENTITY to the system.  TCC keys its
+# grants to that identity, so **Files-and-Folders access is RE-PROMPTED after
+# every rebuild** once the vault sits in ~/Documents, ~/Desktop, iCloud Drive or an external
 # volume.  This is real and it is the thing that will actually annoy whoever
 # uses this.  Only a stable designated requirement -- i.e. a Developer ID
 # certificate, whose DR is `identifier ... and certificate leaf[subject.OU] =
@@ -195,30 +194,6 @@ if [ -d "$APP/Contents/Frameworks" ]; then
   done < "$LIST"
 fi
 echo "signed $NESTED nested bundle(s) inside Contents/Frameworks"
-
-# 1a-bis. THE ADDON.  `cairn.node` is a Mach-O that the main process `dlopen`s,
-# and it lives in Contents/Resources/app, NOT in Contents/Frameworks -- so the
-# sweep above cannot see it and the outer bundle would seal it as an inert
-# RESOURCE.  Under `--options runtime` that is not a cosmetic difference:
-# library validation is a hardened-runtime feature, it applies to every image
-# the process loads, and it judges the image's OWN signature.  The addon
-# arrives carrying the linker's (`flags=0x20002 adhoc,linker-signed`), which is
-# a different code identity from the one this script gives the app.
-#
-# It is signed here rather than left to `--deep` because `--deep` is documented
-# by Apple as a repair tool and not a signing strategy, and because the failure
-# it prevents -- `dlopen` refused at launch -- reads as "the app opens and
-# immediately shows an error", i.e. exactly the K7 symptom this whole script
-# exists to make legible.  Signed BEFORE the outer bundle, same as everything
-# above: the seal has to cover the final bytes.
-ADDON="$APP/Contents/Resources/app/electron-shell/cairn.node"
-if [ -f "$ADDON" ]; then
-  sign_one "$ADDON" || { echo "FAIL: could not sign the addon: $ADDON" >&2; exit 1; }
-  echo "signed the napi addon (cairn.node)"
-else
-  echo "FAIL: no addon at $ADDON -- the package is incomplete" >&2
-  exit 1
-fi
 
 # 1b. the outer .app, LAST, so its seal covers everything above.
 sign_one "$APP"
