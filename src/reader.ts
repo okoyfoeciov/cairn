@@ -39,6 +39,7 @@
 import {
   EpubBook,
   EpubError,
+  UNTITLED_BOOK,
   attr,
   imageSize,
   localName,
@@ -1460,7 +1461,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   }
 
   /** Title, author and chapter for the passage.  epub.ts's placeholders are
-   *  noise to the model: 'Untitled book', and a chapter titled after a
+   *  noise to the model: the untitled book's name, and a chapter titled after a
    *  machine-made file name (`index_split_005`, `ch01`, maybe with " (2)").
    *  The heading the pick sits under wins over the spine file's title unless
    *  that title already says it ("Chapter I. The Ball" over "I"). */
@@ -1478,7 +1479,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     const heading = headingBefore(section, block)
     if (heading && heading.length <= MAX_HEADING && !chapterTitle.includes(heading)) chapterTitle = heading
     return {
-      title: meta?.title === 'Untitled book' ? '' : (meta?.title ?? ''),
+      title: meta?.title === UNTITLED_BOOK ? '' : (meta?.title ?? ''),
       author: meta?.author ?? '',
       chapter: chapterTitle,
     }

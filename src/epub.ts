@@ -851,6 +851,10 @@ function uniqueTitle(title: string, used: Set<string>, index: number): string {
   return out
 }
 
+/** The title of a book that names none.  A placeholder, not a fact about the
+ *  book: the reader keeps it out of what the model is told. */
+export const UNTITLED_BOOK = 'Untitled book'
+
 export async function openEpub(buffer: ArrayBuffer): Promise<EpubBook> {
   const zip = ZipArchive.open(buffer)
   const mime = await zip.text('mimetype')
@@ -876,7 +880,7 @@ export async function openEpub(buffer: ArrayBuffer): Promise<EpubBook> {
   const creators = metadataEl ? findElements(metadataEl, 'creator') : []
   const languages = metadataEl ? findElements(metadataEl, 'language') : []
   const metadata: EpubMetadata = {
-    title: titles.map(elementText).find((s) => s.length > 0) ?? 'Untitled book',
+    title: titles.map(elementText).find((s) => s.length > 0) ?? UNTITLED_BOOK,
     author: creators.map(elementText).filter((s) => s.length > 0).join(', '),
     language: languages.map(elementText).find((s) => s.length > 0) ?? '',
   }
