@@ -31,9 +31,9 @@ import type { SearchMsg, VaultInfo, VaultState } from '../../src/ipc-types.ts'
 import { CLOSE_DEADLINE_MS, LAST_FLUSH_MS } from '../src/client.ts'
 import type { StartOptions } from '../src/client.ts'
 import type { VaultErrorWire } from '../src/error.ts'
-import { decodeNote } from '../src/note-frame.ts'
 import { SHARED_BYTES, TRASH_SIGNAL } from '../src/protocol.ts'
 import type { CoreInit, FromCore, Reply, TrashReply, TrashRequest } from '../src/protocol.ts'
+import { decodeNote } from './decode-note.ts'
 
 type Client = typeof import('../src/client.ts')
 
@@ -327,7 +327,7 @@ test('bytes arrive as a Buffer that is all of its memory', async (t) => {
     assert.equal(got.byteLength, got.buffer.byteLength)
   }
   const { text } = decodeNote((await client.readNote('a.md')) as Buffer)
-  assert.equal(Buffer.from(text).toString(), 'ä\n')
+  assert.equal(text, 'ä\n')
 })
 
 test('a condition of the vault crosses with all of its fields', async (t) => {

@@ -23,7 +23,7 @@ import { Worker } from 'node:worker_threads'
 
 import { VaultError } from '../src/error.ts'
 import type { VaultErrorWire } from '../src/error.ts'
-import { FLAG_BOM, FLAG_CRLF, MAX_NOTE_BYTES, decodeNote } from '../src/note-frame.ts'
+import { FLAG_BOM, FLAG_CRLF, MAX_NOTE_BYTES } from '../src/note-frame.ts'
 import {
   FILE_FRAME_HEADER,
   FILE_FRAME_MAGIC,
@@ -34,9 +34,9 @@ import {
   readBook,
   readFile,
   readNote,
-  readNoteFramed,
 } from '../src/read.ts'
 import { mtimeMs } from '../src/stat.ts'
+import { decodeNote } from './decode-note.ts'
 
 const READ_TS = new URL('../src/read.ts', import.meta.url).href
 
@@ -81,18 +81,9 @@ test('a note is read as text, time and flags, in a buffer of its own', (t) => {
     const mtime = mtimeMs(statSync(abs, { bigint: true }))
     const got = readNote(abs, 'n.md')
     const what = JSON.stringify(raw)
-    assert.equal(Buffer.from(got.text).toString(), text, what)
-    assert.equal(got.flags, flags, what)
+    assertOwned(got.framed, what)
     assert.equal(got.mtimeMs, mtime, what)
-    assertOwned(got.text, what)
-
-    const framed = readNoteFramed(abs, 'n.md')
-    assertOwned(framed, what)
-    const back = decodeNote(framed)
-    assert.deepEqual(
-      [Buffer.from(back.text).toString(), back.flags, back.mtimeMs],
-      [text, flags, mtime]
-    )
+    assert.deepEqual(decodeNote(got.framed), { text, mtimeMs: mtime, flags }, what)
   }
 })
 
@@ -104,7 +95,7 @@ test('a note over the limit is refused, and one exactly at it is not', (t) => {
     { kind: 'tooLarge', path: 'Big.md', bytes: MAX_NOTE_BYTES + 1, limit: MAX_NOTE_BYTES }
   )
   writeFileSync(abs, Buffer.alloc(MAX_NOTE_BYTES, 'a'))
-  assert.equal(readNote(abs, 'Big.md').text.length, MAX_NOTE_BYTES)
+  assert.equal(decodeNote(readNote(abs, 'Big.md').framed).text.length, MAX_NOTE_BYTES)
 })
 
 test('a note that is not UTF-8 is refused and the file is untouched', (t) => {
@@ -352,7 +343,6 @@ test('readFile reads what is there when the file shrank or grew', (t) => {
 
 const READS: [string, (abs: string, rel: string) => unknown][] = [
   ['a.md', (abs, rel) => readNote(abs, rel)],
-  ['a.md', (abs, rel) => readNoteFramed(abs, rel)],
   ['a.epub', (abs, rel) => readBook(abs, rel)],
   ['a.png', (abs, rel) => readFile(abs, rel, 1 << 20)],
 ]
@@ -378,7 +368,6 @@ test('no read blocks on a FIFO', (t) => {
   const dir = tempDir(t)
   for (const [call, rel] of [
     [`readNote(abs, rel)`, 'a.md'],
-    [`readNoteFramed(abs, rel)`, 'b.md'],
     [`readBook(abs, rel)`, 'a.epub'],
     [`readFile(abs, rel, 1 << 20)`, 'a.png'],
   ] as const) {
@@ -389,7 +378,7 @@ test('no read blocks on a FIFO', (t) => {
       [
         '--input-type=module',
         '-e',
-        `import { readNote, readNoteFramed, readBook, readFile } from ${JSON.stringify(READ_TS)}
+        `import { readNote, readBook, readFile } from ${JSON.stringify(READ_TS)}
          const [abs, rel] = process.argv.slice(1)
          try { ${call}; console.log('read it') } catch (e) { console.log(JSON.stringify(e.wire)) }`,
         abs,

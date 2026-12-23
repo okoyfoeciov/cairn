@@ -2,17 +2,16 @@ import assert from 'node:assert/strict'
 import { isUtf8 } from 'node:buffer'
 import { test } from 'node:test'
 
-import { VaultError } from '../src/error.ts'
 import {
   FLAG_BOM,
   FLAG_CRLF,
   MAX_NOTE_BYTES,
   NOTE_HEADER,
-  decodeNote,
   denormalise,
   encodeNote,
   normalise,
 } from '../src/note-frame.ts'
+import { decodeNote } from './decode-note.ts'
 
 const BOM = Buffer.from([0xef, 0xbb, 0xbf])
 const b = (s: string): Buffer => Buffer.from(s)
@@ -21,17 +20,6 @@ const bom = (s: string): Buffer => Buffer.concat([BOM, b(s)])
 /** Byte for byte, whatever kind of view each side is. */
 function sameBytes(got: Uint8Array, want: Uint8Array, message?: string): void {
   assert.ok(Buffer.from(got).equals(want), message ?? `${Buffer.from(got)} != ${Buffer.from(want)}`)
-}
-
-function refused(frame: Uint8Array, reason: string): void {
-  assert.throws(
-    () => decodeNote(frame),
-    (e: unknown) => {
-      assert.ok(e instanceof VaultError)
-      assert.deepEqual(e.wire, { kind: 'invalidPath', path: '', reason })
-      return true
-    }
-  )
 }
 
 /* The page's decoder is written against these offsets. */
@@ -76,10 +64,10 @@ test('t2.5: realistic mtimes never decode as content', () => {
     const got = decodeNote(f)
     assert.equal(got.mtimeMs, mtime)
     assert.equal(got.flags, FLAG_CRLF)
-    assert.ok(content.equals(got.text))
+    assert.equal(got.text, content.toString())
 
     try {
-      decodeNote(f.subarray(8))
+      decodeNote(f.slice(8))
     } catch {
       wrongOffsetCaught += 1
     }
@@ -89,33 +77,16 @@ test('t2.5: realistic mtimes never decode as content', () => {
   assert.equal(headerIsValidUtf8, 7_162)
 })
 
-test('t2.2 and t2.4: decoder guards', () => {
-  refused(b('# just a markdown file, long enough\n'), 'note frame magic mismatch')
-  refused(b('# just a markdown file\n'), 'note frame too short')
-  refused(b('ETON'), 'note frame too short')
-  refused(new Uint8Array(0), 'note frame too short')
-
+/* The guards that `tests/frontend/note_frame.test.mjs` cannot test: it may not
+ * know where a field is. */
+test('the page refuses another version, and a size that is not that of the body', () => {
   const patched = (at: number, value: number): Uint8Array => {
     const f = encodeNote(0, 0, b('hi'))
     new DataView(f.buffer).setUint32(at, value, true)
     return f
   }
-  refused(patched(4, 2), 'note frame version mismatch')
-  refused(patched(16, 99), 'note frame size disagrees with the body')
-  refused(
-    Buffer.concat([encodeNote(0, 0, b('hi')), b('!')]),
-    'note frame size disagrees with the body'
-  )
-  refused(encodeNote(0, 0, b('hi')).subarray(0, -1), 'note frame size disagrees with the body')
-})
-
-test('a frame inside a larger buffer is read from its own offset', () => {
-  const frame = encodeNote(1234, FLAG_BOM, b('text'))
-  const outer = Buffer.concat([b('xxxxx'), frame, b('yyy')])
-  const got = decodeNote(outer.subarray(5, 5 + frame.length))
-  assert.equal(got.mtimeMs, 1234)
-  assert.equal(got.flags, FLAG_BOM)
-  sameBytes(got.text, b('text'))
+  assert.throws(() => decodeNote(patched(4, 2)), /note frame version 2/)
+  assert.throws(() => decodeNote(patched(16, 99)), /note frame size 99 != body 2/)
 })
 
 test('g-rt: normalise then denormalise is the identity', () => {

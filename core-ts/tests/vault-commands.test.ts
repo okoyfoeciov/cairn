@@ -37,9 +37,11 @@ import type { CoreHost } from '../src/core.ts'
 import type { DirProbe } from '../src/disk-probe.ts'
 import { VaultError } from '../src/error.ts'
 import type { VaultErrorWire } from '../src/error.ts'
-import { decodeNote, FLAG_BOM, FLAG_CRLF, MAX_NOTE_BYTES } from '../src/note-frame.ts'
+import { FLAG_BOM, FLAG_CRLF, MAX_NOTE_BYTES } from '../src/note-frame.ts'
 import { parseTempPid } from '../src/temp-names.ts'
 import { seams } from '../src/watcher.ts'
+import { decodeNote } from './decode-note.ts'
+import type { PageNote } from './decode-note.ts'
 
 /* Before the core's thread starts, because it gets a copy of the environment:
  * nothing here may land in the real trash. */
@@ -165,10 +167,7 @@ function recordWatches(
   return { made, heard }
 }
 
-const read = (core: Core, rel: string): { mtimeMs: number; flags: number; text: string } => {
-  const note = decodeNote(core.readNote(rel, true))
-  return { ...note, text: Buffer.from(note.text).toString() }
-}
+const read = (core: Core, rel: string): PageNote => decodeNote(core.readNote(rel, true))
 
 /** An autosave. `base` null is "Keep mine". */
 const save = (core: Core, rel: string, body: string, base: number | null, flags = 0): number =>
@@ -241,10 +240,9 @@ test('opening a note and saving it with no edit leaves its bytes alone, over the
     assert.ok(Buffer.isBuffer(framed) && framed.byteLength === framed.buffer.byteLength, name)
     const note = decodeNote(framed)
     assert.equal(note.flags, flags, name)
-    const shown = Buffer.from(note.text)
-    assert.ok(!shown.includes('\ufeff') && !shown.includes('\r\n'), `${name}: BOM or CRLF shown`)
+    assert.ok(!/\ufeff|\r\n/.test(note.text), `${name}: BOM or CRLF shown`)
 
-    await client.writeNote(name, note.text, note.flags, note.mtimeMs, false)
+    await client.writeNote(name, Buffer.from(note.text), note.flags, note.mtimeMs, false)
     assert.ok(readFileSync(join(root, name)).equals(Buffer.from(body)), `${name} changed`)
   }
   assert.deepEqual(names(root), Object.keys(cases).sort())

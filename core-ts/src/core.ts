@@ -32,7 +32,6 @@ import {
 } from './entries.ts'
 import { errorText, VaultError } from './error.ts'
 import { log } from './log.ts'
-import { decodeNote } from './note-frame.ts'
 import type { WriteArgs } from './note-frame.ts'
 import {
   baseName,
@@ -44,7 +43,7 @@ import {
   validateRelForLookup,
 } from './path.ts'
 import { applyPatch, PrefsStore, touchVault } from './prefs.ts'
-import { readBook, readFile, readNoteFramed } from './read.ts'
+import { readBook, readFile, readNote } from './read.ts'
 import { walkVault } from './scan.ts'
 import { Search } from './search.ts'
 import { SelfWrites } from './self-writes.ts'
@@ -236,10 +235,10 @@ export class Core {
   readNote(path: string, claimOpen: boolean): Uint8Array {
     const { abs } = this.#resolveFile(path)
     if (!isMd(path)) throw VaultError.invalidPath(path, 'not a note')
-    const framed = readNoteFramed(abs, path)
+    const { framed, mtimeMs } = readNote(abs, path)
     if (claimOpen) {
       this.#openNote = path
-      this.#inEditor = { rel: path, mtimeMs: decodeNote(framed).mtimeMs }
+      this.#inEditor = { rel: path, mtimeMs }
     }
     return framed
   }

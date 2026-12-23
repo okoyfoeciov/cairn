@@ -77,30 +77,15 @@ export function withRegular<R>(
   }
 }
 
-export function readNote(
-  abs: string,
-  rel: string
-): { text: Uint8Array; mtimeMs: number; flags: number } {
-  const note = loadNote(abs, rel)
-  return { ...note, text: owned(note.text) }
-}
-
-/** The frame of CONTRACT §2. */
-export function readNoteFramed(abs: string, rel: string): Uint8Array {
-  const { text, mtimeMs: mtime, flags } = loadNote(abs, rel)
-  return encodeNote(mtime, flags, text)
-}
-
-function loadNote(
-  abs: string,
-  rel: string
-): { text: Uint8Array; mtimeMs: number; flags: number } {
+/** A note as the page gets it, in the frame of CONTRACT §2. */
+export function readNote(abs: string, rel: string): { framed: Uint8Array; mtimeMs: number } {
   return withRegular(abs, rel, (fd, st) => {
     const { text, flags } = normalise(readWhole(fd, st, rel, MAX_NOTE_BYTES))
     /* Refused, never decoded with replacement characters: the next autosave
      * would write those over the original bytes. */
     if (!isUtf8(text)) throw VaultError.notUtf8(rel)
-    return { text, mtimeMs: mtimeMs(st), flags }
+    const mtime = mtimeMs(st)
+    return { framed: encodeNote(mtime, flags, text), mtimeMs: mtime }
   })
 }
 
@@ -190,9 +175,4 @@ function read(fd: number, rel: string, into: Uint8Array, at: number): number {
       if (errnoName(e) !== 'EINTR') throw VaultError.io(rel, e)
     }
   }
-}
-
-/** `normalise` can give back a part of a larger buffer. */
-function owned(bytes: Uint8Array): Uint8Array {
-  return bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice()
 }
