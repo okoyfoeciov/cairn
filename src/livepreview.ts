@@ -318,7 +318,7 @@ export const blockIndex = StateField.define<BlockIndex>({
  * THE v2 SET, LANDED 2026-09-09.  It is not the set §5.4.3 predicted, and the
  * difference is a reading of Obsidian rather than a preference — see §3's
  * header.  `'image'` is a pasted clipboard image (`data:` URL — see
- * `IMAGE_DATA_RE` in §3 and `ImageWidget` in §4).  Still absent, each needing
+ * `pastedImage` in §3 and `ImageWidget` in §4).  Still absent, each needing
  * a renderer Cairn does not have: `hmd-embed`, `hashtag` and `footref`.
  * **`hmd-internal-link` IS here now** (§0.36 E83, as `'wikilink'`),
  * and so is Obsidian's bare-url/email linkifier (as `'url'`) — which has no
@@ -499,7 +499,26 @@ const IMAGE_RUN_RE = /^\[[^\]\n]*\](?:\([^)\n]*\)| ?\[[^\]\n]*\])/
  * `![pasted image](data:…)` on Ctrl/Cmd-V.  `[^)\n]*` never crosses a line
  * (F84), so a data URL carrying a `)` — an SVG one can — falls through to the
  * raw-source skip below rather than rendering half an image. */
-const IMAGE_DATA_RE = /^!\[([^\]\n]*)\]\((data:image\/[^)\n]+)\)/
+const IMAGE_DATA = '](data:image/'
+
+/**
+ * The pasted picture that begins at `at`, or null: what the pattern
+ * `![…](data:image/…)` takes, `/^!\[([^\]\n]*)\]\((data:image\/[^)\n]+)\)/`.
+ *
+ * With `indexOf`, because the end can be megabytes away and a pattern gets there
+ * letter by letter, each time the picture scrolls into view.
+ */
+export function pastedImage(text: string, at = 0): { alt: string; url: string; length: number } | null {
+  if (!text.startsWith('![', at)) return null
+  const alt = text.indexOf(']', at + 2)
+  if (alt < 0 || !text.startsWith(IMAGE_DATA, alt)) return null
+  const data = alt + IMAGE_DATA.length
+  const end = text.indexOf(')', data)
+  if (end <= data) return null
+  const run = text.slice(at, end + 1)
+  if (run.includes('\n')) return null
+  return { alt: text.slice(at + 2, alt), url: text.slice(alt + 2, end), length: run.length }
+}
 
 /* §0.36 E83 — THE TWO LINK RULES, AND BOTH ARE OBSIDIAN'S OWN LITERALS.
  *
@@ -1148,9 +1167,9 @@ class MarkdownSource implements ConstructSource {
         // other image keeps the raw-source skip below: there is no file to
         // resolve (the tree holds notes and books, not note attachments) and no
         // remote fetch to make.
-        const dm = IMAGE_DATA_RE.exec(text.slice(i))
-        if (dm) {
-          const total = (dm[0] as string).length
+        const pasted = pastedImage(text, i)
+        if (pasted) {
+          const total = pasted.length
           this.mark(0, base + i, base + i + total, 'open')
           this.emit('image', 'inline', base + i, base + i + total, 0, 1)
           i += total
@@ -1748,10 +1767,8 @@ export class ImageWidget extends WidgetType {
 /** The replace decoration for one pasted-image marker, over the whole run.
  *  Built per image (the URL differs), unlike §4's singletons. */
 function imageDeco(doc: Text, from: number, to: number): Decoration {
-  const m = IMAGE_DATA_RE.exec(doc.sliceString(from, to))
-  return Decoration.replace({
-    widget: new ImageWidget(m ? (m[2] as string) : '', m ? (m[1] as string) : ''),
-  })
+  const pasted = pastedImage(doc.sliceString(from, to))
+  return Decoration.replace({ widget: new ImageWidget(pasted?.url ?? '', pasted?.alt ?? '') })
 }
 
 /**
