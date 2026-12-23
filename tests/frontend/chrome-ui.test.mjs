@@ -355,13 +355,10 @@ test('§0.12 E14 — the sort menu is deleted, not merely unwired', () => {
     'menu.ts still has sort-menu CODE below its header comment')
 
   // …and §1.3 command 7 SURVIVES with exactly one caller: main.ts correcting a
-  // vault whose persisted mode is not 0.  The ruling was "no UI", not "no
-  // sorter", and an ipc.ts that had dropped the wrapper would no longer mirror
-  // the command table.
-  const main = read('src/main.ts')
+  // vault whose persisted mode is not 0, which vault-restore.test.mjs drives.
+  // The ruling was "no UI", not "no sorter", and an ipc.ts that had dropped the
+  // wrapper would no longer mirror the command table.
   assert.match(read('src/ipc.ts'), /export function setSort\(/)
-  assert.match(main, /if \(info\.sort !== 0\)/)
-  assert.match(main, /await setSort\(0\)/)
 })
 
 /* =========================================================================
@@ -2036,77 +2033,27 @@ test('§7.6 — the recents popover is the TALLEST menu in the app, and it still
   assert.ok(921 - tallest >= 4, 'the recents popover would be clamped rather than flipped')
 })
 
-test('§5.11 — the probe runs AFTER a note is open, not on the boot frame', () => {
-  // THE TRIPWIRE THIS REPLACES HAS FIRED, AS DESIGNED.  It recorded that
-  // mountChrome() hides the tab (§7.4) while main.ts ran runGeometryProbe() on
-  // the very next frame with no note ever opened — so the probe's `tab` row
-  // (x 430 / width 200 / height 34 / #182028 — §0.6 E8) read a display:none box and
-  // FAILED four checks, in a gate whose whole condition is
-  // `fail === 0 && skip === 0`.  main.ts now opens `VaultInfo.lastNote` and
-  // fires the probe only after that, which is what §5.11's "on the first
-  // animation frame after nc://vault-opened" plus its fixture actually require.
-  //
-  // The row is kept rather than deleted, inverted: it now pins the FIX, so that
-  // moving runGeometryProbe() back onto the boot path fails here instead of
-  // silently costing four checks in G9.
-  const mainTs = read('src/main.ts')
-  assert.match(mainTs, /mountChrome\(\)/)
-  assert.match(mainTs, /runGeometryProbe\(\)/)
-
-  // The probe call must live in the vault-opened path, not in boot().
-  const boot = mainTs.slice(mainTs.indexOf('function boot('))
-  assert.equal(/runGeometryProbe\(\)/.test(boot), false,
-    'runGeometryProbe() is back on the boot frame — the `tab` row will read a hidden box')
-  const applied = mainTs.slice(
-    mainTs.indexOf('async function applyVaultInfo'),
-    mainTs.indexOf('function boot(')
-  )
-  assert.match(applied, /runGeometryProbe\(\)/)
-  assert.match(applied, /openNoteAt\(info\.lastNote\)/)
-  // …and it fires ONCE, so a rescan or a vault switch cannot emit a second
-  // geometry-report to a main.rs that exits on the first one.
-  assert.match(applied, /probeDone/)
-
-  // The tab is a real, wired control now, not the scaffold's always-visible div.
-  assert.match(mainTs, /createTabStrip\(/)
-
+test('§5.11 — the probe measures the tab, so it needs an open note', () => {
+  // §7.4 hides the tab while no note is open.  WHEN main.ts runs the probe is
+  // vault-restore.test.mjs's row; this one pins why the order matters.
   const probe = read('tools/verify-geometry.js')
   assert.match(probe, /row\('tab',/)
   assert.match(probe, /c\('x', 430,/)
 })
 
-test('§0.12 E14 — Copy absolute path writes the clipboard from the click, with no IPC', () => {
-  // The minidom has no `navigator` and no `document.execCommand`, and giving it
-  // either would be inventing browser behaviour to agree with — `_minidom.mjs`'s
-  // own header refuses that on purpose.  So the CONTRACT is asserted at the
-  // source, and the arithmetic under it is tested for real in the
-  // `absolutePath` case above.
+test('§0.12 E14 — Copy absolute path writes the clipboard INSIDE the click, and the row menus are wired to it', () => {
+  // vault-restore.test.mjs runs it: the text, both failure shapes, no IPC.
   const mainTs = read('src/main.ts')
-  const fn = mainTs.slice(mainTs.indexOf('function copyAbsolutePath('),
-                          mainTs.indexOf('function rowMenu('))
 
-  // 1. It is the WEB API, not a new command: copy-path crosses no IPC.
-  assert.match(fn, /navigator\.clipboard\s*\n?\s*\.writeText\(/)
-  assert.equal(/invoke\(/.test(fn), false, 'copy-path crossed the IPC')
-
-  // 2. IT MUST NOT BE ASYNC.  WebKit gates the async clipboard on transient
+  // 1. IT MUST NOT BE ASYNC.  WebKit gates the async clipboard on transient
   //    activation; anything awaited before `writeText` consumes it and the
   //    promise rejects with NotAllowedError for no visible reason.  menu.ts's
   //    `activate()` calls `onSelect()` synchronously precisely so this holds.
   assert.equal(/async function copyAbsolutePath/.test(mainTs), false,
     'copyAbsolutePath is async: the click activation is gone by the time writeText runs')
-  assert.equal(/await/.test(fn), false, 'copyAbsolutePath awaits before writing the clipboard')
   assert.match(read('src/menu.ts'), /closeMenu\(\)\n\s*a\.onSelect\(\)/)
 
-  // 3. BOTH failure shapes are handled, and they are different shapes.  A
-  //    rejected promise (NotAllowedError) is the `.catch`; a MISSING
-  //    `navigator.clipboard` throws a TypeError synchronously, before there is
-  //    a promise to attach `.catch` to, and would escape into menu.ts's click
-  //    listener as an uncaught exception.
-  assert.match(fn, /\.catch\(\(e: unknown\) => reportError\(e, 'copy-path'\)\)/)
-  assert.match(fn, /try \{[\s\S]*\} catch \(err\) \{[\s\S]*reportError\(err, 'copy-path'\)/)
-
-  // 4. The ROW menus are wired to it — file and folder both target their own
+  // 2. The ROW menus are wired to it — file and folder both target their own
   //    path — and, since user ruling 2026-10-23, so is EMPTY SPACE, with `''`
   //    as the subject.  `absolutePath(root, '')` is the vault root itself, so
   //    the empty-space row copies the vault path.  The exact call is asserted
@@ -2117,7 +2064,7 @@ test('§0.12 E14 — Copy absolute path writes the clipboard from the click, wit
   assert.match(rowMenu, /copyPath: \(\) => copyAbsolutePath\(path\)/)
   assert.equal(/reveal:/.test(rowMenu), false, 'the row menus still wire Reveal in Finder')
 
-  // 5. …and §1.3 command 20 is NOT orphaned by that: the delete-failure dialog
+  // 3. …and §1.3 command 20 is NOT orphaned by that: the delete-failure dialog
   //    is now its only caller, which is the sentence §1.3 had to be amended to.
   assert.match(mainTs, /label: 'Show in Finder'/)
   assert.match(mainTs, /await revealInOs\(path\)/)

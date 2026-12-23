@@ -413,8 +413,8 @@ test('§1.6.1 [N8] — the dialog adds no stylesheet rule and consumes only toke
   for (const v of new Set(used)) {
     assert.ok(tokens.includes(v + ':'), `${v} is used by modal.ts and not declared in tokens.css`)
   }
-  // No stylesheet import and no rule text: §6.3's 20,000-byte CSS budget is
-  // untouched by this file, which is why §1.6.1 can afford the dialog at all.
+  // No stylesheet import and no rule text: the dialog's look is inline styles
+  // over tokens.
   assert.equal(/\.css'|\.css"/.test(strip(modalTs)), false, 'modal.ts imported a stylesheet')
 })
 

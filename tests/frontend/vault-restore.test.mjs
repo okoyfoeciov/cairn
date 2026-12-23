@@ -205,6 +205,44 @@ test('§0.12 E14 — Copy absolute path composes root + rel and writes THAT to t
     'empty space did not copy the vault root')
 })
 
+/** Run `copyPath` on a file row while `navigator.clipboard` is `fake`; returns
+ *  the console.error lines and every `./ipc` call the click made. */
+async function copyPathWith(fake) {
+  const { calls, treeHost, apply } = await bootMain({ './inline-edit:messageOf': (a) => a[0].message })
+  await apply(vaultInfo({ root: '/home/j/Vault' }))
+  calls.clear()
+  rowMenuOf(treeHost)({ clientX: 1, clientY: 1 }, 'a.md', false)
+  const errors = []
+  const real = { error: console.error, clipboard: navigator.clipboard }
+  console.error = (...a) => errors.push(a.join(' '))
+  navigator.clipboard = fake
+  try {
+    actionsFrom(calls, 'fileRowMenu').copyPath()
+    await drainTurns(2)
+  } finally {
+    console.error = real.error
+    navigator.clipboard = real.clipboard
+  }
+  return { errors, ipc: calls.log.filter((c) => c.mod === './ipc') }
+}
+
+test('§0.12 E14 — Copy absolute path reports a clipboard that REFUSES, and asks no IPC instead', async () => {
+  // A copy that silently did nothing looks like one that worked, until the user
+  // pastes.  A lost click activation is a REJECTED promise.
+  const refused = { writeText: () => Promise.reject(new Error('NotAllowedError')) }
+  const { errors, ipc } = await copyPathWith(refused)
+  assert.deepEqual(errors, ['cairn[copy-path]: NotAllowedError'])
+  assert.deepEqual(ipc, [], 'copy-path crossed the IPC')
+})
+
+test('§0.12 E14 — Copy absolute path reports a MISSING clipboard instead of throwing into the menu', async () => {
+  // The other shape: with no `navigator.clipboard` the call throws at once,
+  // before there is a promise to `.catch`.
+  const { errors } = await copyPathWith(undefined)
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /^cairn\[copy-path\]: .*writeText/)
+})
+
 test('Copy file content copies the FILE NAME and body, and reads without claiming the note', async () => {
   const { calls, treeHost, apply } = await bootMain({
     // `readNote`'s second argument is the command's `claimOpen`; a copy must
@@ -646,6 +684,30 @@ test('§7.6.1 — a genuine vault SWITCH applies the new vault’s own state', a
   await apply(vaultInfo({ root: '/tmp/B', name: 'B', expanded: ['B1', 'B1/B2'], scrollTop: 250 }))
   assert.deepEqual(calls.argsOf('setExpanded'), [[['B1', 'B1/B2']]])
   assert.deepEqual(calls.argsOf('setScrollTop'), [[250]])
+})
+
+test('§5.11 — the geometry probe runs ONCE, after lastNote is open, and never from boot()', async () => {
+  // §7.4 hides the tab while no note is open, so a probe on the boot frame
+  // measures a `display: none` box and gate G9 fails four checks.
+  let opened = null
+  const { calls, bootCalls, apply } = await bootMain({
+    './editor:openNote': () => new Promise((resolve) => { opened = resolve }),
+  })
+  assert.equal(bootCalls.countOf('mountChrome'), 1, 'boot() no longer hides the tab before the first frame')
+  assert.equal(bootCalls.countOf('createTabStrip'), 1, 'the tab is not a wired control')
+  assert.equal(bootCalls.countOf('runGeometryProbe'), 0, 'the probe is back on the boot frame')
+
+  await apply(vaultInfo({ lastNote: 'a.md' }))
+  assert.deepEqual(calls.argsOf('openNote'), [['a.md']], 'lastNote was not opened')
+  assert.equal(calls.countOf('runGeometryProbe'), 0, 'the probe did not wait for the note')
+  opened({ ok: true, path: 'a.md' })
+  await drainTurns(8)
+  assert.equal(calls.countOf('runGeometryProbe'), 1)
+
+  // A rescan and a vault switch re-apply; the shell exits on the first report.
+  await apply(vaultInfo())
+  await apply(vaultInfo({ root: '/tmp/B', name: 'B' }))
+  assert.equal(calls.countOf('runGeometryProbe'), 1, 'a second apply ran the probe again')
 })
 
 test('§7.6.1 — nothing is re-validated on the frontend: Rust already truncated and clamped', () => {

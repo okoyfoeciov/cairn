@@ -2,7 +2,7 @@
 //
 // Spec: CONTRACT.md §0.5 E7 (the Linux title bar), §5.7 (THE DRAG REGION),
 // §5.8 (what E7 amends), §6.1 (icons.ts is the only innerHTML source),
-// §1.6 (the close handshake the ✕ must not bypass), docs/spike-N-linux-titlebar.md.
+// §1.6 (the close handshake the ✕ must not bypass).
 //
 // ===========================================================================
 // WHAT THIS FILE CAN AND CANNOT PROVE
@@ -22,12 +22,12 @@
 //
 // NOT COVERED, and reported rather than faked: the rendered 44x39 boxes (39 = the
 // strip's content box above its 1px rule, §0.6 E8) and
-// their flush-right placement.  Gate G9 is macOS-only and this cluster is
-// `display: none` there, so no automated gate measures it on any machine in
-// this project.  Its geometry rests on spike N — Obsidian's own app.css, plus
-// three ink centres measured off the reference to a tenth of a pixel — and on
-// a manual pass.  Saying so is the point; a stub returning invented rects
-// would only prove the stub agrees with the code written against it.
+// their flush-right placement.  NO AUTOMATED GATE MEASURES THEM: gate G9's
+// tools/verify-geometry.js has no row for these buttons, so this file's checks
+// of the declarations are the only ones.  The geometry itself is Obsidian's own
+// app.css, plus three ink centres measured off the reference to a tenth of a
+// pixel, and a manual pass.  Saying so is the point; a stub returning invented
+// rects would only prove the stub agrees with the code written against it.
 // ===========================================================================
 
 import test from 'node:test'
@@ -128,10 +128,10 @@ function installDom(cairnOs) {
  *
  * THE WHOLE CLAIM OF THIS FEATURE IS PIXEL-IDENTITY, and it rests entirely on
  * these four strings.  They were transcribed out of Obsidian 1.13.7's own
- * app.js (spike N §3.3).  A reformat, a re-rounded coordinate or a "cleanup"
- * pass over the path data breaks the identity and renders something that still
- * looks broadly like a window control, which is exactly why a human reviewing
- * a diff would wave it through.
+ * app.js.  A reformat, a re-rounded coordinate or a "cleanup" pass over the path
+ * data breaks the identity and renders something that still looks broadly like a
+ * window control, which is exactly why a human reviewing a diff would wave it
+ * through.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 test('E7 — the four window-control glyphs are Obsidian 1.13.7 verbatim', () => {
@@ -303,7 +303,7 @@ test('E7 — the cluster is off unless data-os is linux', () => {
     'and ON only under [data-os="linux"]')
 })
 
-test('E7 — spike N §3.2 geometry survives in the CSS', () => {
+test('E7 — the window-button geometry read off Obsidian survives in the CSS', () => {
   const css = chromeCss.replace(/\/\*[\s\S]*?\*\//g, '')
   const btn = css.slice(css.indexOf('.win-btn {'), css.indexOf('.win-btn:hover'))
   assert.match(btn, /width:\s*var\(--winctl-w\)/, 'the 44px box is a token, not a literal')
@@ -317,7 +317,7 @@ test('E7 — spike N §3.2 geometry survives in the CSS', () => {
   assert.match(tokensCss, /--winctl-w:\s*44px/)
   assert.match(tokensCss, /--bg-close-hover:\s*#f26d6d/, 'close hover is Oceanic red')
   assert.match(tokensCss, /:root\[data-os="linux"\][\s\S]*--macos-tl-inset:\s*8px/,
-    'spike N §4: Linux zeroes the 80px traffic-light term, leaving Obsidian\'s own 8px')
+    'Linux zeroes the 80px traffic-light term, leaving Obsidian\'s own 8px')
 })
 
 test('E7 — the ✕ goes through §1.6 and cannot become a shortcut past it', () => {
@@ -403,8 +403,8 @@ test('E9 — a window too narrow for both floors keeps the SIDEBAR, not the edit
   assert.equal(clampSidebarW(9999, tiny), SIDEBAR_MIN,
     'a collapsed sidebar looks broken; a merely narrow editor does not')
   assert.ok(SIDEBAR_MIN + EDITOR_MIN <= 900,
-    'both floors must fit inside tauri.conf.json minWidth 900, or the app can be ' +
-    'launched into the degenerate case on purpose')
+    'the two floors together grew past 900px: an ordinary half-screen window is the ' +
+    'degenerate case')
 })
 
 test('E9 — a corrupt persisted width falls back to the token default, not to NaN', () => {
