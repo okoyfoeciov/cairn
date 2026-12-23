@@ -24,9 +24,10 @@ import {
   BLOB_TRUNCATED_DEPTH,
   BLOB_TRUNCATED_NODES,
   SORT_MTIME_ASC,
+  SORT_MTIME_DESC,
   SORT_NAME_ASC,
 } from '../src/tree.ts'
-import type { VaultTree } from '../src/tree.ts'
+import type { Sort, VaultTree } from '../src/tree.ts'
 
 function tempDir(t: TestContext): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cairn-scan-')))
@@ -143,9 +144,11 @@ test('a FIFO, socket or symlink is not a tree entry, whatever its name', async (
   writeFileSync(join(root, 'real.md'), 'x')
   execFileSync('mkfifo', [join(root, 'pipe.png'), join(root, 'pipe.md')])
   symlinkSync(join(root, 'real.png'), join(root, 'img.png'))
-  const server = createServer()
-  await new Promise<void>((done) => server.listen(join(root, 'sock.png'), done))
-  t.after(() => server.close())
+  for (const name of ['sock.png', 'sock.md']) {
+    const server = createServer()
+    await new Promise<void>((done) => server.listen(join(root, name), done))
+    t.after(() => server.close())
+  }
 
   assert.deepEqual(rels(walk(root)), ['real.md', 'real.png'])
 })
@@ -232,6 +235,18 @@ test('times are whole seconds, held between 0 and the 32-bit limit', (t) => {
       ['far.md', 0xffff_ffff],
     ]
   )
+})
+
+test('folders have times of their own, and are sorted by them', (t) => {
+  const root = tempDir(t)
+  for (const [name, seconds] of [['zeta', 4_000], ['Alpha', 5_000]] as const) {
+    mkdirSync(join(root, name))
+    utimesSync(join(root, name), seconds, seconds)
+  }
+  const sorted = (sort: Sort): [string, number][] =>
+    walkVault(root, sort, 1).tree.root.children.map((n) => [n.name, n.mtime])
+  assert.deepEqual(sorted(SORT_MTIME_DESC), [['Alpha', 5_000], ['zeta', 4_000]])
+  assert.deepEqual(sorted(SORT_MTIME_ASC), [['zeta', 4_000], ['Alpha', 5_000]])
 })
 
 /* ── leftovers ────────────────────────────────────────────────────────────── */

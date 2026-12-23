@@ -79,6 +79,21 @@ function stepCount(node: Node): number {
   }
 }
 
+function canBeEmpty(node: Node): boolean {
+  switch (node.kind) {
+    case 'set':
+      return false
+    case 'look':
+      return true
+    case 'sequence':
+      return node.parts.every(canBeEmpty)
+    case 'choice':
+      return node.parts.some(canBeEmpty)
+    case 'repeat':
+      return node.min === 0 || canBeEmpty(node.body)
+  }
+}
+
 class Compiler {
   readonly steps: Step[] = []
   readonly sets: CharSet[] = []
@@ -117,9 +132,9 @@ class Compiler {
       const loop = this.add({ kind: 'match' })
       start = this.compile(body, loop)
       this.steps[loop] = again(start)
-      /* Not the loop itself: a first round that takes nothing leads there, and
-       * then it would count as visited and end this way. */
-      if (min === 0) start = this.add(again(start))
+      /* A first round that takes nothing leads to the loop. If it had also started
+       * there, that would count as visited and end this way. */
+      if (min === 0) start = canBeEmpty(body) ? this.add(again(start)) : loop
       copies = min - 1
     } else {
       for (let i = min; i < max; i++) start = this.add(again(this.compile(body, start)))

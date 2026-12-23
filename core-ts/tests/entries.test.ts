@@ -13,6 +13,7 @@ import fs, {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -43,6 +44,7 @@ import type { VaultErrorKind } from '../src/error.ts'
 import { MAX_BOOK_BYTES, readNote } from '../src/read.ts'
 import { SelfWrites } from '../src/self-writes.ts'
 import { parseTempPid, recoverRenameTmps } from '../src/temp-names.ts'
+import { matchesOnDisk } from './matches-on-disk.ts'
 import { patchBuiltin } from './patch-builtin.ts'
 
 const LINUX_ONLY = { skip: process.platform !== 'linux' }
@@ -145,9 +147,9 @@ test('a new note is empty, 0644 at most, and recorded as our own', (t) => {
   const { abs } = createNote(dir, 'n', sw)
   assert.equal(statSync(abs).size, 0)
   assert.equal(statSync(abs).mode & 0o7777 & ~0o644, 0)
-  assert.ok(sw.matchesOnDisk(abs))
+  assert.ok(matchesOnDisk(sw, abs))
   const folder = createFolder(dir, 'F', sw)
-  assert.ok(sw.matchesOnDisk(folder.abs))
+  assert.ok(matchesOnDisk(sw, folder.abs))
 })
 
 test('folders do not get .md', (t) => {
@@ -277,7 +279,7 @@ test('a destination that is the source itself is a rename, not a collision', (t)
   assert.equal(read(join(dir, 'real/n.md')), 'important\n')
   assert.equal(statSync(join(dir, 'real/n.md')).ino, ino)
   assert.deepEqual(entries(join(dir, 'real')), ['n.md'], 'the intermediate is still there')
-  assert.ok(sw.matchesOnDisk(join(dir, 'link/n.md')))
+  assert.ok(matchesOnDisk(sw, join(dir, 'link/n.md')))
 })
 
 /* A rename between two hard links of one file does nothing and reports success. */
@@ -343,7 +345,7 @@ test('a rename records both halves', (t) => {
   write(join(dir, 'old.md'), 'x\n')
   renameEntry(join(dir, 'old.md'), join(dir, 'new.md'), sw)
   assert.ok(sw.matches(join(dir, 'old.md'), undefined), 'the delete half was not recorded')
-  assert.ok(sw.matchesOnDisk(join(dir, 'new.md')), 'the create half was not recorded')
+  assert.ok(matchesOnDisk(sw, join(dir, 'new.md')), 'the create half was not recorded')
 })
 
 test('a rename to the same path does nothing', (t) => {
@@ -404,7 +406,7 @@ test('a move into a folder lands inside it', (t) => {
   assert.ok(!existsSync(join(root, 'a.md')))
   assert.equal(read(dst), 'x')
   assert.ok(sw.matches(join(root, 'a.md'), undefined))
-  assert.ok(sw.matchesOnDisk(dst))
+  assert.ok(matchesOnDisk(sw, dst))
 })
 
 test('a move takes the next free name instead of refusing', (t) => {
@@ -557,7 +559,7 @@ test('an import from another disk copies the book whole and then deletes the sou
   assert.deepEqual(entries(dst), ['Holes 1.epub', 'Holes.epub'])
   assert.deepEqual(entries(src), [])
   assert.ok(sw.matches(source, undefined))
-  assert.ok(sw.matchesOnDisk(placed))
+  assert.ok(matchesOnDisk(sw, placed))
 })
 
 test('the source goes only after the book and its name are on the disk', LINUX_ONLY, (t) => {
@@ -688,13 +690,71 @@ test('an import that runs out of room keeps the source and removes its copy', (t
       importEpub(process.argv[1], process.argv[2], new SelfWrites())
       console.log('imported')
     } catch (e) {
-      console.log(e.wire.kind, e.wire.code)
+      console.log(e.wire.kind, e.wire.code, e.wire.path)
     }`
   const args = ['-c', 'ulimit -f 100; exec "$0" "$@"', process.execPath]
   args.push('--input-type=module', '-e', script, source, dst)
-  assert.equal(execFileSync('bash', args, { encoding: 'utf8' }), 'io 27\n')
+  const said = execFileSync('bash', args, { encoding: 'utf8' })
+  assert.ok(said.startsWith(`io 27 ${dst}/`), `it names another disk: ${said}`)
   assert.equal(statSync(source).size, 200 * 1024)
   assert.deepEqual(entries(dst), [])
+})
+
+test('an import whose folder is renamed meanwhile leaves no copy behind', LINUX_ONLY, (t) => {
+  const downloads = otherDisk(t)
+  if (downloads === undefined) return
+  const { src, dst } = importFixture(t, downloads)
+  const source = join(src, 'Holes.epub')
+  write(source, BOOK)
+  const { readSync } = fs
+  const restore = patchBuiltin(t, fs, {
+    readSync: ((...args: Parameters<typeof readSync>) => {
+      restore()
+      renameSync(dst, `${dst}-moved`)
+      return readSync(...args)
+    }) as typeof readSync,
+  })
+  assertRefused('io', () => importEpub(source, dst, new SelfWrites()))
+  assert.equal(read(source), BOOK)
+  assert.deepEqual(entries(`${dst}-moved`), [])
+})
+
+test('a disk that cannot say whether a name is taken is not taken for a yes or a no', (t) => {
+  const dir = tempDir(t)
+  const [a, b, sub] = [join(dir, 'a.md'), join(dir, 'b.md'), join(dir, 'Sub')]
+  const book = join(tempDir(t), 'Book.epub')
+  mkdirSync(sub)
+  write(a, 'a')
+  write(b, 'the note that must stay')
+  write(book, 'new')
+  write(join(sub, 'a.md'), 'the other a')
+  write(join(sub, 'Book.epub'), 'the other book')
+  const sw = new SelfWrites()
+  const attempts: [string, () => unknown][] = [
+    [b, () => renameEntry(a, b, sw)],
+    [join(sub, 'a.md'), () => moveEntry(a, sub, false, sw)],
+    [join(sub, 'Book.epub'), () => importEpub(book, sub, sw)],
+  ]
+  for (const [taken, attempt] of attempts) {
+    const { lstatSync } = fs
+    const before = read(taken)
+    const restore = patchBuiltin(t, fs, {
+      lstatSync: ((...args: Parameters<typeof lstatSync>) => {
+        if (args[0] !== taken) return lstatSync(...args)
+        restore()
+        throw Object.assign(new Error('EIO'), { code: 'EIO', errno: -5 })
+      }) as typeof lstatSync,
+    })
+    assert.deepEqual(refused(attempt).wire, {
+      kind: 'io',
+      path: basename(taken),
+      code: 5,
+      message: 'Input/output error (os error 5)',
+    })
+    restore()
+    assert.equal(read(taken), before)
+  }
+  assert.deepEqual([read(a), read(book), sw.size], ['a', 'new', 0])
 })
 
 test('publishing never replaces what is there', (t) => {

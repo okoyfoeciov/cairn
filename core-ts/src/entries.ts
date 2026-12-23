@@ -24,12 +24,12 @@ import {
 import type { BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
-import { copyWhole, syncFolder } from './copy-file.ts'
+import { copyWhole, inFolder } from './copy-file.ts'
 import { about, errnoName, orIo, quietly, VaultError } from './error.ts'
 import { fileExt, fileStem, isEpub, isMd, validateName } from './path.ts'
 import { MAX_BOOK_BYTES, withRegular } from './read.ts'
 import { removeTree } from './remove-tree.ts'
-import { lstatOrUndefined } from './self-writes.ts'
+import { lstatIfAny, lstatOrUndefined } from './self-writes.ts'
 import type { SelfWrites } from './self-writes.ts'
 import { renameTmpPath, tempPath } from './temp-names.ts'
 
@@ -89,10 +89,15 @@ function asciiLower(s: string): string {
   return s.replace(/[A-Z]+/g, (caps) => caps.toLowerCase())
 }
 
+/** What has the name now. */
+function lookAt(abs: string): BigIntStats | undefined {
+  return about(basename(abs), () => lstatIfAny(abs))
+}
+
 /** `lstat`: a dangling symlink still holds its name. It also gives the file
  *  system's own answer about case. */
 function isTaken(abs: string): boolean {
-  return lstatOrUndefined(abs) !== undefined
+  return lookAt(abs) !== undefined
 }
 
 /** `<stem><suffix>`, then `<stem> 1<suffix>`, and so on. */
@@ -202,7 +207,7 @@ export function renameEntry(srcAbs: string, dstAbs: string, sw: SelfWrites): str
   const src = about(srcName, () => lstatSync(srcAbs, BIGINT))
   if (srcAbs === dstAbs) return srcAbs
 
-  const dst = lstatOrUndefined(dstAbs)
+  const dst = lookAt(dstAbs)
   if (dst === undefined) about(dstName, () => renameSync(srcAbs, dstAbs))
   else if (sameFile(src, dst)) renameCaseOnly(srcAbs, dstAbs)
   else throw VaultError.alreadyExists(dstName)
@@ -304,19 +309,21 @@ function importFromOtherDisk(
   sw: SelfWrites
 ): string {
   const tmp = tempPath(dstDirAbs, name)
-  let placed: string
-  try {
-    copyBook(sourceAbs, tmp)
-    do {
-      placed = join(dstDirAbs, firstFreeLike(dstDirAbs, name, false))
-    } while (!publishNoReplace(tmp, placed))
-  } catch (e) {
-    quietly(() => unlinkSync(tmp))
-    throw e
-  }
-  placed = trueAbs(placed)
+  const placed = inFolder(dstDirAbs, (folder) => {
+    let abs: string
+    try {
+      copyBook(sourceAbs, tmp)
+      do {
+        abs = join(dstDirAbs, firstFreeLike(dstDirAbs, name, false))
+      } while (!publishNoReplace(tmp, abs))
+    } catch (e) {
+      folder.drop(basename(tmp))
+      throw e
+    }
+    orIo(dstDirAbs, () => folder.sync())
+    return trueAbs(abs)
+  })
 
-  orIo(dstDirAbs, () => syncFolder(dstDirAbs))
   /* It must really be there before the only other copy goes. */
   const post = about(placed, () => lstatSync(placed, BIGINT))
   orIo(sourceAbs, () => unlinkSync(sourceAbs))
@@ -331,7 +338,7 @@ function copyBook(sourceAbs: string, tmp: string): void {
     requireBook(sourceAbs, st)
     const output = orIo(tmp, () => openSync(tmp, 'wx', 0o644))
     try {
-      orIo(sourceAbs, () => copyWhole(input, st, output))
+      copyWhole({ fd: input, path: sourceAbs, before: st }, { fd: output, path: tmp })
     } finally {
       closeSync(output)
     }

@@ -30,16 +30,20 @@ function onDisk(bytes: string | Uint8Array): string {
 
 const matchers = (query: string) => buildMatchers(parseQuery(query), () => false)
 
-type Result = NoteMatches | 'skipped' | 'unreadable' | undefined
+interface Matches extends Omit<NoteMatches, 'snippets'> {
+  snippets: Snippet[]
+}
+type Result = Matches | 'skipped' | 'unreadable' | undefined
 function searchPath(path: string, query: string): Result {
   const note = loadNote(path)
   if (typeof note === 'string') return note
-  return searchNote(note, matchers(query), MAX_SNIPPETS_PER_FILE)
+  const found = searchNote(note, matchers(query), MAX_SNIPPETS_PER_FILE)
+  return found && { ...found, snippets: found.snippets() }
 }
 const search = (bytes: string | Uint8Array, query: string): Result =>
   searchPath(onDisk(bytes), query)
 
-function matches(bytes: string | Uint8Array, query: string): NoteMatches {
+function matches(bytes: string | Uint8Array, query: string): Matches {
   const result = search(bytes, query)
   assert.ok(typeof result === 'object', `${query}: ${result}`)
   return result
@@ -155,7 +159,7 @@ test('only as many snippets are made as are asked for, the best ones', () => {
   const note = loadNote(onDisk('aa\nbb\naa bb\nbb\n'))
   assert.ok(typeof note === 'object')
   const found = searchNote(note, matchers('aa bb'), 2)
-  assert.deepEqual(found?.snippets.map((s) => s.line), [3, 1])
+  assert.deepEqual(found?.snippets().map((s) => s.line), [3, 1])
   assert.equal(found?.matchCount, 4)
 })
 

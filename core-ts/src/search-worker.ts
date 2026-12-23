@@ -51,7 +51,7 @@ function answer({ request, stop }: Task): Snippet[] {
 function expand({ abs }: ExpandRequest, matchers: ForQuery<Matcher>): Snippet[] {
   const note = loadNote(abs)
   if (typeof note === 'string') return []
-  return searchNote(note, matchers, MAX_SNIPPETS_PER_FILE)?.snippets ?? []
+  return searchNote(note, matchers, MAX_SNIPPETS_PER_FILE)?.snippets() ?? []
 }
 
 /** The hits are posted on the way. */
@@ -74,11 +74,11 @@ function scan(
       add(SKIPPED, 1)
       return
     }
-    const { snippets, matchCount, more, complete } = found
+    const { matchCount, more, complete } = found
     if (matchCount === 0 || !complete) return
     add(MATCHES, matchCount)
     if (add(FILES_HIT, 1) >= MAX_FILES) return
-    post({ kind: 'hit', hit: { id, snippets, matchCount, more } })
+    post({ kind: 'hit', hit: { id, snippets: found.snippets(), matchCount, more } })
   }
 
   while (count(FILES_HIT) < MAX_FILES && count(MATCHES) < MAX_TOTAL_MATCHES) {

@@ -2,6 +2,7 @@
  * it say, except in the `live` tests at the end. */
 
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -29,6 +30,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { SearchMsg, VaultInfo } from '../../src/ipc.d'
 import { seams as writeSeams } from '../src/atomic-write.ts'
 import { Core } from '../src/core.ts'
+import { probeDir } from '../src/disk-probe.ts'
 import { VaultError } from '../src/error.ts'
 import { decodeNote } from '../src/note-frame.ts'
 import { FILE_FRAME_HEADER, FILE_FRAME_MAGIC } from '../src/read.ts'
@@ -36,9 +38,8 @@ import { Search } from '../src/search.ts'
 import { SORT_MTIME_DESC, SORT_NAME_ASC, SORT_NAME_DESC } from '../src/tree.ts'
 import { degradeHint, VaultWatcher, WatchStartError } from '../src/watcher.ts'
 import type { DegradeReason, WatchEvent } from '../src/watcher.ts'
+import { patchBuiltin } from './patch-builtin.ts'
 
-/** For what would otherwise wait for ever when it goes wrong. */
-const LIMIT = { timeout: 10_000 }
 const NOT_ROOT = { skip: process.getuid?.() === 0 && 'root may open every folder' }
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'cairn-core-')))
@@ -93,7 +94,7 @@ const read = (root: string, rel: string): string => readFileSync(join(root, rel)
 interface StateFile {
   vault?: string
   recents: string[]
-  vaults: Record<string, { sort: number }>
+  vaults: Record<string, { sort: number; scroll_top?: number }>
 }
 
 function writeState(state: StateFile): string {
@@ -149,6 +150,9 @@ class Rig {
   readonly loading: { on: boolean; state: string; watched: boolean }[] = []
   readonly trashed: string[] = []
   trashFails: string | undefined
+  /** Folders on disks that do not answer. */
+  readonly silent = new Set<string>()
+  mayStartPrograms = true
   readonly watchers: FakeWatcher[] = []
   watchFails: DegradeReason | undefined
 
@@ -165,6 +169,8 @@ class Rig {
           const watched = this.watchers.some((w) => !w.closed)
           this.loading.push({ on, state: this.core.currentVault().state, watched })
         },
+        probeDir: async (path) => (this.silent.has(path) ? 'unknown' : probeDir(path, 1_000)),
+        mayStartPrograms: () => this.mayStartPrograms,
       },
       prefsPath,
       this.search
@@ -911,21 +917,17 @@ test('Refresh tells the page that its open note changed outside', (t) => {
   assert.equal(rig.told(EXTERNAL).length, 1, 'it has not changed again')
 })
 
-test(
-  'Refresh tells it once, when the old watcher had seen the change as well',
-  { todo: 'rescanAll announces the change again after the closing watcher announced it' },
-  (t) => {
-    const rig = new Rig(t)
-    const root = rig.open()
-    rig.core.readNote('Top.md', true)
-    put(root, 'Top.md', 'outside\n', OLD + 5)
-    rig.watcher.pending = flush({
-      contentHits: [{ abs: join(root, 'Top.md'), mtimeMs: (OLD + 5) * 1000, size: 8 }],
-    })
-    rig.core.rescanAll()
-    assert.equal(rig.told(EXTERNAL).length, 1)
-  }
-)
+test('Refresh tells it once, when the old watcher had seen the change as well', (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  rig.core.readNote('Top.md', true)
+  put(root, 'Top.md', 'outside\n', OLD + 5)
+  rig.watcher.pending = flush({
+    contentHits: [{ abs: join(root, 'Top.md'), mtimeMs: (OLD + 5) * 1000, size: 8 }],
+  })
+  rig.core.rescanAll()
+  assert.equal(rig.told(EXTERNAL).length, 1)
+})
 
 /* ── changes from outside ─────────────────────────────────────────────────── */
 
@@ -1026,6 +1028,8 @@ test('a save renews the time of its own note, without reading the vault', (t) =>
   put(root, 'a.md', '', OLD + 3)
   put(root, 'b.md', '', OLD + 2)
   put(root, 'c.md', '', OLD + 1)
+  /* The year 2100. Milliseconds kept as if they were seconds are later still. */
+  put(root, 'future.md', '', 4_102_444_800)
   rig.watcher.tell(flush())
   rig.events.length = 0
 
@@ -1035,7 +1039,7 @@ test('a save renews the time of its own note, without reading the vault', (t) =>
   assert.deepEqual(rig.events, [])
   assert.equal(rig.info.epoch, 2)
   rig.core.setSort(SORT_MTIME_DESC)
-  assert.deepEqual(shown(rig.core).paths, ['c', 'a', 'b'])
+  assert.deepEqual(shown(rig.core).paths, ['future', 'c', 'a', 'b'])
 })
 
 /* ── what is remembered ───────────────────────────────────────────────────── */
@@ -1197,22 +1201,16 @@ test('every answer about a vault has the same view state', (t) => {
 
 type StatAnswer = () => Promise<never>
 
-function fakeStat(t: TestContext, answers: Map<string, StatAnswer>): string[] {
-  const asked: string[] = []
+function fakeStat(t: TestContext, answers: Map<string, StatAnswer>): void {
   const real = promises.stat
-  const stat = (path: PathLike): Promise<unknown> => {
-    asked.push(String(path))
-    return answers.get(String(path))?.() ?? real(path)
-  }
+  const stat = (path: PathLike): Promise<unknown> => answers.get(String(path))?.() ?? real(path)
   t.mock.method(promises, 'stat', stat as typeof promises.stat)
-  return asked
 }
 
 const failing =
   (code: string): StatAnswer =>
   () =>
     Promise.reject(Object.assign(new Error(code), { code }))
-const hanging: StatAnswer = () => new Promise<never>(() => {})
 
 test('only a folder that is certainly gone is forgotten', async (t) => {
   const kept = makeVault()
@@ -1261,22 +1259,60 @@ test('a vault behind a folder we may not enter is kept, and shown as missing', N
   assert.equal(left.vaults[behind]?.sort, 2)
 })
 
-const TWO_HANG = 'two stats that hang use up MAX_PROBES, and no other vault is looked at'
-
-test('two disks that hang do not stop the last vault from reopening', { todo: TWO_HANG, ...LIMIT }, async (t) => {
+test('a vault on a disk that does not answer is kept, and holds up no other', async (t) => {
   const last = makeVault()
-  const hung = ['nas1', 'nas2'].map((name) => join(dirname(last), name))
-  fakeStat(t, new Map(hung.map((path) => [path, hanging])))
-  const rig = new Rig(t, writeState({ vault: last, recents: [last, ...hung], vaults: {} }))
+  const [gone, nas, usb] = ['gone', 'nas', 'usb'].map((name) => join(dirname(last), name))
+  const recents = [nas, usb, gone, last] as string[]
+  const state = writeState({ vault: last, recents, vaults: { [nas as string]: { sort: 2 } } })
+  const rig = new Rig(t, state)
+  for (const root of [nas, usb]) rig.silent.add(root as string)
   assert.equal(await rig.core.startupVault(), last)
+  const left = readState(state)
+  assert.deepEqual(left.recents, [nas, usb, last], 'no answer is not "gone"')
+  assert.equal(left.vaults[nas as string]?.sort, 2)
+  assert.deepEqual((await rig.core.recentVaults()).map((r) => r.exists), [false, false, true])
 })
 
-test('two disks that hang do not make the other vaults look missing', { todo: TWO_HANG, ...LIMIT }, async (t) => {
-  const here = makeVault()
-  const hung = ['nas1', 'nas2'].map((name) => join(dirname(here), name))
-  fakeStat(t, new Map(hung.map((path) => [path, hanging])))
-  const rig = new Rig(t, writeState({ recents: [...hung, here], vaults: {} }))
-  assert.deepEqual((await rig.core.recentVaults()).map((r) => r.exists), [false, false, true])
+test('what the page said last is on the disk before a vault opens or a book is imported', (t) => {
+  const state = writeState({ recents: [], vaults: {} })
+  const { core } = new Rig(t, state)
+  const root = makeVault()
+  core.openVault(root)
+  const work = [() => core.openVault('/no/such/vault'), () => core.importEpub('/no/such/book', '')]
+  for (const [i, hangs] of work.entries()) {
+    core.saveUiState({ scrollTop: 70 + i })
+    /* It ends here. On a dead disk it would not, and the timer would never fire. */
+    assert.throws(hangs, VaultError)
+    assert.equal(readState(state).vaults[root]?.scroll_top, 70 + i)
+  }
+  const { mtimeNs } = statSync(state, { bigint: true })
+  assert.throws(() => core.openVault('/no/such/vault'), VaultError)
+  assert.equal(statSync(state, { bigint: true }).mtimeNs, mtimeNs, 'there was nothing to write')
+})
+
+test('no program is started while a file on a dead disk is open', (t) => {
+  const rig = new Rig(t)
+  rig.open(makeVault({ 'a.md': 'old' }))
+  let started = 0
+  const { spawnSync } = childProcess
+  patchBuiltin(t, childProcess, {
+    spawnSync: ((...args: Parameters<typeof spawnSync>) => {
+      started += 1
+      return spawnSync(...args)
+    }) as typeof spawnSync,
+  })
+  const save = (body: string): number => {
+    started = 0
+    rig.save('a.md', body)
+    assert.equal(rig.text('a.md'), body)
+    return started
+  }
+  assert.equal(save('one'), 1)
+  rig.mayStartPrograms = false
+  assert.equal(save('two'), 0)
+  rig.mayStartPrograms = true
+  Object.defineProperty(rig.search, 'isHeld', { value: true })
+  assert.equal(save('three'), 0)
 })
 
 /* ── the lines of one search result ───────────────────────────────────────── */
@@ -1330,8 +1366,10 @@ test('a result outside the vault is refused before anything is looked up', async
     join(root, 'Top.md'),
     'a/../../b.md',
     'Projects/../Top.md',
+    'Projects//Plan.md',
     '',
     'Projects',
+    'Projects/',
     'Top',
     'Top.txt',
     'Top.md\0.md',
@@ -1339,6 +1377,16 @@ test('a result outside the vault is refused before anything is looked up', async
     assert.equal(await kindOf(() => rig.core.searchExpand('top', rel)), 'invalidPath', rel)
   }
   assert.deepEqual(await rig.core.searchExpand('top', 'Missing.md'), [], 'only gone')
+})
+
+test('a note with an odd name gives its lines like any other', async (t) => {
+  const rig = new Rig(t)
+  const names = ['Projects/B.MD', 'a\\b.md']
+  rig.open(makeVault(Object.fromEntries(names.map((name) => [name, 'needle\n']))))
+  for (const rel of names) {
+    const lines = await rig.core.searchExpand('needle', rel)
+    assert.deepEqual(lines.map((s) => s.text), ['needle'], rel)
+  }
 })
 
 /* ── with the real watcher ────────────────────────────────────────────────── */

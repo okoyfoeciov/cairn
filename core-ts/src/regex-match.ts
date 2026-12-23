@@ -2,6 +2,7 @@
 
 import { Finder } from './regex-find.ts'
 import { Machine } from './regex-machine.ts'
+import type { Places } from './regex-machine.ts'
 import type { Program } from './regex-program.ts'
 
 const LF = 0x0a
@@ -17,12 +18,18 @@ export class Matcher {
   readonly #exact: Finder
   /** Where counts can make the exact one slow, this sorts out most lines first. */
   readonly #loose: Finder | undefined
+  /** Kept for all matches: threads that allocate arrays wait for each other in
+   *  Electron. */
+  readonly #places: Places
+  readonly #next: Places
 
   /** Throws `Stopped` from its methods, soon after `stopped` says so. */
   constructor(program: Program, stopped: () => boolean) {
     this.#machine = new Machine(program, stopped)
     this.#exact = new Finder(this.#machine)
     this.#loose = program.loose && new Finder(new Machine(program.loose, stopped))
+    this.#places = this.#machine.newPlaces()
+    this.#next = this.#machine.newPlaces()
   }
 
   /** The first line of UTF-8 text that has a match. `from` is the start of a line. */
@@ -71,8 +78,10 @@ export class Matcher {
     const { alphabet } = machine
     const kindBefore = from === 0 ? alphabet.end : alphabet.kindOf(codeBefore(text, from))
     let before = alphabet.sides[kindBefore] as number
-    let places = machine.newPlaces()
-    let next = machine.newPlaces()
+    let places = this.#places
+    let next = this.#next
+    places.count = 0
+    next.count = 0
     let found: [number, number] | undefined
     for (let at = from; ; ) {
       /* The leftmost match wins, so a later start is only for want of one. */

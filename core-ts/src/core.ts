@@ -19,7 +19,7 @@ import type {
   WriteReceipt,
 } from '../../src/ipc.d'
 import { writeNote } from './atomic-write.ts'
-import { probeDir } from './disk-probe.ts'
+import type { DirProbe } from './disk-probe.ts'
 import {
   canonicalRoot,
   createFolder,
@@ -54,10 +54,12 @@ export interface CoreHost {
   /** True from the start of a vault open to its end, so `current_vault` can
    *  answer "loading" while this thread is busy with the walk. */
   setLoading(on: boolean): void
+  /** Answers soon, also for a folder on a dead network disk. */
+  probeDir(path: string): Promise<DirProbe>
+  /** False while a thread of this process holds a file on a dead disk: a new
+   *  process closes its copy of that first, and whoever starts it waits. */
+  mayStartPrograms(): boolean
 }
-
-/** How long a vault root on a dead network mount may delay an answer. */
-const DIR_PROBE_MS = 300
 
 const logLine = (text: string): void => {
   process.stderr.write(`cairn: ${text}\n`)
@@ -75,17 +77,21 @@ export class Core {
   /** The note in the page's editor, with the time of the text that the page has or
    *  was told about. It stays there while a book or a preview is shown. */
   #inEditor: { rel: string; mtimeMs: number } | undefined
-  #epoch = 0
+  #epoch: number
 
-  constructor(host: CoreHost, prefsPath: string | null, search = new Search()) {
+  constructor(host: CoreHost, prefsPath: string | null, search = new Search(), epoch = 0) {
     this.#host = host
     this.#prefs = prefsPath === null ? undefined : PrefsStore.load(prefsPath)
     this.#search = search
+    this.#epoch = epoch
   }
 
   /* ── the vault ──────────────────────────────────────────────────────────── */
 
   openVault(path: string): VaultInfo {
+    /* The page has just said where it was in the last vault. This thread may now be
+     * busy for long, or never come back. */
+    this.#prefs?.flushPending()
     const root = canonicalRoot(path)
     this.#leaveVault()
 
@@ -129,7 +135,7 @@ export class Core {
       roots.map(async (root) => ({
         root,
         name: basename(root) || root,
-        exists: (await probeDir(root, DIR_PROBE_MS)) === 'dir',
+        exists: (await this.#host.probeDir(root)) === 'dir',
       }))
     )
   }
@@ -170,7 +176,7 @@ export class Core {
     await this.pruneMissingVaults()
     const path = this.#prefs.snapshot().vault
     if (path === null) return undefined
-    return (await probeDir(path, DIR_PROBE_MS)) === 'dir' ? path : undefined
+    return (await this.#host.probeDir(path)) === 'dir' ? path : undefined
   }
 
   /** Only a root that is certainly gone. One that did not answer in time may be
@@ -180,7 +186,7 @@ export class Core {
     if (prefs === undefined) return false
     const { recents, vault } = prefs.snapshot()
     const roots = [...new Set(vault === null ? recents : [...recents, vault])]
-    const probes = await Promise.all(roots.map((root) => probeDir(root, DIR_PROBE_MS)))
+    const probes = await Promise.all(roots.map((root) => this.#host.probeDir(root)))
     const gone = new Set(roots.filter((_, i) => probes[i] === 'gone'))
     if (gone.size === 0) return false
     const changed = prefs.edit((s) => {
@@ -262,7 +268,8 @@ export class Core {
     }
     if (!isMd(args.rel)) throw VaultError.invalidPath(args.rel, 'not a note')
 
-    const receipt = writeNote(abs, args, body, this.#selfWrites)
+    const mayStartPrograms = this.#host.mayStartPrograms() && !this.#search.isHeld
+    const receipt = writeNote(abs, args, body, this.#selfWrites, mayStartPrograms)
     vault.invalidateSecret(args.rel)
     if (args.create || this.#inEditor?.rel === args.rel) {
       this.#inEditor = { rel: args.rel, mtimeMs: receipt.mtimeMs }
@@ -292,6 +299,7 @@ export class Core {
   importEpub(source: string, parent: string): CreateResult {
     const dest = this.#resolve(parent)
     if (!dest.isDir) throw VaultError.notADirectory(parent)
+    this.#prefs?.flushPending() // a big book from another disk takes long
     const abs = importEpub(source, dest.abs, this.#selfWrites)
     return { path: joinRel(parent, baseName(abs)), epoch: this.#repairAndEmit() }
   }

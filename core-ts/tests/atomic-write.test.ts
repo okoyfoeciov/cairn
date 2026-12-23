@@ -37,6 +37,7 @@ import {
 import { readNote, readNoteFramed } from '../src/read.ts'
 import { SelfWrites, mtimeMs } from '../src/self-writes.ts'
 import { parseTempPid, sweepTemp } from '../src/temp-names.ts'
+import { matchesOnDisk } from './matches-on-disk.ts'
 import { patchBuiltin } from './patch-builtin.ts'
 
 const ATOMIC_WRITE_TS = new URL('../src/atomic-write.ts', import.meta.url).href
@@ -131,6 +132,39 @@ test('a rename that fails after the temp is written leaves no temp behind', (t) 
   assert.deepEqual(readdirSync(dir), ['state.json'])
 })
 
+test('a save whose folder is renamed meanwhile leaves no temp behind', LINUX_ONLY, (t) => {
+  const dir = tempDir(t)
+  for (const [from, to] of [['Work', 'Job'], ['Job', 'Play']] as const) {
+    if (from === 'Work') mkdirSync(join(dir, from))
+    const { abs } = seed(join(dir, from), 'n.md', 'old\n')
+    /* The second time another folder is at the old path by then. */
+    seams.beforeRecheck = () => {
+      renameSync(join(dir, from), join(dir, to))
+      if (from === 'Job') mkdirSync(join(dir, from))
+    }
+    const wire = refusal(() =>
+      writeNote(abs, args(`${from}/n.md`, null), bytes('private\n'), new SelfWrites())
+    )
+    assert.equal(wire.kind, 'notFound')
+    assert.deepEqual(readdirSync(join(dir, to)), ['n.md'])
+    assert.equal(text(join(dir, to, 'n.md')), 'old\n')
+  }
+})
+
+test('a note can be saved in a folder that one may write to but not list', (t) => {
+  if (IS_ROOT) return t.skip('root can list anything')
+  const dir = tempDir(t)
+  const { abs } = seed(dir, 'n.md', 'old\n')
+  chmodSync(dir, 0o300)
+  try {
+    writeNote(abs, args('n.md', null), bytes('new\n'), new SelfWrites())
+  } finally {
+    chmodSync(dir, 0o700)
+  }
+  assert.deepEqual(readdirSync(dir), ['n.md'])
+  assert.equal(text(abs), 'new\n')
+})
+
 test('an overwrite keeps the mode and a new note gets 0644', (t) => {
   const dir = tempDir(t)
   const s = new SelfWrites()
@@ -215,11 +249,11 @@ test('the fingerprint is recorded before the rename, and only for a save that la
   const s = new SelfWrites()
   let atRename = false
   seams.afterRename = (p) => {
-    atRename = s.matchesOnDisk(p)
+    atRename = matchesOnDisk(s, p)
   }
   const r = writeNote(abs, args('Misc.md', base), bytes('new\n'), s)
   assert.ok(atRename, 'the event for the rename can arrive before the fingerprint')
-  assert.ok(s.matchesOnDisk(abs), 'no fingerprint was recorded')
+  assert.ok(matchesOnDisk(s, abs), 'no fingerprint was recorded')
   assert.equal(s.size, 1)
 
   const refused = new SelfWrites()
@@ -424,7 +458,7 @@ test('the receipt names our write, not a replacement that landed after the renam
   const r = writeNote(abs, args('Misc.md', base), bytes('mine\n'), s)
   assert.equal(r.size, 5, 'the receipt describes the replacement')
   assert.notEqual(r.mtimeMs, mtimeMs(stat(abs)), 'the receipt describes the replacement')
-  assert.ok(!s.matchesOnDisk(abs), 'the replacement is suppressed as our echo')
+  assert.ok(!matchesOnDisk(s, abs), 'the replacement is suppressed as our echo')
   /* The next autosave uses the receipt as its base. */
   assert.equal(
     refusal(() => writeNote(abs, args('Misc.md', r.mtimeMs), bytes('mine 2\n'), s)).kind,

@@ -27,7 +27,7 @@ import { copyWhole, isUnchanged, syncFolder } from './copy-file.ts'
 import { errnoName, orIo, quietly, VaultError } from './error.ts'
 import { withRegular } from './read.ts'
 import { joinBytes, removeTree } from './remove-tree.ts'
-import { lstatOrUndefined } from './self-writes.ts'
+import { lstatIfAny } from './self-writes.ts'
 
 const BIGINT = { bigint: true } as const
 const S_ISVTX = 0o1000
@@ -50,6 +50,8 @@ export function trashWithMounts(abs: string, mounts: readonly string[]): void {
   const home = resolveExistingPart(homeTrash())
 
   const disk = diskOf(item, mounts)
+  /* Its trash would be a folder in itself. */
+  if (disk === item) throw new Error('it is a disk of its own, and only what is on it can be trashed')
   moveInto(disk === diskOf(home, mounts) ? home : trashOnDisk(disk), item)
 }
 
@@ -169,7 +171,7 @@ function claimName(files: string, infos: string, name: string): { inTrash: strin
     const free = n === 1 ? name : `${name}.${n}`
     const inTrash = join(files, free)
     const record = join(infos, `${free}.trashinfo`)
-    if (lstatOrUndefined(inTrash) !== undefined) continue
+    if (orIo(inTrash, () => lstatIfAny(inTrash)) !== undefined) continue
     try {
       closeSync(openSync(record, 'wx'))
       return { inTrash, record }
@@ -265,7 +267,7 @@ function copyFile(src: Buffer, dst: Buffer, copied: Copied): void {
     const output = orIo(dst, () => openSync(dst, 'wx', 0o600))
     copied.push({ path: src, before })
     try {
-      orIo(src, () => copyWhole(input, before, output))
+      copyWhole({ fd: input, path: src, before }, { fd: output, path: dst })
     } finally {
       closeSync(output)
     }

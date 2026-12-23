@@ -18,10 +18,17 @@ export class SearchThread {
   #idle: NodeJS.Timeout | undefined
   /** Settles when the requests so far are done. */
   #free: Promise<void> = Promise.resolve()
+  /** How many threads were left behind and still wait for their disk. */
+  #held = 0
 
   constructor(url: URL, idleMs: number) {
     this.#url = url
     this.#idleMs = idleMs
+  }
+
+  /** A dead disk still holds a thread, and maybe a file that it has open. */
+  get isHeld(): boolean {
+    return this.#held > 0
   }
 
   /** Starts it early, for a request that will come soon. */
@@ -72,7 +79,10 @@ export class SearchThread {
     const onOver = (): void => {
       Atomics.store(new Int32Array(task.stop), 0, 1)
       grace = setTimeout(() => {
-        void this.end()
+        this.#held += 1
+        void this.end().finally(() => (this.#held -= 1))
+        /* `terminate` makes the process wait for the thread again. */
+        worker.unref()
         resolve([])
       }, STOP_GRACE_MS)
     }
@@ -90,7 +100,8 @@ export class SearchThread {
       worker.off('message', onMessage)
       worker.off('error', reject)
       worker.off('exit', onExit)
-      worker.unref()
+      /* Not one that is being ended: whoever ends it waits for that. */
+      if (this.#worker === worker) worker.unref()
       this.#rest()
     }
   }

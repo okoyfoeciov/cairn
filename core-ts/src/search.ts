@@ -230,6 +230,11 @@ export class Search {
     return this.#live.size
   }
 
+  /** Threads of earlier searches still wait for a dead disk. */
+  get isHeld(): boolean {
+    return [...this.#threads, this.#expander].some((thread) => thread.isHeld)
+  }
+
   /** Settles before the first message: the search itself is not awaited. */
   start(
     snapshot: VaultSnapshot,

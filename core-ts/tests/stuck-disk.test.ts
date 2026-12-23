@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync } from 'node:child_process'
-import type { SpawnOptions } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import {
   chmodSync,
   closeSync,
@@ -27,10 +27,15 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Worker, WorkerOptions } from 'node:worker_threads'
 
 import type { RecentVault, VaultInfo } from '../../src/ipc.d'
+import { DISK_ANSWER_MS } from '../src/client.ts'
+import type { StartOptions } from '../src/client.ts'
 import { diskAnswers, probeDir } from '../src/disk-probe.ts'
 import { SELF_WRITE_TTL_MS } from '../src/self-writes.ts'
 
 type Client = typeof import('../src/client.ts')
+type DiskProbe = typeof import('../src/disk-probe.ts')
+
+const LINUX_ONLY = { skip: process.platform !== 'linux' }
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'cairn-stuck-')))
 process.env['XDG_DATA_HOME'] = join(scratch, 'data')
@@ -71,6 +76,10 @@ class Disk {
   die(to: 'everybody' | 'thread' = 'everybody'): void {
     writeFileSync(join(this.#dir, 'dead'), to)
   }
+  /** Every call takes a moment, and ends. */
+  getSlow(): void {
+    writeFileSync(join(this.#dir, 'slow'), '')
+  }
   /** The core's thread waits for this disk now, or one of Node's own does while
    *  the core's is free. */
   async holds(who: 'the core' | 'a Node thread'): Promise<void> {
@@ -103,7 +112,7 @@ const heldThread = (url: URL): URL =>
         import fs from 'node:fs'
         import { syncBuiltinESMExports } from 'node:module'
         const scratch = ${JSON.stringify(scratch)}
-        const { closeSync, existsSync, openSync, writeFileSync } = fs
+        const { appendFileSync, closeSync, existsSync, openSync, readlinkSync, writeFileSync } = fs
         const pipeOf = (path) => {
           const [, dir] = String(path).startsWith(scratch) ? String(path).split(scratch) : []
           const [, disk, vault] = dir?.split('/') ?? []
@@ -119,6 +128,10 @@ const heldThread = (url: URL): URL =>
               writeFileSync(pipe.replace(/pipe$/, 'the core'), '')
               closeSync(openSync(pipe, 'r'))
             }
+            const slow = String(path).replace(/vault.*/, 'slow')
+            if (String(path).startsWith(scratch) && existsSync(slow)) {
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+            }
             return real(path, ...rest)
           }
           fs[name] = Object.assign(held, real)
@@ -133,10 +146,16 @@ const heldThread = (url: URL): URL =>
             lstat(path, ...rest)
           })
         }
-        const { spawn } = childProcess
-        childProcess.spawn = (command, args, options) => {
-          const pipe = pipeOf(args.at(-1))
-          return pipe === undefined ? spawn(command, args, options) : spawn('/bin/cat', [pipe], options)
+        const { spawn, spawnSync } = childProcess
+        const log = (what) => appendFileSync(scratch + '/programs', what + '\\n')
+        childProcess.spawn = (command, ...rest) => {
+          log(command)
+          return spawn(command, ...rest)
+        }
+        childProcess.spawnSync = (command, args, options) => {
+          const onLinux = process.platform === 'linux'
+          log(command + (onLinux ? ' ' + readlinkSync('/proc/self/fd/' + options.stdio[3]) : ''))
+          return spawnSync(command, args, options)
         }
         syncBuiltinESMExports()
         await import(${JSON.stringify(url.href)})`)
@@ -173,20 +192,37 @@ after(async () => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
+/** What the core's threads started, with the file that it was for. */
+const programs = (vault: string): string[] => {
+  const log = join(scratch, 'programs')
+  const all = existsSync(log) ? readFileSync(log, 'utf8').split('\n') : []
+  return all.filter((line) => !line.includes(' ') || line.includes(vault)).filter(Boolean)
+}
+
 /** Every question to a disk, by path. */
 const asked: string[] = []
 /** Paths whose question cannot even be put. */
 const unaskable = new Set<string>()
-const realSpawn = childProcess.spawn
-childProcess.spawn = ((command: string, args: string[], options: SpawnOptions) => {
-  const path = args.at(-1) ?? ''
-  asked.push(path)
-  if (unaskable.has(path)) return realSpawn('/no/such/program', args, options)
-  const disk = join(path, '..')
-  const dead = existsSync(join(disk, 'dead')) && readFileSync(join(disk, 'dead'), 'utf8')
-  return dead === 'everybody'
-    ? realSpawn('/bin/cat', [join(disk, 'pipe')], options)
-    : realSpawn(command, args, options)
+/** What this process started. It stands in for the main one of the app. */
+const shells: ChildProcess[] = []
+const realSpawn = childProcess.spawn as (...args: unknown[]) => ChildProcess
+childProcess.spawn = ((...args: unknown[]) => {
+  const shell = realSpawn(...args)
+  assert.equal(args[0], '/bin/sh', 'the disk was not asked through the shell')
+  shells.push(shell)
+  const { stdin } = shell
+  assert.ok(stdin)
+  const write = stdin.write.bind(stdin) as (line: string) => boolean
+  stdin.write = ((line: string) => {
+    const question = /(\/bin\/df|test -d) '(.*)'/s
+    const path = question.exec(line)?.[2] ?? assert.fail(line)
+    asked.push(path)
+    if (unaskable.has(path)) return write(line.replace(question, '/no/such/program'))
+    const disk = join(path, '..')
+    const dead = existsSync(join(disk, 'dead')) && readFileSync(join(disk, 'dead'), 'utf8')
+    return write(dead === 'everybody' ? line.replace(question, `/bin/cat '${disk}/pipe'`) : line)
+  }) as typeof stdin.write
+  return shell
 }) as typeof childProcess.spawn
 syncBuiltinESMExports()
 
@@ -201,24 +237,27 @@ class App {
   readonly prefs: string
   /** Events and answers, in the order they came. */
   readonly log: string[] = []
+  readonly epochs: number[] = []
   readonly quits: boolean[] = []
 
-  private constructor(client: Client, state: object) {
+  private constructor(client: Client, state: object, options: StartOptions) {
     this.client = client
     this.prefs = join(mkdtempSync(join(scratch, 'state-')), 'state.json')
     writeFileSync(this.prefs, JSON.stringify({ v: 1, recents: [], vaults: {}, ...state }))
     client.start(
       (event, payload) => {
-        const { path, root } = payload as { path?: string; root?: string }
+        const { path, root, epoch } = payload as { path?: string; root?: string; epoch?: number }
         this.log.push([event, path ?? root].filter(Boolean).join(' '))
+        if (epoch !== undefined) this.epochs.push(epoch)
       },
       (_code, stuck) => this.quits.push(stuck),
-      this.prefs
+      this.prefs,
+      options
     )
     this.thread = threads.at(-1) ?? assert.fail('no thread was started')
   }
-  static async start(state: object = {}): Promise<App> {
-    return new App((await import(`../src/client.ts?${++copies}.ts`)) as Client, state)
+  static async start(state: object = {}, options: StartOptions = {}): Promise<App> {
+    return new App((await import(`../src/client.ts?${++copies}.ts`)) as Client, state, options)
   }
   save(rel: string, text: string): Promise<unknown> {
     return this.client.writeNote(rel, new TextEncoder().encode(text), 0, null, false)
@@ -349,6 +388,100 @@ describe('a dead disk', { concurrency: true, timeout: 30_000 }, () => {
     ])
   })
 
+  test('until its disk answers no program is started, and saves go on without one', LINUX_ONLY, async () => {
+    const nas = newDisk('nas')
+    const local = newDisk('local')
+    const app = await App.start({ recents: [nas.vault, local.vault] })
+    await app.client.openVault(nas.vault)
+    await app.save('Top.md', 'one\n')
+    const cp = [`/usr/bin/cp ${nas.vault}/Top.md`]
+    assert.deepEqual(programs(nas.vault), cp)
+    nas.die()
+    await Promise.all([
+      app.end('save', app.save('Top.md', 'never saved\n')),
+      app.client.openVault(local.vault),
+    ])
+    await app.save('Top.md', 'two\n')
+    assert.equal(local.text('Top.md'), 'two\n')
+    assert.equal((await app.client.recentVaults() as RecentVault[]).length, 2)
+    assert.deepEqual(programs(local.vault), [])
+    assert.equal(shells.length, 1, 'the main process started something')
+
+    nas.revive()
+    await until('programs are started again', async () => {
+      await app.save('Top.md', 'three\n')
+      return programs(local.vault).length > 0
+    })
+  })
+
+  test('the numbers of the events go on after a thread was given up', async () => {
+    const nas = newDisk('nas')
+    const local = newDisk('local')
+    const app = await App.start()
+    await app.client.openVault(nas.vault)
+    await app.client.createNote('', null)
+    nas.die()
+    await Promise.all([
+      app.end('save', app.save('Top.md', 'never saved\n')),
+      app.client.openVault(local.vault),
+    ])
+    await app.client.createNote('', null)
+    assert.deepEqual(app.epochs, [1, 2, 3, 4])
+  })
+
+  test('what the page said just before the next vault hangs is not lost', async () => {
+    const nas = newDisk('nas')
+    const local = newDisk('local')
+    const app = await App.start()
+    await app.client.openVault(local.vault)
+    void app.client.saveUiState({ scrollTop: 432 })
+    nas.die()
+    const opening = app.end('open', app.client.openVault(nas.vault))
+    await app.client.recentVaults()
+    assert.equal(await opening, NO_ANSWER)
+    await app.client.openVault(local.vault)
+    await app.client.confirmClose(true, null)
+    const state = JSON.parse(readFileSync(app.prefs, 'utf8')) as {
+      vaults: Record<string, { scroll_top: number }>
+    }
+    assert.equal(state.vaults[local.vault]?.scroll_top, 432)
+  })
+
+  test('one file that never answers is given up on a disk that does', LINUX_ONLY, async () => {
+    const nas = newDisk('nas')
+    const local = newDisk('local')
+    const app = await App.start({}, { oneWaitMs: 1_000 })
+    await app.client.openVault(nas.vault)
+    app.log.length = 0
+    nas.die('thread')
+    await Promise.all([
+      app.end('read', app.client.readNote('Top.md', true)),
+      app.client.openVault(local.vault),
+    ])
+    assert.deepEqual(app.log, [
+      `nc://vault-lost ${nas.vault}`,
+      `read ${NO_ANSWER}`,
+      `nc://vault-opened ${local.vault}`,
+    ])
+  })
+
+  test('a long reading that gets on is left alone', async () => {
+    const names = Array.from({ length: 80 }, (_, i) => [`${i}.md`, 'x'])
+    const nas = newDisk('nas', Object.fromEntries(names) as Record<string, string>)
+    const app = await App.start({}, { oneWaitMs: 1_000 })
+    await app.client.openVault(nas.vault)
+    app.log.length = 0
+    nas.getSlow()
+    const from = performance.now()
+    const marks = app.end('marks', app.client.secretNotes())
+    await app.client.recentVaults()
+    assert.equal(await marks, 'done')
+    /* Else it was over before anybody looked twice. */
+    const ms = performance.now() - from
+    assert.ok(ms > 3_000, `${ms} ms`)
+    assert.deepEqual(app.log, ['marks done'])
+  })
+
   test('long work on a disk that answers is left alone', async () => {
     const nas = newDisk('nas')
     const local = newDisk('local')
@@ -369,6 +502,24 @@ describe('a dead disk', { concurrency: true, timeout: 30_000 }, () => {
     assert.equal(nas.text('Top.md'), 'a slow save\n')
     await app.client.confirmClose(true, null)
     assert.deepEqual(app.quits, [false])
+  })
+
+  test('while a book is on its way the disk gets more time to answer', async () => {
+    const nas = newDisk('nas')
+    const app = await App.start({ recents: [nas.vault] })
+    await app.client.openVault(nas.vault)
+    app.log.length = 0
+    nas.die()
+    const book = join(newDisk('stick', { 'b.epub': 'a book' }).vault, 'b.epub')
+    const imported = app.end('import', app.client.importEpub(book, ''))
+    const list = app.end('list', app.client.recentVaults())
+    await until('the disk was asked', () => asked.includes(nas.vault))
+    await sleep(DISK_ANSWER_MS + 500)
+    assert.deepEqual(app.log, [])
+    nas.revive()
+    await Promise.all([imported, list])
+    assert.deepEqual(app.log, ['nc://tree-changed', 'import done', 'list done'])
+    assert.equal(nas.text('b.epub'), 'a book')
   })
 
   test('a vault that does not open leaves the list of the others usable', async () => {
@@ -544,6 +695,31 @@ test('a path that nobody could ask about is not taken for missing', async () => 
   const { vault } = newDisk('local')
   unaskable.add(vault)
   assert.equal(await probeDir(vault, 300), 'dir')
+})
+
+test('without the shell a folder is still found, and no disk is called dead', async () => {
+  const { vault } = newDisk('local')
+  const { diskAnswers, probeDir } = (await import(`../src/disk-probe.ts?${++copies}.ts`)) as DiskProbe
+  const dead = newDisk('dead')
+  dead.die()
+  const asking = diskAnswers(dead.vault, 5_000)
+  const shell = shells.at(-1) ?? assert.fail()
+  shell.kill('SIGKILL')
+  assert.equal(await asking, true)
+  assert.equal(await probeDir(vault, 300), 'dir')
+  assert.equal(await diskAnswers(vault, 300), true)
+  dead.revive()
+  assert.equal(shells.at(-1), shell, 'another one may no longer be started')
+})
+
+test('any path can be asked about', async () => {
+  const { vault } = newDisk('local')
+  for (const name of ["it's", '$(touch pwned)', '`x` "y" \\', 'two\nlines', '日本 *', '-d']) {
+    const folder = join(vault, name)
+    assert.equal(await probeDir(folder, 1_000), 'gone', name)
+    mkdirSync(folder)
+    assert.equal(await probeDir(folder, 1_000), 'dir', name)
+  }
 })
 
 test('a disk that says no is alive, too', async () => {

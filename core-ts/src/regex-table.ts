@@ -15,7 +15,9 @@ const MAX_SIZE = 1 << 18
 const FIRST_WIDTH = 32
 
 interface State {
-  steps: Uint32Array
+  /** Where its steps are in `#steps`. */
+  from: number
+  to: number
   /** What an assertion sees in front of the next character. */
   before: number
 }
@@ -25,6 +27,11 @@ export class StateTable {
   cells = new Int32Array(0)
   readonly #machine: Machine
   readonly #out: Places
+  readonly #outBytes: Buffer
+  /** The steps of all the states, one state after the other. Not an array for each:
+   *  threads that allocate arrays wait for each other in Electron. */
+  readonly #steps = new Uint32Array(MAX_SIZE)
+  #stepCount = 0
   /** Of a row: more than there are kinds of characters, so the next new one has
    *  a cell too. */
   #width = 0
@@ -35,6 +42,7 @@ export class StateTable {
   constructor(machine: Machine) {
     this.#machine = machine
     this.#out = machine.newPlaces()
+    this.#outBytes = Buffer.from(this.#out.steps.buffer)
     this.#forget(FIRST_WIDTH)
   }
 
@@ -67,36 +75,45 @@ export class StateTable {
   }
 
   #forget(width: number): void {
+    if (width === this.#width) this.cells.fill(UNKNOWN)
+    else this.cells = new Int32Array(Math.max(MAX_SIZE, 3 * width))
     this.#width = width
-    this.cells = new Int32Array(Math.max(MAX_SIZE, 3 * width))
+    this.#stepCount = 0
     const { sides, end } = this.#machine.alphabet
-    const lineStart = { steps: new Uint32Array(), before: sides[end] as number }
+    const lineStart = { from: 0, to: 0, before: sides[end] as number }
     this.#states = [lineStart, lineStart]
     this.#rows = new Map()
     this.#size = 2 * width
   }
 
-  #after({ steps, before }: State, kind: number): number {
+  #after({ from, to, before }: State, kind: number): number {
     const machine = this.#machine
     const out = this.#out
     out.count = 0
     machine.nextCharacter()
-    for (const step of steps) if (machine.follow(step, 0, before, kind, out)) return MATCH
+    for (let i = from; i < to; i++) {
+      if (machine.follow(this.#steps[i] as number, 0, before, kind, out)) return MATCH
+    }
     /* A match may start at every character. */
     if (machine.follow(machine.start, 0, before, kind, out)) return MATCH
     const { lineFeed, end, sides } = machine.alphabet
     if (kind === lineFeed || kind === end) return this.#lineStart
-    return this.#rowOf(out.steps.slice(0, out.count), sides[kind] as number)
+    return this.#rowOfOut(sides[kind] as number)
   }
 
-  #rowOf(steps: Uint32Array, before: number): number {
-    const key = `${before}:${Buffer.from(steps.buffer).toString('latin1')}`
+  /** The row of the state with the steps in `#out`. */
+  #rowOfOut(before: number): number {
+    const { steps, count } = this.#out
+    const key = `${before}:${this.#outBytes.toString('latin1', 0, count * steps.BYTES_PER_ELEMENT)}`
     const known = this.#rows.get(key)
     if (known !== undefined) return known
-    const size = this.#width + steps.length
+    const size = this.#width + count
     if (this.#size + size > this.cells.length) this.#forget(this.#width)
     this.#size += size
-    const row = (this.#states.push({ steps, before }) - 1) * this.#width
+    const from = this.#stepCount
+    for (let i = 0; i < count; i++) this.#steps[from + i] = steps[i] as number
+    this.#stepCount += count
+    const row = (this.#states.push({ from, to: from + count, before }) - 1) * this.#width
     this.#rows.set(key, row)
     return row
   }

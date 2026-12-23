@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   closeSync,
@@ -854,6 +854,24 @@ test('a thread that cannot start is an error, not an empty result', async () => 
   await e.dispose()
 })
 
+test('dispose comes to an end when nothing else keeps the process alive', () => {
+  const search = new URL('../src/search.ts', import.meta.url).href
+  /* Which thread ends first differs from round to round. */
+  const code = `
+    const { Search } = await import(${JSON.stringify(search)})
+    const snapshot = { root: '/nope', epoch: 1, files: [{ rel: 'a.md', mtimeMs: 1 }] }
+    for (let gen = 0; gen < 25; gen++) {
+      const e = new Search({ workerUrl: new URL('file:///nope/missing.mjs') })
+      await new Promise((done) => {
+        void e.start(snapshot, 'needle', gen, (m) => { if (m.kind === 'error') done() })
+      })
+      await e.dispose()
+    }
+    console.log('all of them')`
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' })
+  assert.deepEqual([child.status, child.stdout], [0, 'all of them\n'], child.stderr)
+})
+
 const realWorker = new URL('../src/search-worker.ts', import.meta.url).href
 
 /** A worker made of `code`; `count` tells how often that has called `log`. */
@@ -973,8 +991,10 @@ test('threads that a dead disk holds do not hold the next search', { timeout: 20
   const holds = async (n: number): Promise<void> => {
     while (held() < n) await sleep(5)
   }
+  const revive = (): void => closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK))
+  let isDead = true
   /* A thread cannot be ended before that, and it would keep this process. */
-  t.after(() => closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK)))
+  t.after(() => isDead && revive())
 
   const e = new Search({ workerUrl: url })
   const search = run(dead, 'zzqneedle', { on: e })
@@ -982,12 +1002,17 @@ test('threads that a dead disk holds do not hold the next search', { timeout: 20
   e.cancelAll()
   assert.equal((await search).done.cancelled, true)
   assert.deepEqual((await run(healthy, 'zzqneedle', { on: e })).rels, ['a.md'])
+  assert.equal(e.isHeld, true)
 
   const lines = e.expand(join(dead.root, 'n0.md'), 'zzqneedle')
   await holds(SEARCH_THREADS + 1)
   e.cancelAll()
   assert.deepEqual(await lines, [])
   assert.equal((await e.expand(join(healthy.root, 'a.md'), 'zzqneedle')).length, 1)
+  assert.equal(e.isHeld, true)
+  revive()
+  isDead = false
+  while (e.isHeld) await sleep(5)
   await e.dispose()
 })
 
@@ -1059,11 +1084,17 @@ const median = (ms: number[]): number =>
   ms.toSorted((a, b) => a - b)[Math.floor(ms.length / 2)] as number
 
 /** The worst median of a query that matches nothing, two that stop at the cap,
- *  and one with two words. The first run is not counted. */
+ *  one with two words, one with words of nearly every line and one of none, and a
+ *  pattern that starts to match on nearly every line and never does. The first run
+ *  is not counted. */
 async function slowestQuery(root: string, label: string): Promise<number> {
   const snapshot = snapshotOf(root, 1)
   let worst = 0
-  for (const query of ['zzqabsent', 'memory', 'latency', 'postmortem handshake']) {
+  const pattern = '/\\w+ .{20,200} zzqabsent/'
+  const queries = [
+    'zzqabsent', 'memory', 'latency', 'postmortem handshake', 'the and of zzqabsent', pattern,
+  ]
+  for (const query of queries) {
     const ms: number[] = []
     for (let i = 0; i < 10; i++) {
       const { done } = await run({ snapshot }, query)

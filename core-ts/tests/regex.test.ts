@@ -90,6 +90,11 @@ const TABLE: readonly (readonly [string, string, readonly string[]])[] = [
   ['(a*)*', 'aab', ['aa', '']],
   ['(a|ab)(c|bcd)?', 'abcd', ['abcd']],
   ['(\\w+?)(\\d*)$', 'ab12', ['ab12']],
+  /* a lazy one stays lazy inside another repetition */
+  ['a(.*?)*b', 'a1b2b', ['a1b']],
+  ['"(.*?)*"', '"a" b "c"', ['"a"', '"c"']],
+  ['\\((.*?,?)*\\)', '(a, b) and (c)', ['(a, b)', '(c)']],
+  ['a((.*?)*?)+b', 'a1b2b', ['a1b']],
   /* classes */
   ['[]a]+', 'a]b', ['a]']],
   ['[^]a]+', 'a]b', ['b']],
@@ -216,6 +221,9 @@ test('a pattern is accepted or refused at once, whatever it is', () => {
     ['\\w'.repeat(20_000), tooBig],
     [`[a${'~~\\w'.repeat(20)}]`, tooBig],
     [`[a${'~~\\w'.repeat(20_000)}]`, tooBig],
+    [`[${Array.from({ length: 2136 }, (_, i) => String.fromCodePoint(0x4e00 + 2 * i)).join('')}]`, 'accepted'],
+    [`[${'\\p{L}\\p{N}\\P{Lu}[^\\p{Ll}]'.repeat(20)}]`, 'accepted'],
+    [`[${'\\p{L}\\p{N}\\P{Lu}[^\\p{Ll}]'.repeat(150)}]`, tooBig],
   ]
   for (const [pattern, want] of cases) {
     const t0 = performance.now()

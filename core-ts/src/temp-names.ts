@@ -14,7 +14,7 @@ import { basename, join } from 'node:path'
 import { threadId } from 'node:worker_threads'
 
 import { errnoName } from './error.ts'
-import { lstatOrUndefined, mtimeMs } from './self-writes.ts'
+import { lstatIfAny, lstatOrUndefined, mtimeMs } from './self-writes.ts'
 
 /** The longest file name, in bytes, on ext4, tmpfs, APFS and HFS+. */
 const NAME_MAX = 255
@@ -142,8 +142,8 @@ export function recoverRenameTmps(root: string): number {
 /** Never over something that took the name since. `lstat`, because a rename
  *  silently replaces a dangling symlink or an empty folder. */
 function putInPlace(tmp: string, dst: string): boolean {
-  if (lstatOrUndefined(dst) !== undefined) return false
   try {
+    if (lstatIfAny(dst) !== undefined) return false
     renameSync(tmp, dst)
     return true
   } catch {

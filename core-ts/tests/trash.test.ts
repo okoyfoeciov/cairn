@@ -339,6 +339,16 @@ test('an item on another disk goes to the trash at the top of that disk', (t) =>
   assert.ok(!existsSync(trash), 'the home trash was used')
 })
 
+test('a folder that is a disk itself is refused, and nothing is made on it', (t) => {
+  const { dir, vault, trash } = fixture(t)
+  const share = join(vault, 'Share')
+  mkdirSync(share)
+  writeFileSync(join(share, 'n.md'), 'x')
+  assert.throws(() => trashWithMounts(share, ['/', dir, share]), /^Error: it is a disk of its own/)
+  assert.deepEqual(entries(share), ['n.md'])
+  assert.ok(!existsSync(trash))
+})
+
 test('a shared .Trash is used only when it is sticky, real, and has our folder', (t) => {
   const { dir } = fixture(t)
   const cases: [string, (shared: string) => void, boolean][] = [
@@ -485,6 +495,27 @@ test('a note that grows as fast as it is read is refused, and not copied for eve
     }) as typeof readSync,
   })
   assert.throws(() => trashWithMounts(note, ['/']), /changed while it was being copied/)
+  assert.deepEqual(contents(trash), [])
+})
+
+test('when the disk of the trash is full, the message names the trash', LINUX_ONLY, (t) => {
+  const { vault, trash } = fixture(t)
+  const note = join(vault, 'n.md')
+  writeFileSync(note, 'text')
+  pretendOtherDisk(t)
+  const copy = join(trash, 'files/n.md')
+  const { writeSync } = fs
+  patchBuiltin(t, fs, {
+    writeSync: ((...args: Parameters<typeof writeSync>) => {
+      if (readlinkSync(`/proc/self/fd/${args[0]}`) !== copy) return writeSync(...args)
+      throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC', errno: -28 })
+    }) as typeof writeSync,
+  })
+  assert.throws(
+    () => trashWithMounts(note, ['/']),
+    (e: Error) => e.message === `“${copy}”: No space left on device (os error 28)`
+  )
+  assert.equal(read(note), 'text')
   assert.deepEqual(contents(trash), [])
 })
 

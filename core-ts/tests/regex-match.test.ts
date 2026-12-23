@@ -93,7 +93,11 @@ test('nothing matches a byte that is not UTF-8', () => {
   ]
   for (const bytes of broken) {
     const text = Buffer.concat([Buffer.from('a'), Buffer.from(bytes), Buffer.from('b')])
-    for (const query of ['/a.b/', '/a[^x]b/', '/a\\Wb/', '/a.{1,4}b/', '/a[\\x{0}-\\x{10ffff}]+b/', '/ab/']) {
+    const queries = [
+      '/a.b/', '/a(?s:.)b/', '/a[^x]b/', '/a\\Wb/', '/a\\PLb/', '/a.{1,4}b/',
+      '/a[\\x{0}-\\x{10ffff}]+b/', '/ab/', '/\\B/',
+    ]
+    for (const query of queries) {
       assert.deepEqual(lines(query, text), [], `${query} ${bytes}`)
     }
     assert.deepEqual(lines('/^a\\b/', text), [1])
@@ -135,6 +139,23 @@ test('it stops in the middle of a line when it is told to', () => {
   assert.throws(() => m.isOn(bytes, wholeOf(bytes)), Stopped)
   asked = 0
   assert.throws(() => m.ranges(line, 8), Stopped)
+})
+
+test('nothing is allocated for each match or each state', () => {
+  const lines = Array.from({ length: 4000 }, (_, i) => `the plan and the budget of year ${i}`)
+  const text = Buffer.from(lines.join('\n'))
+  /* Many states: they fill the table some twenty times. */
+  const counted = matcher('/[a-m].{50}\\d{5}/')
+  const words = matcher('the and of budget')
+  const search = (): void => {
+    counted.nextLine(text, 0)
+    for (const line of lines) words.ranges(line, 8)
+  }
+  search()
+  const { arrayBuffers } = process.memoryUsage()
+  search()
+  const kilobytes = (process.memoryUsage().arrayBuffers - arrayBuffers) / 1000
+  assert.ok(kilobytes < 100, `${kilobytes} kB`)
 })
 
 test('what is remembered about a pattern has a limit', () => {

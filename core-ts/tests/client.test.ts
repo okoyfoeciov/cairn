@@ -15,6 +15,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
@@ -88,6 +89,7 @@ interface Options extends StartOptions {
 class Rig {
   readonly client: Client
   readonly thread: Worker
+  readonly prefs: string | null
   /** Events, and whatever a test adds, in the order they came. */
   readonly log: unknown[] = []
   readonly events: { event: string; payload: unknown }[] = []
@@ -98,6 +100,7 @@ class Rig {
 
   private constructor(client: Client, options: Options) {
     this.client = client
+    this.prefs = options.prefs ?? null
     mac = options.onAMac ?? false
     client.start(
       (event, payload) => {
@@ -108,7 +111,7 @@ class Rig {
         this.quits.push({ code, stuck, at: performance.now() })
         this.onQuit()
       },
-      options.prefs ?? null,
+      this.prefs,
       options
     )
     this.thread = started ?? assert.fail('no thread was started')
@@ -219,17 +222,13 @@ test('from the start of the startup open to its end, the vault is never "none"',
   assert.equal(now.info.nNotes, 400)
 })
 
-test(
-  'the vault is loading from the moment startupOpen is called',
-  { todo: 'until the folders have been looked at, the answer is "none"' },
-  async (t) => {
-    const rig = await Rig.start(t, { prefs: writeState({ vault: makeVault() }) })
-    const opening = rig.client.startupOpen()
-    const state = await rig.state()
-    await opening
-    assert.notEqual(state, 'none')
-  }
-)
+test('the vault is loading from the moment startupOpen is called', async (t) => {
+  const rig = await Rig.start(t, { prefs: writeState({ vault: makeVault() }) })
+  const opening = rig.client.startupOpen()
+  const state = await rig.state()
+  await opening
+  assert.equal(state, 'loading')
+})
 
 test('with no vault to reopen the answer is none, and it stays none', async (t) => {
   const rig = await Rig.start(t, { prefs: writeState({}) })
@@ -256,8 +255,10 @@ test(
 test('a vault is loading as soon as its open has begun, and not for ever if it fails', async (t) => {
   const root = makeVault()
   const rig = await Rig.start(t, { prefs: writeState({ vault: root }) })
-  /* The first message says that the folder is there. */
-  rig.thread.prependOnceListener('message', () => rmSync(root, { recursive: true }))
+  /* The first answer says that the folder is there. */
+  rig.thread.prependListener('message', (m: FromCore) => {
+    if ('id' in m) rmSync(root, { recursive: true, force: true })
+  })
   await rig.client.startupOpen()
   /* The thread has not said a word about it yet. */
   assert.equal(await rig.state(), 'loading')
@@ -493,7 +494,7 @@ class Thread {
     this.#flags = new Int32Array(shared)
     const { port1, port2 } = new MessageChannel()
     this.#trashPort = port1
-    const workerData: CoreInit = { prefsPath: null, shared, trashPort: port2 }
+    const workerData: CoreInit = { prefsPath: null, epoch: 0, shared, trashPort: port2 }
     mac = false
     this.worker = new threads.Worker(url, { workerData, transferList: [port2] })
     this.worker.on('message', (m: FromCore) => {
@@ -719,17 +720,140 @@ describe('closing', { concurrency: true }, () => {
     assert.equal(rig.events.length, 1)
   })
 
-  test('saves that were already sent are on disk before the app ends', async (t) => {
-    const rig = await Rig.start(t, { prefs: writeState({}) })
+  test('a yes waits for the saves that nobody waited for, and for state.json', LIMIT, async (t) => {
+    const rig = await stuckRig(t)
     const { client } = rig
     const root = makeVault({})
-    await client.openVault(root)
-    const names = Array.from({ length: 20 }, (_, i) => `n${i}.md`)
-    for (const name of names) ignored(client.writeNote(name, bytes(name), 0, null, true))
-    let atQuit: string[] = []
-    rig.onQuit = () => (atQuit = names.filter((name) => existsSync(join(root, name))))
-    await client.confirmClose(true, null)
-    assert.deepEqual(atQuit, names)
+    ignored(client.openVault(root))
+    const names = Array.from({ length: 60 }, (_, i) => `n${i}.md`)
+    const body = new Uint8Array(256 * 1024).fill(0x78)
+    for (const name of names) ignored(client.writeNote(name, body, 0, null, true))
+    ignored(client.saveUiState({ sidebarW: 333 }))
+    let saved: string[] = []
+    let state: { sidebar_w?: number } = {}
+    rig.onQuit = () => {
+      const isWhole = (name: string): boolean =>
+        existsSync(join(root, name)) && readFileSync(join(root, name)).equals(body)
+      saved = names.filter(isWhole)
+      /* Before the first write it is still the pipe, and reading that never ends. */
+      const prefs = rig.prefs ?? assert.fail()
+      if (statSync(prefs).isFile()) state = JSON.parse(readFileSync(prefs, 'utf8')) as typeof state
+    }
+    const closing = client.confirmClose(true, null)
+    /* Longer than it waits when only state.json is left to write. */
+    await sleep(LAST_FLUSH_MS + 300)
+    assert.equal(rig.quits.length, 0, 'it quit with saves on their way')
+    rig.release()
+    await closing
+    assert.deepEqual(rig.quits.map((q) => [q.code, q.stuck]), [[0, false]])
+    assert.deepEqual(saved, names)
+    assert.equal(state.sidebar_w, 333)
+  })
+
+  const asked = (rig: Rig): number => rig.told('nc://flush-and-close').length
+
+  /** The page said yes, and a change that it did not wait for still runs. */
+  async function yesWithAWriteOnItsWay(t: TestContext): Promise<{ rig: Rig; yes: Promise<void> }> {
+    const rig = await stuckRig(t)
+    ignored(rig.client.createNote('', null))
+    rig.client.beginClose()
+    return { rig, yes: rig.client.confirmClose(true, null) }
+  }
+
+  test('a later no counts, also when an earlier yes still waits for a save', LIMIT, async (t) => {
+    const { rig, yes } = await yesWithAWriteOnItsWay(t)
+    assert.equal(rig.client.beginClose(), true)
+    await rig.client.confirmClose(false, 'conflict')
+    rig.release()
+    await yes
+    await sleep(LAST_FLUSH_MS)
+    assert.deepEqual(rig.quits, [])
+    assert.equal(asked(rig), 2, 'it asked again after the no')
+  })
+
+  test('a page that was open while a yes had to wait is asked once more', LIMIT, async (t) => {
+    const { rig, yes } = await yesWithAWriteOnItsWay(t)
+    assert.equal(asked(rig), 1)
+    rig.release()
+    await yes
+    assert.deepEqual(rig.quits, [], 'what was typed meanwhile is lost')
+    assert.equal(asked(rig), 2)
+    await rig.client.confirmClose(true, null)
+    assert.equal(rig.quits.length, 1)
+  })
+
+  test('a yes does not wait for what is changed after it', LIMIT, async (t) => {
+    const deletes: (() => void)[] = []
+    const trashItem = (): Promise<void> => new Promise((done) => deletes.push(done))
+    const rig = await Rig.start(t, { onAMac: true, trashItem })
+    const { client } = rig
+    await client.openVault(makeVault({ 'a.md': '', 'b.md': '' }))
+    ignored(client.deleteEntry('a.md', false))
+    client.beginClose()
+    const yes = client.confirmClose(true, null)
+    ignored(client.deleteEntry('b.md', false))
+    await rig.until('the first delete runs', () => deletes.length === 1)
+    deletes[0]?.()
+    await rig.until('the second one runs', () => deletes.length === 2)
+    await yes
+    assert.equal(asked(rig), 2)
+    deletes[1]?.()
+  })
+
+  test('"discard and quit" waits for a save, but the page is not asked again', LIMIT, async (t) => {
+    const rig = await stuckRig(t)
+    ignored(rig.client.createNote('', null))
+    rig.client.beginClose()
+    await rig.client.confirmClose(false, 'conflict')
+    const discard = rig.client.confirmClose(true, null)
+    rig.release()
+    await discard
+    assert.equal(asked(rig), 1)
+    assert.equal(rig.quits.length, 1)
+  })
+
+  test('the app quits once, however often the page says yes', LIMIT, async (t) => {
+    const rig = await stuckRig(t)
+    ignored(rig.client.createNote('', null))
+    const answers = [1, 2, 3].map(() => rig.client.confirmClose(true, null))
+    rig.release()
+    await Promise.all(answers)
+    assert.equal(rig.quits.length, 1)
+
+    const idle = await Rig.start(t)
+    await Promise.all([1, 2, 3].map(() => idle.client.confirmClose(true, null)))
+    assert.equal(idle.quits.length, 1)
+  })
+
+  test('while the threads are being ended no new answer is taken', LIMIT, async (t) => {
+    const rig = await Rig.start(t)
+    const { thread } = rig
+    const terminate = thread.terminate.bind(thread)
+    let more: unknown
+    thread.terminate = async () => {
+      thread.terminate = terminate
+      more = rig.client.beginClose()
+      ignored(rig.client.confirmClose(true, null))
+      await sleep(100)
+      return terminate()
+    }
+    await rig.client.confirmClose(true, null)
+    await sleep(200)
+    assert.equal(more, true, 'the window closed before the app was ready to quit')
+    assert.equal(asked(rig), 0)
+    assert.equal(rig.quits.length, 1)
+  })
+
+  test('a yes does not wait for ever for a save that never ends', LIMIT, async (t) => {
+    const cap = 500
+    const rig = await stuckRig(t, { closeHardCapMs: cap })
+    ignored(rig.client.writeNote('Top.md', bytes('x'), 0, null, false))
+    const from = performance.now()
+    await rig.client.confirmClose(true, null)
+    const least = cap + LAST_FLUSH_MS
+    between(performance.now() - from, least - 100, least + 1_000, 'the quit')
+    assert.deepEqual(rig.quits.map((q) => [q.code, q.stuck]), [[0, true]])
+    assert.ok(logged.some((line) => line.includes(`${cap} ms after the frontend said yes`)))
   })
 
   test('either answer of the page stops the clock, and "no" keeps the app open', async (t) => {

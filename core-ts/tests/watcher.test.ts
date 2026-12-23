@@ -890,10 +890,31 @@ test('a flood is cut off, and its flush renews the watches and finds what was mi
   ])
   assert.equal(script.live, 3)
 
+  /* Out of handles for one folder. Each further flood tries it again, and says
+   * nothing more if it fails again. */
+  const [New, Sub] = [join(root, 'New'), join(root, 'Sub')]
+  const flood = async (): Promise<string[]> => {
+    events(10)
+    await sleep(QUIET_MS)
+    return log.splice(0)
+  }
+  script.failWith = (path) => (path === Sub ? 'ENOSPC' : undefined)
+  assert.deepEqual(await flood(), [`watch ${root}`, `watch ${New}`, 'degraded', 'flush true '])
+  assert.deepEqual(await flood(), [`watch ${root}`, `watch ${New}`, 'flush true '])
+  script.failWith = undefined
+  assert.deepEqual(await flood(), [
+    `watch ${root}`,
+    `watch ${New}`,
+    `watch ${Sub}`,
+    'flush true ',
+  ])
+  assert.equal(script.live, 3)
+
+  /* With no handle left for the vault itself, nothing can say that it is time to
+   * try again. That is what the banner's Refresh is for. */
   script.failWith = () => 'ENOSPC'
-  events(10)
-  await sleep(QUIET_MS)
-  assert.deepEqual(log.splice(0), ['degraded', 'flush true '])
+  assert.deepEqual(await flood(), ['flush true '])
+  assert.equal(script.live, 0)
 })
 
 /* Reading events goes on for as long as there are any, and a save waits. */

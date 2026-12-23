@@ -34,6 +34,7 @@ import type { SearchMsg, VaultInfo, VaultState } from '../../src/ipc.d'
 import * as client from '../src/client.ts'
 import { Core } from '../src/core.ts'
 import type { CoreHost } from '../src/core.ts'
+import type { DirProbe } from '../src/disk-probe.ts'
 import { VaultError } from '../src/error.ts'
 import type { VaultErrorWire } from '../src/error.ts'
 import { decodeNote, FLAG_BOM, FLAG_CRLF, MAX_NOTE_BYTES } from '../src/note-frame.ts'
@@ -91,6 +92,12 @@ class Page implements CoreHost {
     this.trashed.push(abs)
   }
   setLoading(): void {}
+  probeDir(): Promise<DirProbe> {
+    return Promise.resolve('unknown')
+  }
+  mayStartPrograms(): boolean {
+    return true
+  }
 
   all(event: string): unknown[] {
     return this.events.filter((e) => e.event === event).map((e) => e.payload)
@@ -815,7 +822,7 @@ test('a FIFO in the place of an entry blocks no command', (t) => {
       if (m.kind === 'complete') ended([m.scanned, m.skipped])
     }
     seams.watch = () => { throw Object.assign(new Error('EMFILE'), { code: 'EMFILE' }) }
-    const core = new Core({ emit, trash() {}, setLoading() {} }, null)
+    const core = new Core({ emit, trash() {}, setLoading() {}, mayStartPrograms: () => true }, null)
     core.openVault(root)
     core.readNote('Other.md', true)
     for (const rel of ['Top.md', 'Book.epub', 'photo.png']) {
@@ -976,46 +983,38 @@ test('a refresh starts a watcher that could not start, and tells the editor once
   assert.deepEqual(page.all(EXTERNAL_CHANGE), [])
 })
 
-test(
-  'a refresh announces a change once when the watcher had just heard of it',
-  { todo: 'rescanAll announces what closing the old watcher has just announced' },
-  async (t) => {
-    const root = tempDir(t)
-    const note = join(root, 'Open.md')
-    writeFileSync(note, 'before\n')
-    utimesSync(note, 1_000_000_000, 1_000_000_000)
-    const event = Promise.withResolvers<void>()
-    recordWatches(t, (abs) => abs === note && event.resolve())
-    const { core, page } = open(t, root)
-    read(core, 'Open.md')
-    writeFileSync(note, 'after\n')
-    await event.promise
-    assert.deepEqual(page.events, [], 'premise: it still waits for a quiet moment')
-    core.rescanAll()
-    assert.equal(page.all(EXTERNAL_CHANGE).length, 1)
-  }
-)
+test('a refresh announces a change once when the watcher had just heard of it', async (t) => {
+  const root = tempDir(t)
+  const note = join(root, 'Open.md')
+  writeFileSync(note, 'before\n')
+  utimesSync(note, 1_000_000_000, 1_000_000_000)
+  const event = Promise.withResolvers<void>()
+  recordWatches(t, (abs) => abs === note && event.resolve())
+  const { core, page } = open(t, root)
+  read(core, 'Open.md')
+  writeFileSync(note, 'after\n')
+  await event.promise
+  assert.deepEqual(page.events, [], 'premise: it still waits for a quiet moment')
+  core.rescanAll()
+  assert.equal(page.all(EXTERNAL_CHANGE).length, 1)
+})
 
 /* Without a watcher the page tells the user to refresh. */
-test(
-  'a refresh tells the editor what it missed, even when the tree was read again in between',
-  { todo: 'a repair renews the time that rescanAll compares with' },
-  (t) => {
-    const root = tempDir(t)
-    const note = join(root, 'Open.md')
-    writeFileSync(note, 'before\n')
-    utimesSync(note, 1_000_000_000, 1_000_000_000)
-    const { core, page } = openUnwatched(t, root)
-    read(core, 'Open.md')
-    writeFileSync(note, 'after\n')
-    utimesSync(note, 1_100_000_000, 1_100_000_000)
-    core.createNote('', 'Another')
-    core.rescanAll()
-    assert.deepEqual(page.all(EXTERNAL_CHANGE), [
-      { path: 'Open.md', mtimeMs: 1_100_000_000_000, size: 6 },
-    ])
-  }
-)
+test('a refresh tells the editor what it missed, even when the tree was read again in between', (t) => {
+  const root = tempDir(t)
+  const note = join(root, 'Open.md')
+  writeFileSync(note, 'before\n')
+  utimesSync(note, 1_000_000_000, 1_000_000_000)
+  const { core, page } = openUnwatched(t, root)
+  read(core, 'Open.md')
+  writeFileSync(note, 'after\n')
+  utimesSync(note, 1_100_000_000, 1_100_000_000)
+  core.createNote('', 'Another')
+  core.rescanAll()
+  assert.deepEqual(page.all(EXTERNAL_CHANGE), [
+    { path: 'Open.md', mtimeMs: 1_100_000_000_000, size: 6 },
+  ])
+})
 
 test('a linked folder is neither listed nor watched, and no command goes through it', async (t) => {
   const base = tempDir(t)

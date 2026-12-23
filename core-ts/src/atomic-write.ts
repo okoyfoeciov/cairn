@@ -21,14 +21,13 @@ import {
   lstatSync,
   openSync,
   renameSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 import { basename, dirname } from 'node:path'
 
 import type { WriteReceipt } from '../../src/ipc.d'
-import { isUnchanged, syncFolder } from './copy-file.ts'
+import { inFolder, isUnchanged } from './copy-file.ts'
 import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
 import { MAX_NOTE_BYTES, denormalise } from './note-frame.ts'
 import type { WriteArgs } from './note-frame.ts'
@@ -66,10 +65,13 @@ type Expected = 'absent' | 'present' | BigIntStats
 interface NoteSave {
   rel: string
   expected: Expected
-  /** Give the new file the old one's extended attributes. */
-  keepAttributes: boolean
+  attributes: Attributes
   selfWrites: SelfWrites
 }
+
+/** Of the file that is replaced. `lose`: no program can be started now that would
+ *  copy them. */
+type Attributes = 'none' | 'keep' | 'lose'
 
 /** Replace `abs`, or create it. No conflict check: this is for `state.json`.
  *  `priorMode` null means a new file. */
@@ -81,12 +83,14 @@ export function atomicWrite(
   return replaceFile(abs, bytes, priorMode, undefined)
 }
 
-/** Save a note. `body` is what the editor holds: no BOM, LF line endings. */
+/** Save a note. `body` is what the editor holds: no BOM, LF line endings.
+ *  `mayStartPrograms`: see `CoreHost`. Without it the note loses its attributes. */
 export function writeNote(
   abs: string,
   args: WriteArgs,
   body: Uint8Array,
-  selfWrites: SelfWrites
+  selfWrites: SelfWrites,
+  mayStartPrograms = true
 ): WriteReceipt {
   const { rel } = args
   const existing = lstatOrUndefined(abs)
@@ -112,7 +116,7 @@ export function writeNote(
     rel,
     expected:
       existing === undefined ? 'absent' : args.baseMtimeMs === null ? 'present' : existing,
-    keepAttributes: replaced !== undefined,
+    attributes: replaced === undefined ? 'none' : mayStartPrograms ? 'keep' : 'lose',
     selfWrites,
   })
   /* The same fingerprint again: a burst of saves keeps it from expiring. */
@@ -133,26 +137,28 @@ function replaceFile(
   const name = basename(abs)
   if (name === '') throw VaultError.invalidPath(abs, 'the path has no parent directory')
 
-  const { tmp, fd } = createTemp(dir, name)
-  let renamed = false
-  try {
-    const st = fillTemp(tmp, fd, bytes, priorMode, note?.keepAttributes ? abs : undefined)
-    runSeam('beforeRecheck', abs)
-    if (note !== undefined) {
-      recheck(abs, note)
-      /* Before the rename, because the event for it can arrive at once. After
-       * the recheck, so that a refused save leaves nothing behind. */
-      note.selfWrites.recordExisting(abs, st)
+  return inFolder(dir, (folder) => {
+    const { tmp, fd } = createTemp(dir, name)
+    let renamed = false
+    try {
+      const st = fillTemp(tmp, fd, bytes, priorMode, abs, note?.attributes ?? 'none')
+      runSeam('beforeRecheck', abs)
+      if (note !== undefined) {
+        recheck(abs, note)
+        /* Before the rename, because the event for it can arrive at once. After
+         * the recheck, so that a refused save leaves nothing behind. */
+        note.selfWrites.recordExisting(abs, st)
+      }
+      orIo(abs, () => renameSync(tmp, abs))
+      renamed = true
+      runSeam('afterRename', abs)
+      /* The save has landed, so nothing after it may call it a failure. */
+      quietly(() => folder.sync())
+      return st
+    } finally {
+      if (!renamed) folder.drop(basename(tmp))
     }
-    orIo(abs, () => renameSync(tmp, abs))
-    renamed = true
-    runSeam('afterRename', abs)
-    /* The save has landed, so nothing after it may call it a failure. */
-    quietly(() => syncFolder(dir))
-    return st
-  } finally {
-    if (!renamed) quietly(() => unlinkSync(tmp))
-  }
+  })
 }
 
 /** A new empty file that nobody else has: the open fails if the name is taken. */
@@ -174,15 +180,20 @@ function fillTemp(
   fd: number,
   bytes: Uint8Array,
   priorMode: number | null,
-  attributesFrom: string | undefined
+  old: string,
+  attributes: Attributes
 ): BigIntStats {
   return orIo(tmp, () => {
     let mode = priorMode ?? NEW_FILE_MODE
     try {
-      if (attributesFrom !== undefined) {
+      if (attributes === 'keep') {
         /* First, because on macOS this also copies the old text and time. */
-        if (!copyAttributes(attributesFrom, tmp, fd)) mode = withoutAclMask(mode)
+        if (!copyAttributes(old, tmp, fd)) mode = withoutAclMask(mode)
         ftruncateSync(fd, 0)
+      } else if (attributes === 'lose') {
+        tellLost('another disk does not answer')
+        /* On macOS an ACL is not part of the mode. */
+        if (process.platform !== 'darwin') mode = withoutAclMask(mode)
       }
       writeFileSync(fd, bytes)
       fdatasyncSync(fd)

@@ -31,7 +31,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import ts from 'typescript'
 
-import type { VaultInfo, WriteReceipt } from '../../src/ipc.d'
+import type { RenameResult, VaultInfo, WriteReceipt } from '../../src/ipc.d'
 import { seams as saveSeams } from '../src/atomic-write.ts'
 import * as client from '../src/client.ts'
 import { Core } from '../src/core.ts'
@@ -124,6 +124,8 @@ class Session {
         emit: (event, payload) => this.events.push({ event, payload }),
         trash: moveToOurTrash,
         setLoading: () => {},
+        probeDir: () => Promise.resolve('unknown'),
+        mayStartPrograms: () => true,
       },
       prefsPath
     )
@@ -366,7 +368,7 @@ test('killed at any moment, the note is whole and the next open cleans up', asyn
       `import { writeSync } from 'node:fs'
        import { seams } from ${src('atomic-write')}
        import { Core } from ${src('core')}
-       const core = new Core({ emit() {}, trash() {}, setLoading() {} }, null)
+       const core = new Core({ emit() {}, trash() {}, setLoading() {}, mayStartPrograms: () => true }, null)
        core.openVault(process.argv[2])
        const text = Buffer.from('NEW '.repeat(1024 * 1024))
        /* One round is sure to end between the new file and the rename. */
@@ -596,6 +598,30 @@ test('a delete during a save waits for it, and the note stays deleted', async (t
   assert.deepEqual(entries(f.root), ['A', 'Misc.md', 'Notes'])
 })
 
+/* How a title is typed while an autosave runs. */
+test('a rename during a save waits for it, and takes the newest text along', async (t) => {
+  const f = new Fixture(t)
+  const rounds = [0, 1, 2, 3, 4, 5]
+  for (const n of rounds) writeFileSync(f.abs(`n${n}.md`), 'before\n')
+  await client.openVault(f.root)
+  const body = Buffer.alloc(6 * 1024 * 1024, 'x')
+  let during = 0
+  for (const n of rounds) {
+    const [from, to] = [`n${n}.md`, `My title ${n}.md`]
+    const saved = client.writeNote(from, body, 0, await openedAt(from), false)
+    if (sawSaveAtWork(f.root, from, body.length)) during += 1
+    const renamed = client.renameEntry(from, `My title ${n}`)
+    const [, { path }] = (await Promise.all([saved, renamed])) as [WriteReceipt, RenameResult]
+    assert.equal(path, to)
+    assert.ok(!existsSync(f.abs(from)), `round ${n}: the save brought the old name back`)
+    assert.ok(readFileSync(f.abs(to)).equals(body), `round ${n}: not the newest text`)
+    assert.deepEqual(leftovers(f.root), [])
+    const now = await client.currentVault()
+    assert.equal(now.state === 'open' && now.info.lastNote, to)
+  }
+  assert.ok(during > 0, 'no rename was asked for during a save')
+})
+
 test('what goes to the trash is what the button said', async (t) => {
   const BEFORE = 'before\n'
   const AFTER = 'before\nedited\n'
@@ -631,9 +657,13 @@ test('what goes to the trash is what the button said', async (t) => {
   await t.test('Save and delete: the new text', (t) => {
     const f = new Fixture(t)
     const s = f.open()
-    s.save('Misc.md', AFTER, s.read('Misc.md').mtimeMs)
+    const { mtimeMs: base } = s.read('Misc.md')
+    assert.ok(s.save('Misc.md', AFTER, base).mtimeMs >= base)
+    const { ino } = statSync(f.abs('Misc.md'))
     s.core.deleteEntry('Misc.md', false)
-    assert.deepEqual(copiesOf(f, AFTER), [join(guardTrash(), 'files/Misc.md')])
+    const inTrash = join(guardTrash(), 'files/Misc.md')
+    assert.deepEqual(copiesOf(f, AFTER), [inTrash])
+    assert.equal(statSync(inTrash).ino, ino, 'it was copied, not moved')
     assert.deepEqual(copiesOf(f, BEFORE), [])
     assert.deepEqual(entries(f.root), ['A', 'Notes'])
   })
@@ -676,19 +706,15 @@ test('a refused trash keeps the note, and an accepted one holds it', async (t) =
   assert.equal(trashRequests, process.platform === 'darwin' ? 2 : 0)
 })
 
-test(
-  'a refused trash leaves nothing in the trash either',
-  { todo: 'an empty file with the name of the note stays in files/, without a record' },
-  async (t) => {
-    if (IS_ROOT) return t.skip('root can write anywhere')
-    const f = new Fixture(t)
-    const s = f.open()
-    await whileReadOnly(f.abs('Notes'), () =>
-      assertRefused('trashUnavailable', () => s.core.deleteEntry('Notes/Deep.md', false))
-    )
-    assert.deepEqual(filesUnder(guardTrash()), [])
-  }
-)
+test('a refused trash leaves nothing in the trash either', async (t) => {
+  if (IS_ROOT) return t.skip('root can write anywhere')
+  const f = new Fixture(t)
+  const s = f.open()
+  await whileReadOnly(f.abs('Notes'), () =>
+    assertRefused('trashUnavailable', () => s.core.deleteEntry('Notes/Deep.md', false))
+  )
+  assert.deepEqual(filesUnder(guardTrash()), [])
+})
 
 /* On macOS the core's thread sleeps until the main process has moved the note.
  * Everything around that is the same on Linux, so the child only has to believe

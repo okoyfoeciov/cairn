@@ -20,13 +20,19 @@ export function mtimeMs(st: BigIntStats): number {
   return Number(st.mtimeNs / 1_000_000n)
 }
 
-/** `undefined` when nothing is there. */
+/** `undefined` when nothing is there, or when the disk cannot say. */
 export function lstatOrUndefined(abs: string): BigIntStats | undefined {
   try {
     return lstatSync(abs, { bigint: true })
   } catch {
     return undefined
   }
+}
+
+/** `undefined` only when nothing is there. For a name that is about to be used: a
+ *  rename replaces what has it, so a disk that cannot say is an error. */
+export function lstatIfAny(abs: string): BigIntStats | undefined {
+  return lstatSync(abs, { bigint: true, throwIfNoEntry: false })
 }
 
 interface Fingerprint {
@@ -94,11 +100,6 @@ export class SelfWrites {
       (e) => e.abs !== abs || (e.left === undefined) === (now === undefined)
     )
     return this.#entries.some((e) => e.abs === abs && equal(e.left, now))
-  }
-
-  /** `matches`, with a fresh look at the disk. */
-  matchesOnDisk(abs: string): boolean {
-    return this.matches(abs, lstatOrUndefined(abs))
   }
 }
 

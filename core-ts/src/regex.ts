@@ -59,6 +59,10 @@ const MAX_COUNT = 0xffff_ffff
 /** All the classes of a pattern together, as JavaScript, in characters. V8 needs
  *  a while for a large one, and nothing can stop it in the middle. */
 const MAX_CLASS_SOURCE = 1 << 15
+/** Properties and negations in one class: V8's memory grows with the square of
+ *  their number, and with these it is about 30 MB. */
+const MAX_LARGE_SETS = 1 << 8
+const LARGE_SET = /\\p\{|\[\^/g
 
 interface Flags {
   /** Ignore case. */
@@ -574,6 +578,7 @@ class Parser {
   /** Without `u`, case has been ignored already where the class was written. */
   #set({ src, lineFeed }: Members): Part {
     this.#countSource(src)
+    if ((src.match(LARGE_SET)?.length ?? 0) > MAX_LARGE_SETS) throw tooBig()
     const set = { src, ignoreCase: this.#flags.u && this.#flags.i }
     return { ...EMPTY, node: { kind: 'set', set }, empty: false, lineFeed }
   }

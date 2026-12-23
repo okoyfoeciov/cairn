@@ -21,6 +21,7 @@ import {
   mtimeMs,
   mtimeNs,
 } from '../src/self-writes.ts'
+import { matchesOnDisk } from './matches-on-disk.ts'
 
 /** Only the two fields a fingerprint is made of. */
 const stat = (ns: bigint, size: bigint): BigIntStats => ({ mtimeNs: ns, size }) as BigIntStats
@@ -155,13 +156,13 @@ test('an expired fingerprint still matches while the file is unchanged', () => {
     const otherStat = lstatSync(other, { bigint: true })
 
     c.now += SELF_WRITE_TTL_MS * 12
-    assert.ok(s.matchesOnDisk(note), 'matching must not read the deadline')
+    assert.ok(matchesOnDisk(s, note), 'matching must not read the deadline')
 
     s.recordExisting(other, otherStat)
-    assert.ok(s.matchesOnDisk(note), 'gc dropped a fingerprint still on disk')
+    assert.ok(matchesOnDisk(s, note), 'gc dropped a fingerprint still on disk')
 
     writeFileSync(note, 'somebody else\n')
-    assert.ok(!s.matchesOnDisk(note), 'an external edit was swallowed')
+    assert.ok(!matchesOnDisk(s, note), 'an external edit was swallowed')
     s.recordExisting(other, otherStat)
     assert.equal(s.size, 1, 'a dead, expired entry survived gc')
   } finally {
@@ -178,11 +179,11 @@ test('an expired delete is kept only while the path is still gone', () => {
     s.recordRemoved(gone)
     c.now += SELF_WRITE_TTL_MS + 1
     s.recordRemoved(join(root, 'x.md'))
-    assert.ok(s.matchesOnDisk(gone))
+    assert.ok(matchesOnDisk(s, gone))
     writeFileSync(gone, 'back\n')
     s.recordRemoved(join(root, 'x.md'))
     assert.equal(s.size, 1)
-    assert.ok(!s.matchesOnDisk(gone))
+    assert.ok(!matchesOnDisk(s, gone))
   } finally {
     rmSync(root, { recursive: true })
   }

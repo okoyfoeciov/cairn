@@ -1,6 +1,7 @@
 /* What crosses between the main process (`client.ts`) and the core's thread
  * (`worker.ts`). */
 
+import type { DirProbe } from './disk-probe.ts'
 import type { VaultErrorWire } from './error.ts'
 
 export interface Call {
@@ -29,7 +30,21 @@ export interface TrashRequest {
   request: number
 }
 
-export type FromCore = Reply | CoreEvent | TrashRequest
+/** Is this a folder? Only the main process can ask that of a disk that may be
+ *  dead; see `disk-probe.ts`. */
+export interface ProbeRequest {
+  probe: string
+  request: number
+}
+
+export type FromCore = Reply | CoreEvent | TrashRequest | ProbeRequest
+
+export interface ProbeReply {
+  request: number
+  found: DirProbe
+}
+
+export type ToCore = Call | ProbeReply
 
 export interface TrashReply {
   request: number
@@ -39,6 +54,8 @@ export interface TrashReply {
 
 export interface CoreInit {
   prefsPath: string | null
+  /** The number of the last vault or tree that the page was told about. */
+  epoch: number
   /** Int32Array indices below. */
   shared: SharedArrayBuffer
   trashPort: import('node:worker_threads').MessagePort
@@ -50,7 +67,11 @@ export const LOADING = 0
 export const TRASH_SIGNAL = 1
 /** The id of the call that the core's thread is busy with, or 0. */
 export const AT_WORK = 2
-export const SHARED_BYTES = 12
+/** 1 while a thread that was given up still waits for its disk. */
+export const NO_PROGRAMS = 3
+/** What Linux calls the core's thread; 0 on macOS. */
+export const OS_THREAD = 4
+export const SHARED_BYTES = 20
 
 /** The file of a sibling thread: TypeScript source under `node`, a bundle in the
  *  app. */

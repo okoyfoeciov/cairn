@@ -117,8 +117,10 @@ function searchedLength(bytes: Buffer, unmarked: boolean): { end: number; tooLon
 /* ── matching ─────────────────────────────────────────────────────────────── */
 
 export interface NoteMatches {
-  /** Lines with more of the query's words first, then in the note's order. */
-  snippets: Snippet[]
+  /** Lines with more of the query's words first, then in the note's order. Most of
+   *  the work, so only for a result that is shown, and before another note is
+   *  loaded. */
+  snippets: () => Snippet[]
   matchCount: number
   /** There may be more matching lines than `matchCount`. */
   more: boolean
@@ -153,7 +155,11 @@ export function searchNote(
     matchCount += 1
 
     let mask = 0
-    for (const [i, word] of words.entries()) if (word.isOn(bytes, line)) mask |= 1 << i
+    for (const [i, word] of words.entries()) {
+      /* With enough lines, only a word that was not seen yet matters. */
+      const isKnown = lines.length >= MAX_SNIPPETS_PER_FILE && (seen & (1 << i)) !== 0
+      if (!isKnown && word.isOn(bytes, line)) mask |= 1 << i
+    }
     seen |= mask
     if (lines.length < MAX_SNIPPETS_PER_FILE) {
       const { start } = line
@@ -168,12 +174,12 @@ export function searchNote(
     enough = lines.length >= MAX_SNIPPETS_PER_FILE && seen === allWords
   }
   if (tooLong && !enough) return undefined
-  const snippets = lines
-    .sort((a, b) => b.words - a.words || a.number - b.number)
-    .slice(0, maxSnippets)
-    .map((line) => makeSnippet(textOf(bytes, line), line.number, any))
   return {
-    snippets,
+    snippets: () =>
+      lines
+        .sort((a, b) => b.words - a.words || a.number - b.number)
+        .slice(0, maxSnippets)
+        .map((line) => makeSnippet(textOf(bytes, line), line.number, any)),
     matchCount,
     more: lines.length >= MAX_SNIPPETS_PER_FILE,
     complete: seen === allWords,
