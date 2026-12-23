@@ -211,18 +211,11 @@ export class SearchModel {
   /** Start a new query on `gen`.  Everything derived from the previous query is
    *  dropped here, including the collapse map (§8.8). */
   begin(query: string, gen: number, now: number): void {
+    this.clear()
     this.query = query
     this.gen = gen
     this.inFlight = true
     this.startedAt = now
-    this.files = []
-    this.groups = []
-    this.ordered = null
-    this.complete = null
-    this.error = null
-    this.collapsed.clear()
-    this.expanded.clear()
-    this.byId.clear()
   }
 
   /** Clear to the "no query" state.  Used by the empty input, by the §4.3 vault
@@ -495,9 +488,8 @@ export class SearchPanel {
 
   /** `--cx0` and `--chev-w`, read ONCE at mount from the document element and
    *  never restated (§4.5 — the panel consumes the tree's tokens by name).
-   *  Cached rather than read per click: the chevron's box is `::before`, so it
-   *  has no node to hit-test against, and a `getComputedStyle` inside a click
-   *  handler is exactly the kind of main-thread work §5.12.6 made expensive. */
+   *  They bound the area that toggles a group.  Cached, so that a click reads
+   *  no style (§5.12.6). */
   private readonly chev: { x0: number; w: number }
 
   constructor(host: HTMLElement, deps: SearchDeps, now: () => number = () => Date.now()) {
@@ -883,7 +875,7 @@ export class SearchPanel {
   private onListClick(e: Event): void {
     const target = e.target
     if (!(target instanceof Element)) return
-    const chevron = target.closest<HTMLElement>('.sr-file--group')
+    const groupHeader = target.closest<HTMLElement>('.sr-file--group')
     const snip = target.closest<HTMLElement>('.sr-snip')
     const file = target.closest<HTMLElement>('.sr-file')
     const el = snip ?? file
@@ -894,11 +886,11 @@ export class SearchPanel {
     this.paintCursor()
     const row = this.rows[idx]
     if (!row) return
-    // A click in the chevron's 16px box toggles; anywhere else on a group header
-    // opens.  The chevron box is `::before`, so it has no node of its own — its
-    // extent is `--cx0`..`--cx0 + --chev-w`, consumed by name, never restated.
-    if (chevron && el === chevron && this.inChevron(e, chevron)) {
-      const rel = chevron.dataset['rel']
+    // A click in the chevron's box toggles; anywhere else on a group header
+    // opens.  The chevron is an inline svg; the box is measured, from `--cx0` to
+    // `--cx0 + --chev-w` (see `chev`), not matched to a node.
+    if (groupHeader && el === groupHeader && this.inChevron(e, groupHeader)) {
+      const rel = groupHeader.dataset['rel']
       if (rel !== undefined) void this.toggleGroup(rel)
       return
     }
@@ -1159,11 +1151,8 @@ export class SearchPanel {
     row.setAttribute('role', 'option')
     row.title = g.rel
     if (isGroup) {
-      // §0.50 E98: the tree's chevron is an INLINE `<svg>`, and this panel
-      // borrows it (`icons.ts`'s `chevron()`) rather than a CSS image, so the
-      // two sidebar views draw the same mark by construction (§4.5). A
-      // `::before` masked with the deleted `--chev` token painted a solid
-      // block here.
+      // §0.50 E98: the tree's own inline `<svg>` (`icons.ts`'s `chevron()`), so
+      // the two sidebar views draw the same mark by construction (§4.5).
       row.append(chevron(this.doc))
       // `float: right`, so the badge must precede the text in source order.
       const badge = this.doc.createElement('span')
