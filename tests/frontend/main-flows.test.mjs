@@ -1137,6 +1137,26 @@ test('a vault switch while a delete runs ends the sequence and leaves the new va
   }
 })
 
+test('a vault switch while the tree is read again after a delete ends the sequence too', async () => {
+  for (const switched of [true, false]) {
+    let held = null
+    const { calls, st } = await deletingOpenNote({
+      'tree:getSelection': () => [{ path: 'X.md', isDir: false }, { path: 'Y.md', isDir: false }],
+      './ipc:treeSnapshot': () => (held === null ? Promise.resolve('tree') : new Promise((r) => { held.push(r) })),
+    })
+    held = []
+    st.land(null)
+    await drain()
+    assert.equal(held.length, 1, 'fixture: the refresh after the delete never started')
+    if (switched) await st.switchTo({})
+    calls.clear()
+    held[0]('tree')
+    await drain()
+    assert.equal(calls.countOf('openModal'), switched ? 0 : 1,
+      switched ? 'Y.md of the new vault was asked about' : 'the control: with no switch Y.md is next')
+  }
+})
+
 test('a note opened while the previewed file is being deleted keeps the tab', async () => {
   let land
   const { calls, got, preview, tabs } = await bootWithNote({
