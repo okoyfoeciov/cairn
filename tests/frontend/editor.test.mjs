@@ -5,38 +5,19 @@
 // rename validation shared with the tree's editor), §5.11 (the harness seam),
 // §7.4 (the empty state), §9.2/§9.6, §6.4 (this file's row).
 //
-// ===========================================================================
-// WHY THIS FILE SHIMS `EditorView`, AND ONLY `EditorView`
-// ===========================================================================
-// `src/editor.ts` constructs a real `EditorView`, which needs layout, `Range`,
-// `MutationObserver` and `getComputedStyle`.  `_minidom.mjs` has none of those
-// and jsdom is not in the dependency set — CONTRACT §6.3 pins esbuild and
-// typescript and nothing else — so a real view cannot be mounted here.
-//
-// So the subject is bundled with ONE module substituted: an esbuild plugin
-// rewrites `@codemirror/view` to a shim that re-exports the REAL module and
-// overrides only the `EditorView` CLASS.  Every static on it — the
-// `updateListener`, `atomicRanges`, `decorations`, `contentAttributes` and
-// `darkTheme` facets — is copied off the real class rather than named one by
-// one, so `EXTENSIONS` is the shipped extension set and a real `EditorState`
-// resolves it for real.
-//
-// What that buys: the state machine under test is the SHIPPED code — the real
-// two timers, the real `docGen` guard, the real serialising promise chain, the
-// real `EditorState`/`ChangeSet`/rope.  What it gives up: everything needing
-// pixels (the marker reveal's layout, the title widget's DOM, scrollIntoView).
-// Those belong to livepreview.test.mjs and to the geometry probe, not here.
+// The subject is the SHIPPED `src/editor.ts` with one class substituted:
+// `_editor-shim.mjs` says which, and what that can and cannot prove.
 //
 // The view is reached through §5.11's OWN seam — `window.__PIXELTEST__` makes
 // `mountEditor` publish `window.__CM_VIEW__` — so this file adds no test-only
 // door to the shipped module.
-// ===========================================================================
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { ROOT, buildBundle } from './_bundle.mjs'
+import { viewShim } from './_editor-shim.mjs'
 
 const IDLE_MS = 800    // §7.2
 const MAX_MS = 5000    // §7.2
@@ -47,67 +28,7 @@ const MAX_MS = 5000    // §7.2
  * 0.  Build the subject.
  * ======================================================================= */
 
-const VIEW_SHIM = `
-  export * from '@codemirror/view__real'
-  import { EditorView as RealEditorView } from '@codemirror/view__real'
-
-  export class EditorView {
-    constructor(config) {
-      this.state = config.state
-      this.dom = { classList: { add() {}, remove() {} } }
-      this.contentDOM = this.dom
-      this.scrollDOM = { scrollTop: 0, addEventListener() {} }
-      this.hasFocus = false
-    }
-    setState(state) { this.state = state }
-    dispatch(...specs) {
-      const startState = this.state
-      const tr = startState.update(...(specs.length ? specs : [{}]))
-      this.state = tr.state
-      const update = {
-        view: this,
-        state: tr.state,
-        startState,
-        transactions: [tr],
-        docChanged: tr.docChanged,
-        selectionSet: tr.selection != null,
-        viewportChanged: false,
-      }
-      for (const fn of tr.state.facet(RealEditorView.updateListener)) fn(update)
-    }
-    focus() { this.hasFocus = true }
-    plugin() { return null }
-    get visibleRanges() { return [{ from: 0, to: this.state.doc.length }] }
-  }
-
-  // The statics ARE the facets EXTENSIONS is built from.  Copy them all, rather
-  // than naming five and silently losing the sixth when the set grows.
-  for (const k of Object.getOwnPropertyNames(RealEditorView)) {
-    if (k === 'prototype' || k === 'name' || k === 'length') continue
-    Object.defineProperty(EditorView, k, Object.getOwnPropertyDescriptor(RealEditorView, k))
-  }
-`
-
 before(async () => {
-  const shimPlugin = {
-    name: 'view-shim',
-    setup(build) {
-      build.onResolve({ filter: /^@codemirror\/view$/ }, () => ({
-        path: '@codemirror/view',
-        namespace: 'view-shim',
-      }))
-      build.onLoad({ filter: /.*/, namespace: 'view-shim' }, () => ({
-        contents: VIEW_SHIM,
-        loader: 'ts',
-        resolveDir: ROOT,
-      }))
-      // The real module, resolved on the file system so the shim can re-export it.
-      build.onResolve({ filter: /^@codemirror\/view__real$/ }, () => ({
-        path: join(ROOT, 'node_modules', '@codemirror', 'view', 'dist', 'index.js'),
-      }))
-    },
-  }
-
   /* Plus ONE re-export from the same bundle: §7.1's Tab bindings are reached
      through CM6's own public `runScopeHandlers`, which resolves a key event
      against the `keymap` FACET. A facet is identified by object identity, so
@@ -120,7 +41,7 @@ before(async () => {
   const bundle = await buildBundle(`
     export * from './src/editor.ts'
     export { runScopeHandlers } from '@codemirror/view'
-  `, { plugins: [shimPlugin] })
+  `, { plugins: [viewShim] })
 
   // `mountEditor` touches `window` and `document` and nothing further into either.
   const listeners = new Map()

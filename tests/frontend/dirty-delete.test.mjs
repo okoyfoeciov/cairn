@@ -31,13 +31,10 @@
 //   4. Escape ON THE GUARD'S PROMPT is Cancel — asserted through the guard, not
 //      through the primitive, because what matters is the DeleteGuard value.
 //
-// TWO SUBSTITUTIONS, AND ONLY TWO: `EditorView` (the shim `editor.test.mjs`
-// uses, for the same reason — a real view needs layout, `Range`,
-// `MutationObserver` and `getComputedStyle`, `_minidom.mjs` has none of them,
-// and jsdom is not in the dependency set, §6.3), and the IPC transport, which
-// `configureEditor()` already takes as an injection.  The modal is the REAL
-// one: every answer below is a click dispatched on the actual `<button>`
-// `openModal()` rendered.
+// TWO SUBSTITUTIONS, AND ONLY TWO: `EditorView` (`_editor-shim.mjs`, which says
+// why), and the IPC transport, which `configureEditor()` already takes as an
+// injection.  The modal is the REAL one: every answer below is a click
+// dispatched on the actual `<button>` `openModal()` rendered.
 //
 // WHAT IT CANNOT PROVE, stated rather than implied: nothing about a rendered
 // pixel — the minidom has no layout.  That is the geometry probe's (G9).  And
@@ -46,8 +43,8 @@
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
-import { ROOT, importBundle } from './_bundle.mjs'
+import { importBundle } from './_bundle.mjs'
+import { installSafariNavigator, viewShim } from './_editor-shim.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
 
 /** @type {any} */ let M   // src/modal.ts
@@ -100,77 +97,11 @@ function installDom() {
     addEventListener: (t, f) => winListeners.set(t, f),
     fire: (t) => winListeners.get(t)?.(),
   }
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: {
-      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 ' +
-        '(KHTML, like Gecko) Version/17.0 Safari/605.1.15',
-      vendor: 'Apple Computer, Inc.',
-      platform: 'MacIntel',
-      maxTouchPoints: 0,
-    },
-  })
+  installSafariNavigator()
 }
-
-/* The `EditorView` shim — `editor.test.mjs`'s, unchanged.  Kept as its own copy
- * rather than imported, because that file is a `*.test.mjs` and importing it
- * would run its 60 tests a second time. */
-const VIEW_SHIM = `
-  export * from '@codemirror/view__real'
-  import { EditorView as RealEditorView } from '@codemirror/view__real'
-
-  export class EditorView {
-    constructor(config) {
-      this.state = config.state
-      this.dom = { classList: { add() {}, remove() {} } }
-      this.contentDOM = this.dom
-      this.scrollDOM = { scrollTop: 0, addEventListener() {} }
-      this.hasFocus = false
-    }
-    setState(state) { this.state = state }
-    dispatch(...specs) {
-      const startState = this.state
-      const tr = startState.update(...(specs.length ? specs : [{}]))
-      this.state = tr.state
-      const update = {
-        view: this,
-        state: tr.state,
-        startState,
-        transactions: [tr],
-        docChanged: tr.docChanged,
-        selectionSet: tr.selection != null,
-        viewportChanged: false,
-      }
-      for (const fn of tr.state.facet(RealEditorView.updateListener)) fn(update)
-    }
-    focus() { this.hasFocus = true }
-    plugin() { return null }
-    get visibleRanges() { return [{ from: 0, to: this.state.doc.length }] }
-  }
-
-  for (const k of Object.getOwnPropertyNames(RealEditorView)) {
-    if (k === 'prototype' || k === 'name' || k === 'length') continue
-    Object.defineProperty(EditorView, k, Object.getOwnPropertyDescriptor(RealEditorView, k))
-  }
-`
 
 before(async () => {
   installDom()
-  const shimPlugin = {
-    name: 'view-shim',
-    setup(build) {
-      build.onResolve({ filter: /^@codemirror\/view$/ }, () => ({
-        path: '@codemirror/view', namespace: 'view-shim',
-      }))
-      build.onLoad({ filter: /.*/, namespace: 'view-shim' }, () => ({
-        contents: VIEW_SHIM, loader: 'ts', resolveDir: ROOT,
-      }))
-      build.onResolve({ filter: /^@codemirror\/view__real$/ }, () => ({
-        path: join(ROOT, 'node_modules', '@codemirror', 'view', 'dist', 'index.js'),
-      }))
-    },
-  }
-
   // ONE bundle holding BOTH modules, so `editor.ts`'s `import { openModal }
   // from './modal'` binds to the same module instance this file drives.  Two
   // bundles would give the guard a different `openSpec` than the one the
@@ -179,7 +110,7 @@ before(async () => {
   const mod = await importBundle(`
     export * as ED from './src/editor.ts'
     export * as M from './src/modal.ts'
-  `, { plugins: [shimPlugin] })
+  `, { plugins: [viewShim] })
   ED = mod.ED
   M = mod.M
 })

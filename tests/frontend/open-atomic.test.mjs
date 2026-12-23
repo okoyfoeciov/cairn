@@ -16,48 +16,9 @@ import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { ROOT, buildBundle } from './_bundle.mjs'
+import { installSafariNavigator, viewShim } from './_editor-shim.mjs'
 
 /** @type {any} */ let ED
-
-const VIEW_SHIM = `
-  export * from '@codemirror/view__real'
-  import { EditorView as RealEditorView } from '@codemirror/view__real'
-
-  export class EditorView {
-    constructor(config) {
-      this.state = config.state
-      this.dom = { classList: { add() {}, remove() {} } }
-      this.contentDOM = this.dom
-      this.scrollDOM = { scrollTop: 0, addEventListener() {} }
-      this.hasFocus = false
-    }
-    setState(state) { this.state = state }
-    dispatch(...specs) {
-      const startState = this.state
-      const tr = startState.update(...(specs.length ? specs : [{}]))
-      this.state = tr.state
-      const update = {
-        view: this,
-        state: tr.state,
-        startState,
-        transactions: [tr],
-        docChanged: tr.docChanged,
-        selectionSet: tr.selection != null,
-        viewportChanged: false,
-      }
-      for (const fn of tr.state.facet(RealEditorView.updateListener)) fn(update)
-      return update
-    }
-    focus() { this.hasFocus = true }
-    plugin() { return null }
-    get visibleRanges() { return [{ from: 0, to: this.state.doc.length }] }
-  }
-
-  for (const k of Object.getOwnPropertyNames(RealEditorView)) {
-    if (k === 'prototype' || k === 'name' || k === 'length') continue
-    Object.defineProperty(EditorView, k, Object.getOwnPropertyDescriptor(RealEditorView, k))
-  }
-`
 
 /* The throwing field: identical to the real `totp` extension for every doc
  * except one holding the sentinel, where its `create` throws. Non-sentinel
@@ -79,21 +40,9 @@ const TOTP_SHIM = `
 `
 
 before(async () => {
-  const shimPlugin = {
-    name: 'open-atomic-shims',
+  const totpShim = {
+    name: 'totp-shim',
     setup(build) {
-      build.onResolve({ filter: /^@codemirror\/view$/ }, () => ({
-        path: '@codemirror/view',
-        namespace: 'view-shim',
-      }))
-      build.onLoad({ filter: /.*/, namespace: 'view-shim' }, () => ({
-        contents: VIEW_SHIM,
-        loader: 'ts',
-        resolveDir: ROOT,
-      }))
-      build.onResolve({ filter: /^@codemirror\/view__real$/ }, () => ({
-        path: join(ROOT, 'node_modules', '@codemirror', 'view', 'dist', 'index.js'),
-      }))
       build.onResolve({ filter: /(^|\/)\.\/totp$|src\/totp(\.ts)?$/ }, (args) => {
         if (args.path === 'totp__real') return null
         return { path: args.path, namespace: 'totp-shim' }
@@ -109,19 +58,9 @@ before(async () => {
     },
   }
 
-  const bundle = await buildBundle("export * from './src/editor.ts'", { plugins: [shimPlugin] })
+  const bundle = await buildBundle("export * from './src/editor.ts'", { plugins: [viewShim, totpShim] })
 
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: {
-      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 ' +
-        '(KHTML, like Gecko) Version/17.0 Safari/605.1.15',
-      vendor: 'Apple Computer, Inc.',
-      platform: 'MacIntel',
-      maxTouchPoints: 0,
-    },
-  })
-
+  installSafariNavigator()
   const listeners = new Map()
   globalThis.window = {
     __PIXELTEST__: true,

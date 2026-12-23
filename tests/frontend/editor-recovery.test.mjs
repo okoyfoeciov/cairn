@@ -14,13 +14,13 @@
 //   - the dirty-delete guard, refused because another dialog is up, keeps the
 //     buffer and does not proceed.
 //
-// `EditorView` is shimmed exactly as editor.test.mjs shims it, for the reason
-// that file gives: a real view needs layout the node runner does not have.
+// `EditorView` is `_editor-shim.mjs`'s: a real view needs layout the node
+// runner does not have.
 
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
-import { ROOT, buildBundle } from './_bundle.mjs'
+import { buildBundle } from './_bundle.mjs'
+import { installSafariNavigator, viewShim } from './_editor-shim.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
 
 const IDLE_MS = 800
@@ -47,63 +47,12 @@ function makeDocument() {
   return doc
 }
 
-const VIEW_SHIM = `
-  export * from '@codemirror/view__real'
-  import { EditorView as RealEditorView } from '@codemirror/view__real'
-  export class EditorView {
-    constructor(config) {
-      this.state = config.state
-      this.dom = { classList: { add() {}, remove() {} } }
-      this.contentDOM = this.dom
-      this.scrollDOM = { scrollTop: 0, addEventListener() {} }
-      this.hasFocus = false
-    }
-    setState(state) { this.state = state }
-    dispatch(...specs) {
-      const startState = this.state
-      const tr = startState.update(...(specs.length ? specs : [{}]))
-      this.state = tr.state
-      const update = {
-        view: this, state: tr.state, startState, transactions: [tr],
-        docChanged: tr.docChanged, selectionSet: tr.selection != null, viewportChanged: false,
-      }
-      for (const fn of tr.state.facet(RealEditorView.updateListener)) fn(update)
-    }
-    focus() { this.hasFocus = true }
-    plugin() { return null }
-    get visibleRanges() { return [{ from: 0, to: this.state.doc.length }] }
-  }
-  for (const k of Object.getOwnPropertyNames(RealEditorView)) {
-    if (k === 'prototype' || k === 'name' || k === 'length') continue
-    Object.defineProperty(EditorView, k, Object.getOwnPropertyDescriptor(RealEditorView, k))
-  }
-`
-
 before(async () => {
-  const shimPlugin = {
-    name: 'view-shim',
-    setup(build) {
-      build.onResolve({ filter: /^@codemirror\/view$/ }, () => ({ path: '@codemirror/view', namespace: 'view-shim' }))
-      build.onLoad({ filter: /.*/, namespace: 'view-shim' }, () => ({
-        contents: VIEW_SHIM, loader: 'ts', resolveDir: ROOT,
-      }))
-      build.onResolve({ filter: /^@codemirror\/view__real$/ }, () => ({
-        path: join(ROOT, 'node_modules', '@codemirror', 'view', 'dist', 'index.js'),
-      }))
-    },
-  }
   const bundle = await buildBundle(`
     export * from './src/modal.ts'
     export * as ED from './src/editor.ts'
-  `, { plugins: [shimPlugin] })
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: {
-      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 ' +
-        '(KHTML, like Gecko) Version/17.0 Safari/605.1.15',
-      vendor: 'Apple Computer, Inc.', platform: 'MacIntel', maxTouchPoints: 0,
-    },
-  })
+  `, { plugins: [viewShim] })
+  installSafariNavigator()
   globalThis.window = { __PIXELTEST__: true, addEventListener() {} }
   globalThis.document = makeDocument()
   M = await import(bundle)
