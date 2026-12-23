@@ -18,7 +18,7 @@ function save(next: Record<string, EpubBookmark>): void {
   patchUi({ bookmarks: next })
 }
 
-/** Start from another vault's positions, or from none.  Saves nothing. */
+/** Start from another vault's positions.  Saves nothing. */
 export function loadBookmarks(map: Record<string, EpubBookmark>): void {
   bookmarks = { ...map }
 }

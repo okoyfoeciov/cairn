@@ -116,6 +116,7 @@ import {
   lostRoot,
   reportError,
   sameVault,
+  switchFailed,
   vaultApplied,
   vaultInfo,
   vaultLost,
@@ -283,9 +284,8 @@ async function releaseVault(reason: string): Promise<void> {
   // Steps 3-5 queued patches of their own (`showEmpty`'s `{ lastNote: null }`
   // above all); they belong to the closing vault, which step 2 already wrote.
   discardPendingUi()
-  // Not before the last abort above: a vault that stays open saves the whole map
-  // with its next position, and an empty one would wipe the other books'.
-  loadBookmarks({})
+  // The bookmarks stay until the next vault brings its own: if none opens, this
+  // one goes on, and its next save sends the whole map.
   vaultReleased()
   // Last: `showEmpty` above has just made it `null` once more.
   noteTab.seedLastNote(undefined)
@@ -719,7 +719,7 @@ function boot(): void {
 
   bar = createVaultBar({
     pickVault,
-    openVault,
+    openVault: (path) => openVault(path).catch((err: unknown) => { switchFailed(); throw err }),
     recentVaults,
     // §1.3 command 21 (§0.30 E70).  Straight through: the popover's `Close` is
     // the only caller and the core owns the refusal for the open vault.

@@ -43,7 +43,7 @@ import { isBookPath, isNotePath, isUnderPath, rebasePath } from './inline-edit'
 import type { MemoirView } from './memoir'
 import type { PreviewView } from './preview'
 import type { ReaderView } from './reader'
-import { isLost, reportError, stillIn, vaultRoot } from './session'
+import { isLost, isSwitching, reportError, stillIn, vaultRoot } from './session'
 import { flushUi, patchUi } from './state'
 import type { TabId, TabStrip } from './tabstrip'
 import { MEMOIR_PATH, type TreeController } from './tree'
@@ -242,9 +242,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
    *  inside Memoir every route here (tree click, search hit, link, restore) steps
    *  the page aside first, not a click on the note tab alone. */
   async function openNoteAt(path: string): Promise<boolean> {
-    // The tree of a released vault stays up until the next one has its own: a
-    // click there names nothing that is open.
-    if (isLost() || vaultRoot() === null) return false
+    if (isLost() || isSwitching()) return false
     if (path === MEMOIR_PATH) return openMemoir()
     if (isBookPath(path)) return openBookAt(path)
     // E112: the one gate in front of the editor.  A path that is not a note

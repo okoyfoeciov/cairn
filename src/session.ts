@@ -3,7 +3,7 @@
  * Owner: 01.  Spec: CONTRACT.md §4.3, §7.3 case 8.
  *
  * Which vault is open, and whether it is lost.  Everything here is a cache of
- * what the core owns.  Only `main.ts` calls the three writers; no other module
+ * what the core owns.  Only `main.ts` calls the four writers; no other module
  * keeps a copy of the root.
  */
 
@@ -14,10 +14,17 @@ let vault: VaultInfo | null = null
 /** §7.3 case 8.  Non-null while `nc://vault-lost` is outstanding: the tree is
  *  frozen, the buffer is read-only, and no mutation may be attempted. */
 let lost: string | null = null
+/** From the release of a vault until the next one is applied, or fails to open.
+ *  The old tree is still on screen, and a path in it must not open in the next
+ *  vault. */
+let switching = false
+/** Before and after a release that follows a failed switch, the root is `null`. */
+let releases = 0
 
 export const vaultInfo = (): VaultInfo | null => vault
 export const vaultRoot = (): string | null => vault?.root ?? null
 export const isLost = (): boolean => lost !== null
+export const isSwitching = (): boolean => switching
 /** The root of the vault that is lost.  It outlives `vaultReleased()`: only the
  *  next vault that opens ends the loss. */
 export const lostRoot = (): string | null => lost
@@ -25,6 +32,7 @@ export const lostRoot = (): string | null => lost
 export function vaultApplied(info: VaultInfo): void {
   vault = info
   lost = null
+  switching = false
 }
 
 export function vaultLost(root: string): void {
@@ -33,13 +41,22 @@ export function vaultLost(root: string): void {
 
 export function vaultReleased(): void {
   vault = null
+  switching = true
+  ++releases
+}
+
+/** The next vault did not open.  The core may well still have the one before it,
+ *  so its tree, which is still up, goes on opening documents. */
+export function switchFailed(): void {
+  switching = false
 }
 
 /** Take this before an `await` and ask it after: is the same vault still open?
  *  A vault that is merely LOST is the same vault; it still shows its tree. */
 export function sameVault(): () => boolean {
   const root = vaultRoot()
-  return () => vaultRoot() === root
+  const seen = releases
+  return () => vaultRoot() === root && releases === seen
 }
 
 /** `sameVault`, and not lost either: may a path from before the `await` still

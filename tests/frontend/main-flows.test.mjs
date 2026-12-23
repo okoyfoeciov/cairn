@@ -1493,11 +1493,12 @@ test('releaseVault: the note, the journal, the reading position, then state.json
 /** Vault A with every surface of the pane held by `st`.  Each drops a read that was
  *  cancelled or reset under it, as the real ones do; a read lands when the test
  *  calls the function it left in `reads`. */
-async function bootDocuments() {
+async function bootDocuments(extra = {}) {
   const st = { note: null, book: null, file: null, journal: false }
   const reads = []
   const read = () => new Promise((r) => { reads.push(r) })
-  let release
+  let bar
+  let row = null
   let progress
   let wait = null
   let flush = null
@@ -1522,7 +1523,9 @@ async function bootDocuments() {
   const surface = (impl) => new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : impl[p] ?? (() => undefined)) })
   const [note, book, file] = ['note', 'book', 'file'].map(slot)
   const booted = await bootPreview({
-    './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return surface({}) },
+    './vaultbar:createVaultBar': (a) => { bar = a[0]; return surface({}) },
+    './ipc:openVault': () => Promise.reject({ kind: 'notFound' }),
+    'tree:setActivePath': (a) => { row = a[0] },
     './reader:mountReader': (a) => { progress = a[1].onProgress; return surface(book) },
     './memoir:mountMemoir': () => surface({
       visible: () => st.journal, show: () => { st.journal = true }, hide: () => { st.journal = false },
@@ -1538,11 +1541,18 @@ async function bootDocuments() {
     },
     './editor:flushNow': () => flush ?? Promise.resolve(),
     './state:flushUi': () => wait ?? Promise.resolve(),
+    ...extra,
   }, { preview: surface(file) })
   await booted.apply(vaultInfo({ root: '/tmp/A' }))
   return {
     ...booted, st, reads,
-    release: () => release('switch'),
+    release: () => bar.releaseVault('switch'),
+    failSwitch: async () => { await bar.releaseVault('switch'); await assert.rejects(bar.openVault('/tmp/gone')) },
+    /** As the real tree does it: the row is the active one before its note opens. */
+    clickRow: async (path) => { row = path; booted.got.treeHost.openNote(path); await drain() },
+    readAll: async () => { reads.splice(0).forEach((r) => r()); await drain() },
+    activeRow: () => row,
+    progress: (...a) => progress(...a),
     holdStateWrite: () => { let go; wait = new Promise((r) => { go = r }); return () => { wait = null; go() } },
     /** The note's writes and the journal's. */
     holdWrites: () => { let go; flush = new Promise((r) => { go = r }); return () => { flush = null; go() } },
@@ -1550,51 +1560,79 @@ async function bootDocuments() {
 }
 
 test('releaseVault: a document clicked at any moment of a switch never opens in the next vault', async () => {
-  const MOMENTS = ['before the switch', 'while state.json is written', 'then, behind a slow write', 'before the next vault is open']
+  const MOMENTS = [
+    'before the switch', 'while state.json is written', 'then, behind a slow write',
+    'then, behind a write that ends before the next vault is open', 'before the next vault is open',
+  ]
   const DOCS = [['a note', 'X.md'], ['a book', 'Book.epub'], ['a file', 'pic.png'], ['the journal', null], ['a note, from the journal', 'X.md']]
-  for (const [doc, path] of DOCS) {
-    for (const moment of MOMENTS) {
-      for (const lands of ['at once', 'after the switch']) {
-        const leg = `${doc}, clicked ${moment}, read ${lands}`
-        const { calls, got, apply, st, reads, tabs, release, holdStateWrite, holdWrites } = await bootDocuments()
-        const readAll = async () => { reads.splice(0).forEach((r) => r()); await drain() }
-        const journal = async () => { got.chromeDeps.selectTab('memoir'); await drain() }
-        let textWritten = () => {}
-        const click = async () => {
-          if (doc === 'a note, from the journal') await journal()
-          if (moment === MOMENTS[2]) textWritten = holdWrites()
-          if (path === null) await journal()
-          else got.treeHost.openNote(path)
-          await drain()
-          if (lands === 'at once') await readAll()
-        }
-        await quietly(async () => {
-          const stateWritten = holdStateWrite()
-          if (moment === MOMENTS[0]) await click()
-          const released = release()
-          await drain()
-          if (moment === MOMENTS[1] || moment === MOMENTS[2]) await click()
-          stateWritten()
-          await released
-          if (moment === MOMENTS[3]) await click()
-          calls.clear()
-          await apply(vaultInfo({ root: '/tmp/B', name: 'B' }))
-          textWritten()
-          await drain()
-          await readAll()
-          assert.deepEqual(st, { note: null, book: null, file: null, journal: false }, leg)
-          assert.equal(tabs.st.path, null, leg)
+  const FROM = ['an open vault', 'one that a failed switch left on screen']
+  for (const from of FROM) {
+    // The journal's tab is hidden until a vault opens.
+    for (const [doc, path] of from === FROM[0] ? DOCS : DOCS.slice(0, 3)) {
+      for (const moment of MOMENTS) {
+        for (const lands of ['at once', 'after the switch']) {
+          const leg = `from ${from}: ${doc}, clicked ${moment}, read ${lands}`
+          const { calls, got, apply, st, tabs, release, failSwitch, clickRow, readAll, activeRow, holdStateWrite, holdWrites } = await bootDocuments()
+          const journal = async () => { got.chromeDeps.selectTab('memoir'); await drain() }
+          let textWritten = () => {}
+          const click = async () => {
+            if (doc === 'a note, from the journal') await journal()
+            if (moment === MOMENTS[2] || moment === MOMENTS[3]) textWritten = holdWrites()
+            if (path === null) await journal()
+            else await clickRow(path)
+            if (lands === 'at once') await readAll()
+          }
+          await quietly(async () => {
+            if (from === FROM[1]) await failSwitch()
+            const stateWritten = holdStateWrite()
+            if (moment === MOMENTS[0]) await click()
+            const released = release()
+            await drain()
+            if (MOMENTS.slice(1, 4).includes(moment)) await click()
+            stateWritten()
+            await released
+            if (moment === MOMENTS[3]) { textWritten(); await drain() }
+            if (moment === MOMENTS[4]) await click()
+            calls.clear()
+            await apply(vaultInfo({ root: '/tmp/B', name: 'B' }))
+            textWritten()
+            await drain()
+            await readAll()
+            assert.deepEqual(st, { note: null, book: null, file: null, journal: false }, leg)
+            assert.equal(tabs.st.path, null, leg)
 
-          got.treeHost.openNote('b.md')
-          await drain()
-          await readAll()
-          assert.equal(st.note, 'b.md', `${leg}: the new vault opens nothing any more`)
-        })
-        assert.deepEqual(calls.argsOf('patchUi').filter((a) => 'bookmarks' in a[0]), [],
-          `${leg}: the position in a book of A was saved in B`)
+            await clickRow('b.md')
+            await readAll()
+            assert.equal(st.note, 'b.md', `${leg}: the new vault opens nothing any more`)
+          })
+          assert.deepEqual(calls.argsOf('patchUi').filter((a) => 'bookmarks' in a[0]), [],
+            `${leg}: the position in a book of A was saved in B`)
+        }
       }
     }
   }
+})
+
+/* The core gives the old vault up only once it has found the next one, so a
+ * folder that is gone leaves the old vault open, and its tree on screen. */
+test('a vault that does not open leaves the one before it usable, with its reading positions', async () => {
+  const { calls, got, st, failSwitch, clickRow, readAll, activeRow, progress } = await bootDocuments({
+    './ipc:createNote': () => Promise.resolve({ path: 'Untitled.md' }),
+  })
+  progress('A.epub', { chapter: 1 })
+  await failSwitch()
+  for (const [slot, path] of [['note', 'X.md'], ['book', 'Book.epub'], ['file', 'pic.png']]) {
+    await clickRow(path)
+    await readAll()
+    assert.equal(st[slot], path, `${path} no longer opens`)
+    assert.equal(activeRow(), path)
+  }
+  await quietly(async () => { got.chromeDeps.newNote(); await drain(); await readAll() })
+  assert.equal(st.note, 'Untitled.md', 'a new note is made and not shown')
+  // Every save sends the whole map, and the core replaces its own with it.
+  progress('Book.epub', { chapter: 2 })
+  assert.deepEqual(calls.argsOf('patchUi').filter((a) => 'bookmarks' in a[0]).at(-1)[0].bookmarks['A.epub'], { chapter: 1 },
+    'the positions in the vault\'s other books were wiped')
 })
 
 test('a quit and a reload save the position in the open book with the state they wait for', async () => {
