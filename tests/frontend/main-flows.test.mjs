@@ -15,6 +15,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { importBundle } from './_bundle.mjs'
 import { drainTurns, importMain, vaultInfo } from './_main-harness.mjs'
 import { AElement, ADocument } from './_minidom.mjs'
 
@@ -877,6 +878,29 @@ test('E112 — a vault re-apply while on Memoir keeps the hidden preview (or boo
     tabs.tabs.setNote('B.epub')
     await apply(vaultInfo({ lastNote: 'B.epub' }))
     assert.equal(tabs.st.path, 'B.epub', 'a rescan dropped the hidden book from the note tab')
+  }
+})
+
+/* ═══ §0.55 E108 — a refused import says why ══════════════════════════════ */
+
+test('a refused EPUB import shows the reason, whatever the kind of the error', async () => {
+  const { messageOf } = await importBundle(`export { messageOf } from './src/inline-edit.ts'`)
+  for (const [err, reason] of [
+    [{ kind: 'invalidPath', reason: 'symlinks are not imported' }, /^symlinks are not imported$/],
+    [{ kind: 'tooLarge', bytes: 300 * 1024 * 1024, limit: 256 * 1024 * 1024 }, /300 MB .*limit is 256 MB/],
+    [{ kind: 'io', message: 'Permission denied' }, /^Permission denied$/],
+  ]) {
+    const { calls, got } = await bootMain({
+      './ipc:importEpub': () => Promise.reject(err),
+      './modal:openModal': () => Promise.resolve('cancel'),
+      './inline-edit:messageOf': (a) => messageOf(a[0]),
+      './menu:emptySpaceMenu': (a) => a[0],
+    })
+    got.treeHost.onContextMenu({ clientX: 1, clientY: 1 }, null, false)
+    await quietly(async () => { calls.argsOf('emptySpaceMenu')[0][0].importEpub(); await drain() })
+    const [spec] = calls.argsOf('openModal')[0]
+    assert.equal(spec.title, 'EPUB import failed')
+    assert.match(spec.detail, reason, err.kind)
   }
 })
 

@@ -325,13 +325,9 @@ async function importEpubInto(parent: string): Promise<void> {
   } catch (err) {
     reportError(err, 'import-epub')
     await refreshTree()
-    const detail =
-      err !== null && typeof err === 'object' && 'message' in err
-        ? String((err as { message: unknown }).message)
-        : String(err)
     await openModal({
       title: 'EPUB import failed',
-      detail,
+      detail: messageOf(err),
       buttons: [{ id: 'cancel', label: 'OK' }],
       defaultId: 'cancel',
     })
