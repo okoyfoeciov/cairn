@@ -20,13 +20,13 @@ import { writeFileSync } from 'node:fs'
    still produce a 1x capture -- which the reference is.
 
    Inert unless asked for, and it REPORTS rather than asserting. */
-export async function afterLoad({ win, geometry }) {
+export async function afterLoad({ win, size }) {
   await new Promise((r) => setTimeout(r, Number(process.env.CAIRN_CAPTURE_SETTLE ?? 2000)))
   const dbg = win.webContents.debugger
   const report = { path: process.env.CAIRN_CAPTURE }
   try {
     if (!dbg.isAttached()) dbg.attach('1.3')
-    const { width, height } = geometry()
+    const { width, height } = size
     /* `CAIRN_CAPTURE_DPR` defaults to 1, which is G10's reference scale and
        the only scale this block could take until S0.52 E100. A capture at 1
        CANNOT SEE A DEFECT THAT ONLY EXISTS AT A FRACTIONAL SCALE, and E100's

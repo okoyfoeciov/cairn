@@ -8,6 +8,7 @@ export const SHELL_FILES = [
   'drafts.mjs',
   'native.mjs',
   'preload.cjs',
+  'window-args.mjs',
   'harness/index.mjs', // the test probes a packaged run uses, and no other
   'harness/boot.mjs',
   'harness/pixeltest.mjs',

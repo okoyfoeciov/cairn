@@ -2879,7 +2879,7 @@ fetches the clip for it (§0.63 E116, user ruling 2026-12-07).
     - U9 (`egressProxy`), U11 (`egressHostRules`), U10 (the levers' values, and `withFeaturesOff`
       adding `FedCm` to what the command line had);
     - the wiring test: one filterless `onBeforeRequest`, the proxy and the resolver rules built
-      from `aiOrigins()`, `--disable-features` appended once at module top, the Blink switch and the
+      from `aiOrigins`, `--disable-features` appended once at module top, the Blink switch and the
       WebRTC policy, all before the window.
   - `electron-shell/confinement.test.mjs`, launches 3 and 4, in the dev shell and against the
     packaged binary with `CAIRN_CONFINE_BIN`:
@@ -4923,8 +4923,9 @@ core/napi/src/lib.rs     07  the binding layer — no logic, no wire types (§6.
 core/tests/*             02  vault_ops, dataloss, path_safety, search_int, frame_fixtures, …
 electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112)
 electron-shell/harness/*.mjs   07  the test probes, loaded only when a CAIRN_* harness variable asks; index.mjs is the table
-electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
+electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; the loopback rule and the ai-service origins; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
 electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text and the crash-loop count; no electron import
+electron-shell/window-args.mjs 07  the window's size and the values main hands the preload; no electron import
 electron-shell/preload.cjs    07  the page bridge
 electron-shell/native.mjs     07  the addon loader and the value envelope
 electron-shell/shell-files.mjs 07  the one list of shell files the package ships
@@ -5403,7 +5404,7 @@ deliberately does **not** clamp against the window, which only the page knows th
 respect: GLOBAL, applied above the per-vault early return, an `Option` whose absence means "never
 resized" (the band opens at 320), and never clamped against the window. Its band is `[140, 4000]`:
 a value outside it is refused on apply, so the stored height stays, and dropped on load.
-`app-main.mjs` repeats that band when it reads the raw file for `additionalArguments`, and a test
+`window-args.mjs` repeats that band when it reads the raw file for `additionalArguments`, and a test
 pins the two copies together.
 
 `bookmarks` is keyed by the vault-relative `.epub` path (§0.55 E108), capped at **500**, and

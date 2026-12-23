@@ -9,7 +9,7 @@ import { app, screen } from 'electron'
    LAYOUT, which is exact offscreen, and the test that wants it forces
    `--force-device-scale-factor=1.25` so the number is the same on every
    machine. Both are reported from both arms; the test picks. */
-export function beforeLoad({ win, geometry, startMaximized }) {
+export function beforeLoad({ win, size, startMaximized }) {
   let reported = false
   const report = async () => {
     if (reported || !win || win.isDestroyed()) return
@@ -51,7 +51,7 @@ export function beforeLoad({ win, geometry, startMaximized }) {
     `).catch((e) => ({ error: String(e && e.message) }))
     console.log('WINDOW_PROBE ' + JSON.stringify({
       maximized: win.isMaximized(),
-      asked: geometry(),
+      asked: size,
       bounds: { width: b.width, height: b.height },
       workArea: { width: work.width, height: work.height },
       page: tab,

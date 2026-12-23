@@ -4,9 +4,8 @@
  *
  * `electron-shell/confine.mjs` imports no `electron`, so every rule in it runs
  * here with no window and no display.  The pieces that live in app-main.mjs
- * (`aiOrigins`, `pickVaultCommand`, `gatedOpenVault`) are lifted out of the file
- * (`_source.mjs`) and run against fakes, because the module cannot be imported
- * without Electron.
+ * (`pickVaultCommand`, `gatedOpenVault`) are lifted out of the file (`_source.mjs`)
+ * and run against fakes, because the module cannot be imported without Electron.
  * `electron-shell/confinement.test.mjs` is the real-engine half.
  */
 
@@ -18,8 +17,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   AI_ROUTES, APP_HOST, APP_INDEX, APP_PRIVILEGES, APP_SCHEME, DEAD_PROXY, EGRESS_BLINK_OFF, EGRESS_FEATURES_OFF, WEBRTC_POLICY,
-  aiPatterns, appHandler, createVaultGate, egressAllowed, egressHostRules, egressProxy, refuseFile, resolveAppPath, withCors,
-  withFeaturesOff,
+  aiOrigins, aiPatterns, appHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules, egressProxy, explainBase,
+  loopbackOrigin, refuseFile, resolveAppPath, withCors, withFeaturesOff,
 } from '../../electron-shell/confine.mjs'
 // The clip and gesture rules, through the namespace: a missing export fails its
 // own test rather than the whole file.
@@ -183,30 +182,68 @@ test('U4 E113 aiPatterns — the three page routes per origin, the port always w
   assert.deepEqual(aiPatterns(['https://127.0.0.1:1', 'app://cairn', 'nonsense', '']), [])
 })
 
-/** U5: aiOrigins and the E109 helpers it uses, lifted and bound to `env`. */
-function liftAiOrigins(env) {
-  const body = [
-    appDecl('const', 'AI_BASE_HOSTS'),
-    appDecl('const', 'AI_BASE_REFUSED'),
-    appFn('loopbackAiBase'),
-    appDecl('const', 'AI_DEFAULT'),
-    appFn('aiOrigins'),
-    'return aiOrigins',
-  ].join('\n')
-  // eslint-disable-next-line no-new-func
-  return new Function('process', body)({ env })
-}
+const LOOPBACK = [
+  ['http://127.0.0.1:9123', 'http://127.0.0.1:9123'],
+  ['http://127.0.0.1:9123/', 'http://127.0.0.1:9123'],
+  ['http://localhost:9000/api/explain?x=1#y', 'http://localhost:9000'],
+  ['http://LOCALHOST:9000', 'http://localhost:9000'],
+  ['http://[::1]:7000/', 'http://[::1]:7000'],
+  ['http://[0:0:0:0:0:0:0:1]:7000', 'http://[::1]:7000'],
+  ['http://127.0.0.1', 'http://127.0.0.1'],
+  ['http://127.0.0.1:80', 'http://127.0.0.1'],
+  ['http://user:secret@127.0.0.1:5/', 'http://127.0.0.1:5'],
+  // The URL parser normalises these to 127.0.0.1 — still the loopback.
+  ['http://127.1:8770', 'http://127.0.0.1:8770'],
+  ['http://0x7f000001:8770', 'http://127.0.0.1:8770'],
+]
+const ELSEWHERE = [
+  'https://127.0.0.1:9123',
+  'ws://127.0.0.1:9123',
+  'file:///tmp/fake',
+  'javascript:alert(1)',
+  'http://example.com',
+  'http://127.0.0.1.example.com',
+  'http://localhost.example.com',
+  'http://localhost.',
+  'http://example.com@evil.example',
+  'http://127.0.0.1@evil.example',
+  'http://192.168.1.20:8770',
+  'http://10.0.0.1:8770',
+  'http://0.0.0.0:8770',
+  'http://[::2]:8770',
+  'localhost:8770',
+  '127.0.0.1:8770',
+  'not a url',
+]
+
+test('E109/E116 loopbackOrigin — one rule for every variable that moves a service', () => {
+  for (const [raw, origin] of LOOPBACK) {
+    for (const f of [loopbackOrigin, explainBase, clipOrigin]) assert.equal(f(raw), origin, `${f.name} ${raw}`)
+  }
+  for (const raw of ELSEWHERE) {
+    assert.equal(loopbackOrigin(raw), null, raw)
+    // Fail closed: a dead port for the panel, no clip at all for the badge.
+    assert.equal(explainBase(raw), 'http://127.0.0.1:9', raw)
+    assert.equal(clipOrigin(raw), null, raw)
+  }
+  // Not set is not refused.
+  for (const raw of [undefined, '']) {
+    assert.equal(loopbackOrigin(raw), null)
+    assert.equal(explainBase(raw), null)
+    assert.equal(clipOrigin(raw), 'https://media.merriam-webster.com')
+  }
+})
 
 test('U5 E113 aiOrigins — ai-service\'s fixed origin plus the reduced CAIRN_AI_BASE', () => {
-  assert.deepEqual(liftAiOrigins({})(), ['http://127.0.0.1:8770'])
-  assert.deepEqual(liftAiOrigins({ CAIRN_AI_BASE: 'http://127.0.0.1:40000/x' })(),
+  assert.deepEqual(aiOrigins(undefined), ['http://127.0.0.1:8770'])
+  assert.deepEqual(aiOrigins('http://127.0.0.1:40000/x'),
     ['http://127.0.0.1:8770', 'http://127.0.0.1:40000'])
   // Refused (not loopback): the hook follows the panel to the dead port 9.
-  assert.deepEqual(liftAiOrigins({ CAIRN_AI_BASE: 'http://0.0.0.0:8770' })(),
+  assert.deepEqual(aiOrigins('http://0.0.0.0:8770'),
     ['http://127.0.0.1:8770', 'http://127.0.0.1:9'])
   // `CAIRN_AI_BASE=http://localhost` must not widen the hook to every localhost port.
   for (const raw of ['http://127.0.0.1', 'http://localhost', 'http://127.0.0.1:80']) {
-    const ps = aiPatterns(liftAiOrigins({ CAIRN_AI_BASE: raw })())
+    const ps = aiPatterns(aiOrigins(raw))
     assert.ok(ps.length >= 6, `${raw}: ${JSON.stringify(ps)}`)
     assert.deepEqual(ps.filter((p) => !PORTED.test(p)), [], `${raw} produced a portless pattern`)
   }
@@ -313,7 +350,7 @@ test('E113 app-main — the wiring the unit rules depend on', () => {
   has(/protocol\.registerSchemesAsPrivileged\(\[\{ scheme: APP_SCHEME, privileges: APP_PRIVILEGES \}\]\)/, 'app: is not registered privileged')
   has(/protocol\.handle\(APP_SCHEME, (withClips\([\s\S]{0,1500}?)?appHandler\(/, 'app: has no confined handler')
   has(/protocol\.handle\('file', refuseFile\)/, 'the file: backstop is not installed')
-  has(/^  const origins = aiOrigins\(\)$/m, 'the hooks do not share one aiOrigins() reading')
+  has(/^  const origins = aiOrigins\(process\.env\.CAIRN_AI_BASE\)$/m, 'the hooks do not share one aiOrigins() reading')
   has(/webRequest\.onHeadersReceived\(\{ urls: aiPatterns\(origins\) \}/, 'the CORS hook is not scoped by aiPatterns(origins)')
   has(/await win\.loadURL\(APP_INDEX\)/, 'the page is not loaded from APP_INDEX')
   assert.ok(!/\.loadFile\(/.test(appMain), 'a loadFile survives: the page would be file:// again')
@@ -456,7 +493,6 @@ test('U8b E114 egressAllowed — local schemes pass the hook; no origins means n
 })
 
 test('U8c E114 egressAllowed — accepted and refused CAIRN_AI_BASE values, through aiOrigins', () => {
-  const at = (raw) => liftAiOrigins(raw === undefined ? {} : { CAIRN_AI_BASE: raw })()
   const rows = [
     // [CAIRN_AI_BASE, allowed, refused]
     [undefined, ['http://127.0.0.1:8770/api/memoir/check'], ['http://127.0.0.1:40000/api/explain', 'http://127.0.0.1:9/api/explain']],
@@ -475,7 +511,7 @@ test('U8c E114 egressAllowed — accepted and refused CAIRN_AI_BASE values, thro
   ]
   const wrong = []
   for (const [raw, yes, no] of rows) {
-    const o = at(raw)
+    const o = aiOrigins(raw)
     for (const w of [...judge(o, yes, true), ...judge(o, no, false)]) wrong.push(`${raw}: ${w}`)
   }
   assert.deepEqual(wrong, [], 'a CAIRN_AI_BASE variant was judged wrongly')
@@ -490,7 +526,7 @@ test('U9 E114 egressProxy — a dead proxy, loopback not bypassed, the ai origin
     '<-loopback>,http://127.0.0.1:80,http://localhost:5,http://[::1]:7')
   // Not http, or not a URL: no bypass at all, and loopback stays proxied.
   assert.equal(egressProxy(['https://127.0.0.1:1', 'ws://127.0.0.1:2', 'nonsense', '']).proxyBypassRules, '<-loopback>')
-  for (const o of [AI, liftAiOrigins({ CAIRN_AI_BASE: 'http://localhost' })()]) {
+  for (const o of [AI, aiOrigins('http://localhost')]) {
     const rules = egressProxy(o).proxyBypassRules.split(',')
     assert.equal(rules[0], '<-loopback>', 'the implicit loopback bypass is kept')
     assert.deepEqual(rules.slice(1).filter((r) => !/:\d+$/.test(r)), [], 'a bypass without its port: ' + rules)
@@ -510,10 +546,10 @@ test('U11 E114 egressHostRules — no name resolves but an ai host\'s, and a .lo
   assert.equal(egressHostRules(['https://example.com', 'ws://localhost:1', 'nonsense', '']), MAP)
   // Through aiOrigins: memoir's 127.0.0.1 always stays, and a refused CAIRN_AI_BASE adds nothing.
   for (const raw of [undefined, 'http://127.0.0.1:40000', 'http://0.0.0.0:8770', 'https://127.0.0.1:1', 'http://example.com:80']) {
-    const o = liftAiOrigins(raw === undefined ? {} : { CAIRN_AI_BASE: raw })()
+    const o = aiOrigins(raw)
     assert.equal(egressHostRules(o), `${MAP}, EXCLUDE 127.0.0.1`, String(raw))
   }
-  assert.equal(egressHostRules(liftAiOrigins({ CAIRN_AI_BASE: 'http://localhost:5555' })()), `${MAP}, EXCLUDE 127.0.0.1, EXCLUDE localhost`)
+  assert.equal(egressHostRules(aiOrigins('http://localhost:5555')), `${MAP}, EXCLUDE 127.0.0.1, EXCLUDE localhost`)
 })
 
 test('U10 E114 the levers for what the hook cannot see', () => {
@@ -532,7 +568,7 @@ test('E114 app-main — one filterless onBeforeRequest, and every lever, before 
   // Electron keeps ONE listener per event per session: a second would replace this one.
   assert.equal(appMain.split('.onBeforeRequest(').length - 1, 1, 'onBeforeRequest must be registered exactly once')
   // No filter: a pattern list that omits a scheme lets that scheme through unseen.
-  has(/session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) => \{?[\s\S]{0,40}egressAllowed\(d\.url, aiOrigins\(\)\)|session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) =>[\s\S]{0,200}egressAllowed\(d\.url, origins\)/,
+  has(/session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) => \{?[\s\S]{0,40}egressAllowed\(d\.url, aiOrigins\(process\.env\.CAIRN_AI_BASE\)\)|session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) =>[\s\S]{0,200}egressAllowed\(d\.url, origins\)/,
     'the egress hook is not a filterless onBeforeRequest deciding by egressAllowed(d.url, …)')
   has(/await session\.defaultSession\.setProxy\(egressProxy\(origins\)\)/, 'the dead proxy is not set from egressProxy(origins)')
   has(/^\s*disableBlinkFeatures: EGRESS_BLINK_OFF,$/m, 'the window does not turn SharedWorker off')
@@ -544,8 +580,8 @@ test('E114 app-main — one filterless onBeforeRequest, and every lever, before 
     assert.ok(at >= 0 && at < win, `${s} is not installed before the window`)
   }
   // Read when the network service starts: at module top, never inside whenReady.
-  const hrr = appMain.indexOf("app.commandLine.appendSwitch('host-resolver-rules', egressHostRules(aiOrigins()))")
-  assert.ok(hrr >= 0, 'the host resolver rules are not appended from egressHostRules(aiOrigins())')
+  const hrr = appMain.indexOf("app.commandLine.appendSwitch('host-resolver-rules', egressHostRules(aiOrigins(process.env.CAIRN_AI_BASE)))")
+  assert.ok(hrr >= 0, 'the host resolver rules are not appended from egressHostRules(aiOrigins(…))')
   assert.ok(hrr < appMain.indexOf('app.whenReady()'), 'the host resolver rules are appended after whenReady')
   assert.ok(/^app\.commandLine\.appendSwitch\('host-resolver-rules'/m.test(appMain), 'the host resolver rules are not appended at module top')
   // FedCM: read with the feature list at startup, so module top too.

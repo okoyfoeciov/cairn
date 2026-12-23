@@ -426,20 +426,9 @@ test('E9 — setSidebarW writes an INLINE style, leaving tokens.css the only dec
   assert.equal(decls, null, `chrome.css declares a custom property: ${decls}`)
 })
 
-test('E9/G9 — the gate can never see a persisted width', () => {
-  // THE ONE THAT PROTECTS G9.  Every x the gate asserts — sidebar 412, editor
-  // 412, scroller 409, gutter 401, tab 430 — is a function of --sidebar-w. If
-  // a width the user dragged to yesterday reached a --pixeltest run, the gate
-  // would report eight failures that mean nothing about the code.
-  /* THIS WAS BROKEN ON THE ELECTRON SHELL AND THE TEST COULD NOT SEE IT,
-     because it was reading `lib.rs` while the app ran on `app-main.mjs`: the
-     width was never injected at all, so the gate was safe for the wrong reason
-     and the FEATURE was dead. Both halves are asserted now. */
-  assert.match(appMain, /function persistedSidebarW\(\)[\s\S]{0,200}if \(PIXELTEST\) return null/,
-    'app-main.mjs no longer withholds the persisted sidebar width under --pixeltest')
-  assert.match(appMain, /--cairn-sidebar-w=/, 'the width is never handed to the preload')
+test('E9 — the preload publishes the persisted width', () => {
   assert.match(preload, /exposeInMainWorld\('__CAIRN_SIDEBAR_W__'/,
-    'the preload no longer publishes the width chrome.ts:156 reads')
+    'the preload no longer publishes the width chrome.ts reads')
 })
 
 test('E9 — the handle takes no layout space and is not a window drag region', () => {

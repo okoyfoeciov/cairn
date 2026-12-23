@@ -23,10 +23,11 @@ import { fileURLToPath } from 'node:url'
 import { loadAddon, nativeCommands, toEnvelope } from './native.mjs'
 import {
   APP_INDEX, APP_PRIVILEGES, APP_SCHEME, EGRESS_BLINK_OFF, WEBRTC_POLICY,
-  aiPatterns, appHandler, clipFetcher, clipHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules, egressProxy,
-  hasUserActivation, refuseFile, withClips, withCors, withFeaturesOff,
+  aiOrigins, aiPatterns, appHandler, clipFetcher, clipHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules,
+  egressProxy, hasUserActivation, refuseFile, withClips, withCors, withFeaturesOff,
 } from './confine.mjs'
 import { createCrashLoop, createDraftStore } from './drafts.mjs'
+import { pageArguments, savedSizes, windowSize } from './window-args.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
@@ -207,23 +208,6 @@ app.on('second-instance', () => {
  * shape of fix anyway.  The probe now states its comparison on the device grid,
  * so the gate runs at any scale and this switch has nothing left to do.
  * See CONTRACT §0.19.2. */
-
-function geometry() {
-  const m = /^(\d+)x(\d+)$/.exec(process.env.CAIRN_ELECTRON_GEOM ?? '')
-  if (m) return { width: Number(m[1]), height: Number(m[2]) }
-  // CONTRACT §5.11: the gate window is 1920x964 INNER. `useContentSize` below
-  // is what makes this the content box and not the frame -- with `frame:false`
-  // they coincide today, but not on a platform that draws a frame, and a gate
-  // that silently measures 1920 minus a border is the worst outcome there is.
-  // 1918x958 UNTIL 2026-09-09. Corrected to the reference PNG's real content
-  // box: spike-O §3.5 measured rows 31..994 x columns 0..1919, re-measured
-  // independently this session (x=0 reads #4e4e4e = 78, which is 34 + 0.1991
-  // of the way to white over the reference's pre-Oceanic sidebar ground -- a
-  // WASH OVER CONTENT, not a 1px frame, so those columns are content). The old numbers came from
-  // "1920 screenshot - 1px chrome each side", and that chrome does not exist.
-  if (PIXELTEST) return { width: 1920, height: 964 }
-  return { width: 1000, height: 700 }
-}
 
 const send = (event, payload) => {
   /* `CAIRN_DIAG=1` logs BOTH DIRECTIONS. It used to log only `cairn:emit` --
@@ -636,109 +620,10 @@ ipcMain.on('cairn:emit', (_e, event, payload) => {
   if (process.env.CAIRN_DIAG === '1') console.log('[emit]', event, JSON.stringify(payload ?? null))
 })
 
-/**
- * §0.7 E9's persisted sidebar width, and it had NEVER been injected on this
- * shell -- found while deleting the Tauri one, because the test that pinned it
- * was reading `lib.rs`. `chrome.ts:156` reads `window.__CAIRN_SIDEBAR_W__` and
- * nothing set it, so the sidebar opened at 412 every time however the user had
- * dragged it.
- *
- * NEVER UNDER `--pixeltest`, and that is the half that protects a gate rather
- * than a preference: every x G9 asserts -- sidebar 412, editor 412, scroller
- * 409, gutter 401, tab 430 -- is a function of `--sidebar-w`. A width dragged
- * yesterday reaching a gate run would report eight failures that mean nothing
- * about the code. `lib.rs` withheld it for exactly this reason and said so.
- *
- * It is read from `state.json` HERE rather than fetched through a command,
- * because the command table is CLOSED (§1.3) and this is one field of
- * a file whose path the shell already owns. `lib.rs` did the same thing with
- * `prefs::State::load`.
- */
-function persistedSidebarW() {
-  if (PIXELTEST) return null
-  try {
-    const w = JSON.parse(readFileSync(prefsPath(), 'utf8')).sidebar_w
-    return Number.isFinite(w) ? w : null
-  } catch {
-    // No state file yet, or a truncated one. §7.6 is total: a missing or
-    // corrupt value is the default, never an error.
-    return null
-  }
-}
-
-/**
- * §0.56 E109. The explanation panel's persisted height, handed over exactly
- * like the sidebar width and withheld under `--pixeltest` for the same reason.
- * This reads the RAW file, before Rust has had a chance to rewrite it, so it
- * repeats `prefs.rs`'s `EXPLAIN_H_MIN`/`EXPLAIN_H_MAX` band: a hand-edited
- * value outside it is the panel's default, as it would be after a load.
- */
-const EXPLAIN_H_BAND = [140, 4000]
-function persistedExplainH() {
-  if (PIXELTEST) return null
-  try {
-    const h = JSON.parse(readFileSync(prefsPath(), 'utf8')).explain_h
-    return Number.isFinite(h) && h >= EXPLAIN_H_BAND[0] && h <= EXPLAIN_H_BAND[1] ? h : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * §0.56 E109. `CAIRN_AI_BASE` points the explanation panel at another
- * ai-service — the real-engine suites serve a fake one on a free port, so no
- * test reaches a billed route. Loopback http ONLY, reduced to its origin: the
- * panel posts book passages there, and an env var must not be able to send
- * them off the machine. Anything else is refused, loudly, and FAILS CLOSED:
- * whoever set the variable meant "not the real service", so the panel gets
- * `AI_BASE_REFUSED` instead of falling back to the billed default. Port 9 is
- * on Chromium's restricted list: the renderer refuses the fetch itself, and
- * the band says it cannot reach 127.0.0.1:9.
- */
-const AI_BASE_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
-const AI_BASE_REFUSED = 'http://127.0.0.1:9'
-function loopbackAiBase(raw) {
-  if (!raw) return null
-  let url
-  try {
-    url = new URL(raw)
-  } catch {
-    return null
-  }
-  if (url.protocol !== 'http:' || !AI_BASE_HOSTS.has(url.hostname)) return null
-  return url.origin
-}
-
-/** The E109 half of `additionalArguments`; the sidebar's stays where it was. */
-function explainArguments() {
-  const args = []
-  const h = persistedExplainH()
-  if (h !== null) args.push(`--cairn-explain-h=${h}`)
-  const raw = process.env.CAIRN_AI_BASE
-  const base = loopbackAiBase(raw)
-  if (base !== null) args.push(`--cairn-ai-base=${base}`)
-  else if (raw) {
-    console.error(`CAIRN_AI_BASE refused: not a loopback http origin; the panel gets ${AI_BASE_REFUSED}`)
-    args.push(`--cairn-ai-base=${AI_BASE_REFUSED}`)
-  }
-  return args
-}
-
-/** §0.60 E113: the origins the page's ai-service requests go to -- memoir's fixed
-    MEMOIR_API (src/memoir.ts) and the explain base (src/main.ts).
-    aiPatterns() writes the port of each, so `CAIRN_AI_BASE=http://localhost`
-    cannot widen the hook to every localhost port. */
-const AI_DEFAULT = 'http://127.0.0.1:8770'
-function aiOrigins() {
-  const raw = process.env.CAIRN_AI_BASE
-  const base = loopbackAiBase(raw) ?? (raw ? AI_BASE_REFUSED : null)
-  return base === null ? [AI_DEFAULT] : [AI_DEFAULT, base]
-}
-
 // §0.61 E114: no name resolves but an ai host's, and `.local` never reaches mDNS.
 // The network service reads this when it starts, so module top is in time
 // (measured), unlike the ozone switch above.
-app.commandLine.appendSwitch('host-resolver-rules', egressHostRules(aiOrigins()))
+app.commandLine.appendSwitch('host-resolver-rules', egressHostRules(aiOrigins(process.env.CAIRN_AI_BASE)))
 // §0.61 E114: FedCM fetches from the browser, past the hook. Read with the
 // feature list at startup, so module top, like the line above.
 app.commandLine.appendSwitch('disable-features', withFeaturesOff(app.commandLine.getSwitchValue('disable-features')))
@@ -878,7 +763,7 @@ app.whenReady().then(async () => {
   ))
   protocol.handle('file', refuseFile)
   // The window has no partition, so its session is the default one.
-  const origins = aiOrigins()
+  const origins = aiOrigins(process.env.CAIRN_AI_BASE)
   session.defaultSession.webRequest.onHeadersReceived({ urls: aiPatterns(origins) }, (d, done) => done(withCors(d)))
   /* §0.61 E114: the page reaches ai-service's three routes and nothing else.
      No filter, so every scheme reaches the rule (a pattern list that omits one
@@ -907,8 +792,12 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission !== 'openExternal'))
 
   installMenu()
-  const { width, height } = geometry()
+  const size = windowSize(process.env)
+  const { width, height } = size
   const display = screen.getPrimaryDisplay()
+  // Never under --pixeltest: every x that gate G9 asserts is a function of
+  // --sidebar-w, and a width dragged yesterday would fail it for no fault.
+  const saved = PIXELTEST ? { sidebarW: null, explainH: null } : savedSizes(prefsPath())
 
   win = new BrowserWindow({
     // §5.11 wants a DETERMINISTIC window: centred and unresizable, never
@@ -959,14 +848,11 @@ app.whenReady().then(async () => {
       // §0.61 E114: a SharedWorker's WebSocket never reaches onBeforeRequest (measured).
       disableBlinkFeatures: EGRESS_BLINK_OFF,
       offscreen: HEADLESS,
-      /* Tauri had `initialization_script`; Electron's equivalent for a value
-         the MAIN process computes is `additionalArguments`, which the preload
-         reads out of its own `process.argv`. A sandboxed preload cannot read a
-         file, so the value has to arrive this way. */
-      additionalArguments: [
-        ...(persistedSidebarW() === null ? [] : [`--cairn-sidebar-w=${persistedSidebarW()}`]),
-        ...explainArguments(),
-      ],
+      additionalArguments: pageArguments({
+        saved,
+        aiBase: process.env.CAIRN_AI_BASE,
+        refuse: (line) => console.error(line),
+      }),
     },
   })
 
@@ -1153,7 +1039,7 @@ app.whenReady().then(async () => {
     })
   }
 
-  const probed = { win, headless: HEADLESS, geometry, startMaximized }
+  const probed = { win, headless: HEADLESS, size, startMaximized }
   harness?.beforeLoad(probed)
   await win.loadURL(APP_INDEX)
   await harness?.afterLoad(probed)

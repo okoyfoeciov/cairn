@@ -243,7 +243,7 @@ function runCapture({ sidebar, dpr }) {
     writeFileSync(join(vault, 'Notes', 'bullets.md'), NOTE)
     writeFileSync(join(vault, 'root.md'), 'root file\n')
     // The shell reads `sidebar_w` straight out of state.json before the window
-    // opens (`persistedSidebarW`), which is the only way to pin it from here.
+    // opens (`savedSizes`), which is the only way to pin it from here.
     writeFileSync(join(state, 'state.json'), JSON.stringify({ v: 1, sidebar_w: sidebar }))
     const png = join(work, 'shot.png')
 
