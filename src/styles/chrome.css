@@ -889,80 +889,19 @@
   text-overflow: ellipsis;
 }
 
-/* ---- 11. §7.3 case 8 — the vault root is gone --------------------------
- * `nc://vault-lost`, which before M57 had NO CONSUMER IN ANY FRONTEND SPEC.
- * The invariant: the app never autosaves into a path whose root is gone, and
- * never draws a vault that no longer exists.
+/* ---- 11. the two sidebar banners (§7.3 cases 8 and 16) ------------------
+ * `.vault-lost` — the vault root is gone.  The invariant of case 8: the app
+ * never autosaves into a path whose root is gone, and never draws a vault that
+ * no longer exists.  `.watch-degraded` — the vault is there, live updates
+ * stopped.
  *
- * §7.3 case 8 specifies no geometry, so this is [C]: a 48px two-line bar in the
- * same sidebar slot as the §3.3 banners and ABOVE them — "the vault is gone"
- * outranks "the vault is big".  It shortens the live scroller exactly as a cap
- * banner does, through the same ordinary-resize path.  The geometry fixture
- * never trips it (the gate vault is present), so no probe row moves and G9 is
- * unaffected.  `overflow: hidden`, never a scroller. */
-.vault-lost {
-  height: 48px;
-  flex: 0 0 48px;
-  box-sizing: border-box;
-  border-bottom: 1px solid var(--bg-modifier-border);
-  background: var(--bg-secondary);
-  padding: 0 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  overflow: hidden;
-}
-.vault-lost-line {
-  color: var(--text-error);
-  font-size: var(--fs-ui-smaller);       /* 12px */
-  line-height: 1.2;
-}
-.vault-lost-actions { display: flex; gap: 6px; }
-
-/* ---- 11c. F66 — the note-state bar (§7.3 cases 5/7) -----------------------
- * Same box as `.vault-lost`, deliberately, but across the top of `main.editor`
- * above `#ed`: it names the NOTE, not the vault. It shows only in the
- * conflict/detached states, so nothing at rest moves (G9). */
-.note-bar {
-  flex: 0 0 auto;
-  box-sizing: border-box;
-  border-bottom: 1px solid var(--bg-modifier-border);
-  background: var(--bg-secondary);
-  padding: 6px 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  overflow: hidden;
-}
-.note-bar-line {
-  color: var(--text-error);
-  font-size: var(--fs-ui-smaller);
-  line-height: 1.2;
-}
-.note-bar-actions { display: flex; gap: 6px; }
-
-/* ---- 11b. §7.3 case 16 — the watcher is degraded (§0.12 E14) ------------
- * Until E14 this state was one opacity change on nav slot 4, with the whole
- * explanation in that button's `title`.  E14 deleted the toolbar, so the signal
- * needs a box of its own — and a box is the better affordance anyway: a lit icon
- * asks the user to notice a shade of grey, a bar says what happened.
- *
- * SAME BOX AS `.vault-lost`, deliberately, so the sidebar has one banner shape
- * and not three: 48px border-box, two rows, 1px bottom rule, `overflow: hidden`
- * and NEVER a scroller (§5.12.4.3 / G5d — a third rendered scroller is ~23.5 MB
- * at 2x).  It ranks BELOW `.vault-lost` and ABOVE `.cap-banner`:
- * gone > stale > truncated.
- *
- * The ink is `--text-muted`, NOT `--text-error`.  The vault is intact and every
- * note is still readable and writable; what stopped is the live update.  Red is
- * reserved for `.vault-lost` and for Delete, and spending it here would leave
- * nothing louder for the case where the vault is actually gone.
- *
- * The geometry fixture has a healthy watcher, so this element never exists under
- * `--pixeltest` and no probe row moves — the same argument §7.3 case 8 makes,
- * and the probe asserts the absence rather than assuming it. */
+ * §7.3 specifies no geometry, so this is [C]: one 48px two-line box in the same
+ * sidebar slot as the §3.3 banners and ABOVE them.  The rank is
+ * gone > stale > truncated: `.vault-lost`, `.watch-degraded`, `.cap-banner`.
+ * Either one shortens the live scroller exactly as a cap banner does.  The
+ * geometry fixture trips neither, so no probe row moves.
+ * `overflow: hidden`, never a scroller (§5.12.4.3). */
+.vault-lost,
 .watch-degraded {
   height: 48px;
   flex: 0 0 48px;
@@ -976,12 +915,40 @@
   gap: 3px;
   overflow: hidden;
 }
+.vault-lost-line,
+.note-bar-line,
 .watch-degraded-line {
-  color: var(--text-muted);
+  color: var(--text-error);
   font-size: var(--fs-ui-smaller);       /* 12px */
   line-height: 1.2;
 }
+.vault-lost-actions,
+.note-bar-actions,
 .watch-degraded-actions { display: flex; gap: 6px; }
+
+/* The ink is `--text-muted`, NOT `--text-error`.  The vault is intact and every
+ * note is still readable and writable; what stopped is the live update.  Red is
+ * reserved for `.vault-lost` and for Delete, and spending it here would leave
+ * nothing louder for the case where the vault is actually gone.
+ * MUST come after the shared line rule: same specificity. */
+.watch-degraded-line { color: var(--text-muted); }
+
+/* ---- 11b. F66 — the note-state bar (§7.3 cases 5/7) -----------------------
+ * Like `.vault-lost`, but it grows with its text, and it lies across the top of
+ * `main.editor` above `#ed`: it names the NOTE, not the vault. It shows only in
+ * the conflict/detached states, so nothing at rest moves (G9). */
+.note-bar {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--bg-modifier-border);
+  background: var(--bg-secondary);
+  padding: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  overflow: hidden;
+}
 
 /* The shared small text button: §7.3 case 8's [ Re-open ] and [ Switch vault… ]
  * and §7.3 case 16's [ Refresh ].  It used to say "§7.5's first-run button is
