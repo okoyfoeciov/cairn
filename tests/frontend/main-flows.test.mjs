@@ -906,7 +906,7 @@ async function bootWithNote(extra = {}, preview, reader) {
   return booted
 }
 
-/** What reached Rust after the abandoned open: the `lastNote` patches, and
+/** What reached the core after the abandoned open: the `lastNote` patches, and
  *  whether a flush followed the last of them. */
 function reasserted(calls) {
   const seq = calls.log.filter((c) => c.name === 'flushUi' || (c.name === 'patchUi' && 'lastNote' in c.args[0]))
@@ -1298,6 +1298,27 @@ test('Show in Finder on a failed delete never looks for the path in another vaul
     answer('reveal')
     await drain()
     assert.deepEqual(calls.argsOf('revealInOs'), revealed, `switched ${when}`)
+  }
+})
+
+test('a failed delete says where the entry is now: in the vault, or in the Trash as well', async () => {
+  const { messageOf } = await importBundle(`export { messageOf } from './src/inline-edit.ts'`)
+  const reason = 'Permission denied (os error 13)'
+  const copied = `A full copy is in the Trash, but the original could not be deleted: ${reason}.`
+  for (const [kind, path, isDir, text] of [
+    ['originalLeft', 'X.md', false, `${copied} The note is still in your vault.`],
+    ['originalLeft', 'Old', true, `${copied} What is left of the folder is still in your vault.`],
+    ['trashUnavailable', 'X.md', false,
+      'The Trash is not available for this location. The note was not moved to the Trash and is still in your vault.'],
+    ['notFound', 'X.md', false, 'That file no longer exists. The note was not moved to the Trash.'],
+  ]) {
+    const { calls, got } = await bootWithNote({
+      './inline-edit:messageOf': (a) => messageOf(a[0]),
+      './modal:openModal': (a) => Promise.resolve(a[0].title.startsWith('Delete ') ? 'delete' : 'keep'),
+      './ipc:deleteEntry': () => Promise.reject({ kind, path, message: reason }),
+    })
+    await quietly(async () => { got.treeHost.onDeleteRequest(path, isDir); await drain() })
+    assert.equal(calls.argsOf('openModal').at(-1)[0].detail, text)
   }
 })
 

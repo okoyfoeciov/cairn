@@ -135,7 +135,7 @@ test('§7.3 case 16 / E14 — watching:false DRAWS the banner, even with no even
   assert.equal(calls.countOf('setWatchDegraded'), 1,
     'a vault whose watcher never started drew no banner — since E14 that is a session with no Refresh at all')
   assert.equal(calls.countOf('clearWatchDegraded'), 0)
-  // The reason is the general one: only the EVENT carries Rust's hint, and the
+  // The reason is the general one: only the EVENT carries the core's hint, and the
   // line is true without it.
   assert.deepEqual(calls.argsOf('setWatchDegraded'), [['watch-error', '']])
 })
@@ -246,7 +246,7 @@ test('§0.12 E14 — Copy absolute path reports a MISSING clipboard instead of t
 test('Copy file content copies the FILE NAME and body, and reads without claiming the note', async () => {
   const { calls, treeHost, apply } = await bootMain({
     // `readNote`'s second argument is the command's `claimOpen`; a copy must
-    // pass false or Rust makes the copied file THE open note.
+    // pass false or the core makes the copied file THE open note.
     './ipc:readNote': (a) => {
       assert.deepEqual(a, ['a/b/c.md', false], 'copy content read the wrong path or claimed it')
       return Promise.resolve({ mtimeMs: 1, flags: 0, text: '# body\n' })
@@ -374,7 +374,7 @@ test('New secret file refreshes after the template write, so the row turns blue 
   // empty (ordinary), and `Node.mtime` is whole seconds, so the template write
   // in that same second did not move the secret cache's key.  The row only
   // turned blue after a later refresh or a restart.  The writer must ask again
-  // AFTER the flush; the Rust half invalidates the cached verdict.
+  // AFTER the flush; the core's half invalidates the cached verdict.
   const body = functionSource(read('src/entry-flows.ts'), 'createSecretNote', 'entry-flows.ts')
   const flush = body.indexOf("await editorFlush('manual')")
   const refresh = body.indexOf('await refreshTree()', flush)
@@ -549,7 +549,7 @@ test('spec-04 §8.3 — a folder rename RE-KEYS the expansion set, so the subtre
   assert.deepEqual(await opts.onCommit('Work'), { ok: true })
 
   assert.deepEqual(calls.argsOf('renameEntry'), [['Projects', 'Work']])
-  // The expansion set is PATH-KEYED (§3.4) and Rust just moved every path under
+  // The expansion set is PATH-KEYED (§3.4) and the core just moved every path under
   // the folder. Without the re-key `restore()` finds neither `Projects` nor
   // `Projects/2026` in the new blob and the folder the user renamed COLLAPSES
   // under them, with everything in it.
@@ -710,7 +710,7 @@ test('§5.11 — the geometry probe runs ONCE, after lastNote is open, and never
   assert.equal(calls.countOf('runGeometryProbe'), 1, 'a second apply ran the probe again')
 })
 
-test('§7.6.1 — nothing is re-validated on the frontend: Rust already truncated and clamped', () => {
+test('§7.6.1 — nothing is re-validated on the frontend: the core already truncated and clamped', () => {
   // The contract is explicit that `expanded` arrives truncated to 2,000 and
   // `scrollTop` arrives finite and >= 0 ("so no caller re-validates").  A
   // second cap here would be a second rule in a second place, and the two would
@@ -725,7 +725,7 @@ test('§7.6.1 — nothing is re-validated on the frontend: Rust already truncate
 })
 
 test('the two Z2 fields are on the VaultInfo the frontend is typed against (§1.5)', () => {
-  const ipc = read('src/ipc.d.ts')
+  const ipc = read('src/ipc-types.ts')
   const decl = ipc.slice(ipc.indexOf('export interface VaultInfo'))
   const body = decl.slice(0, decl.indexOf('}'))
   assert.match(body, /\n\s*expanded: VaultPath\[\];/)

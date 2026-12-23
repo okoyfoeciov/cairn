@@ -16,6 +16,7 @@ import type { BigIntStats } from 'node:fs'
 import { join } from 'node:path'
 
 import { orIo, quietly } from './error.ts'
+import { sameFile } from './stat.ts'
 
 const CHUNK = 1024 * 1024
 
@@ -61,12 +62,7 @@ export function copyWhole(from: OpenFile & { before: BigIntStats }, to: OpenFile
  *  has another inode, an edited one another time or size. Not ctime: macOS
  *  changes it when only an attribute does. */
 export function isUnchanged(before: BigIntStats, now: BigIntStats): boolean {
-  return (
-    before.dev === now.dev &&
-    before.ino === now.ino &&
-    before.mtimeNs === now.mtimeNs &&
-    before.size === now.size
-  )
+  return sameFile(before, now) && before.mtimeNs === now.mtimeNs && before.size === now.size
 }
 
 interface Folder {

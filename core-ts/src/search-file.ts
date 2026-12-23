@@ -6,7 +6,7 @@
 
 import { closeSync, readSync } from 'node:fs'
 
-import type { Snippet } from '../../src/ipc.d'
+import type { Snippet } from '../../src/ipc-types.ts'
 import { MAX_NOTE_BYTES } from './note-frame.ts'
 import type { ForQuery } from './query.ts'
 import { openRegular } from './read.ts'

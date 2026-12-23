@@ -9,6 +9,7 @@ import {
   fileStem,
   isEpub,
   isMd,
+  joinAbs,
   mdExtCase,
   parentRel,
 } from './path.ts'
@@ -187,8 +188,7 @@ export class VaultTree {
 
   absPath(node: TreeNode): string {
     const rel = this.relPath(node)
-    if (rel === '') return this.rootPath
-    return this.rootPath.endsWith('/') ? this.rootPath + rel : `${this.rootPath}/${rel}`
+    return rel === '' ? this.rootPath : joinAbs(this.rootPath, rel)
   }
 
   /** The traversal guard: a path resolves only by matching scanned entries, so
@@ -209,8 +209,7 @@ export class VaultTree {
     return parent?.kind === 'dir' ? { parent, name: baseName(rel) } : undefined
   }
 
-  /** A no-op, epoch included, when the mode does not change. */
-  setSort(mode: Sort, epoch: number): void {
+  setSort(mode: Sort): void {
     if (this.sort === mode) return
     this.sort = mode
     const queue = [this.root]
@@ -218,7 +217,6 @@ export class VaultTree {
       dir.children.sort((a, b) => compareNodes(mode, a, b))
       for (const c of dir.children) if (c.kind === 'dir') queue.push(c)
     }
-    this.epoch = epoch
   }
 
   /** Every entry but the root, parents before children, in display order. */
@@ -292,7 +290,7 @@ export class VaultTree {
 export const BLOB_MAGIC = 0x3142_544e
 export const BLOB_VERSION = 1
 /** Fixed fields plus the one extra name offset. */
-export const BLOB_HEADER = 36
+const BLOB_HEADER = 36
 export const BLOB_TRUNCATED_NODES = 1
 export const BLOB_TRUNCATED_DEPTH = 2
 export const KIND_DIR = 1

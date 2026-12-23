@@ -13,14 +13,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import {
-  SELF_WRITE_CAP,
-  SELF_WRITE_TTL_MS,
-  SelfWrites,
-  lstatOrUndefined,
-  mtimeMs,
-  mtimeNs,
-} from '../src/self-writes.ts'
+import { SELF_WRITE_CAP, SELF_WRITE_TTL_MS, SelfWrites } from '../src/self-writes.ts'
+import { lstatOrUndefined, mtimeMs } from '../src/stat.ts'
 import { matchesOnDisk } from './matches-on-disk.ts'
 
 /** Only the two fields a fingerprint is made of. */
@@ -189,9 +183,16 @@ test('an expired delete is kept only while the path is still gone', () => {
   }
 })
 
-test('mtimes: nanoseconds clamp at 1970, milliseconds truncate toward it', () => {
-  assert.equal(mtimeNs(stat(1_700_000_000_123_456_789n, 0n)), 1_700_000_000_123_456_789n)
-  assert.equal(mtimeNs(stat(-1n, 0n)), 0n)
+test('one nanosecond is a difference, except before 1970', () => {
+  const s = new SelfWrites()
+  s.recordExisting('/v/a.md', stat(1_700_000_000_123_456_789n, 0n))
+  assert.ok(s.matches('/v/a.md', stat(1_700_000_000_123_456_789n, 0n)))
+  assert.ok(!s.matches('/v/a.md', stat(1_700_000_000_123_456_790n, 0n)))
+  s.recordExisting('/v/old.md', stat(-1n, 0n))
+  assert.ok(s.matches('/v/old.md', stat(-2n, 0n)))
+})
+
+test('milliseconds truncate toward 1970', () => {
   assert.equal(mtimeMs(stat(1_700_000_000_123_999_999n, 0n)), 1_700_000_000_123)
   assert.equal(mtimeMs(stat(-1_500_000n, 0n)), -1)
   assert.equal(mtimeMs(stat(-86_400_000_000_000n, 0n)), -86_400_000)

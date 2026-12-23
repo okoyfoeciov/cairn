@@ -603,7 +603,9 @@ test('a copy never deletes what somebody else put in the trash', (t) => {
   assert.deepEqual(entries(join(trash, 'info')), [])
 })
 
-test('a full copy keeps its record when the original will not go', (t) => {
+/* The person must be told both halves: the copy that is there to put back, and the
+ * original that is still in the vault. */
+test('a full copy stays when the original will not go, and the error says so', (t) => {
   if (process.getuid?.() === 0) return t.skip('root can delete anything')
   const { vault, trash } = fixture(t)
   for (const name of ['a', 'b', 'c']) {
@@ -611,12 +613,23 @@ test('a full copy keeps its record when the original will not go', (t) => {
     writeFileSync(join(vault, 'part', name, 'n.md'), name)
   }
   pretendOtherDisk(t)
+  const sw = new SelfWrites()
   whileReadOnly(join(vault, 'part/b'), () =>
     assert.throws(
-      () => trashWithMounts(join(vault, 'part'), ['/']),
-      /a full copy is in the Trash, but the original could not be deleted: .*Permission denied/
+      () => deleteEntry(join(vault, 'part'), 'part', false, sw, (abs) => trashWithMounts(abs, ['/'])),
+      (e) => {
+        assert.ok(e instanceof VaultError)
+        assert.deepEqual(e.wire, {
+          kind: 'originalLeft',
+          path: 'part',
+          message: 'Permission denied (os error 13)',
+        })
+        return true
+      }
     )
   )
+  assert.ok(existsSync(join(vault, 'part/b/n.md')))
+  assert.equal(sw.size, 0, 'a folder that is still there was recorded as gone')
   assert.deepEqual(contents(trash), ['files/part', 'info/part.trashinfo'])
   assert.equal(info(trash, 'part').path, join(vault, 'part'))
   for (const name of ['a', 'b', 'c']) {

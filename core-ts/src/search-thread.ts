@@ -4,7 +4,7 @@
 
 import { Worker } from 'node:worker_threads'
 
-import type { Snippet } from '../../src/ipc.d'
+import type { Snippet } from '../../src/ipc-types.ts'
 import type { NoteHit, SearchReply, SearchRequest, Task } from './search-job.ts'
 
 /** A thread looks every few ms whether it should stop. One that has not done so

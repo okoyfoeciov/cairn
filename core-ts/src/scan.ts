@@ -7,7 +7,7 @@ import type { BigIntStats, Dirent } from 'node:fs'
 import { join } from 'node:path'
 
 import { VaultError } from './error.ts'
-import { lstatOrUndefined } from './self-writes.ts'
+import { lstatOrUndefined, mtimeMs, unixSeconds } from './stat.ts'
 import { parseTempPid, sweepTemp } from './temp-names.ts'
 import { VaultTree } from './tree.ts'
 import type { Entry, Sort, TreeNode } from './tree.ts'
@@ -17,8 +17,6 @@ export const MAX_NODES = 50_000
 /** A folder this deep is listed, but not what is in it. The blob has one byte
  *  for the depth. */
 export const MAX_DEPTH = 255
-
-const MAX_U32 = 0xffff_ffff
 
 /** `sweep` is every leftover temporary file seen on the way: looking for them
  *  separately would be a second walk. */
@@ -117,7 +115,8 @@ function readEntries(dir: string, names: readonly string[], sweep: string[]): En
     }
     const type = st ?? listing?.get(name)
     if (type === undefined || !(type.isDirectory() || type.isFile())) continue
-    entries.push({ name, isDir: type.isDirectory(), mtime: st === undefined ? 0 : unixSeconds(st) })
+    const mtime = st === undefined ? 0 : unixSeconds(mtimeMs(st))
+    entries.push({ name, isDir: type.isDirectory(), mtime })
   }
   return entries
 }
@@ -128,8 +127,4 @@ function readListing(dir: string): Map<string, Dirent> {
   } catch {
     return new Map()
   }
-}
-
-function unixSeconds(st: BigIntStats): number {
-  return Math.min(Math.max(Number(st.mtimeNs / 1_000_000_000n), 0), MAX_U32)
 }

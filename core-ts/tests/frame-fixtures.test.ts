@@ -14,11 +14,11 @@ import {
   FLAG_BOM,
   FLAG_CRLF,
   NOTE_HEADER,
-  decodeNote,
   denormalise,
   encodeNote,
   normalise,
 } from '../src/note-frame.ts'
+import { decodeNote } from './decode-note.ts'
 
 const OUT =
   process.env['CAIRN_FRAME_FIXTURE_OUT'] ??
@@ -89,7 +89,7 @@ test('emit frame fixtures', () => {
     const got = decodeNote(frame)
     assert.equal(got.mtimeMs, mtimeMs, `${name}: mtime`)
     assert.equal(got.flags, flags, `${name}: flags`)
-    assert.ok(seen.equals(got.text), `${name}: content`)
+    assert.equal(got.text, seen.toString(), `${name}: content`)
 
     writeFileSync(join(OUT, `${name}.frame`), frame)
     writeFileSync(join(OUT, `${name}.src`), raw)

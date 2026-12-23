@@ -4,17 +4,10 @@
 import { constants } from 'node:os'
 import { getSystemErrorMap } from 'node:util'
 
-export type VaultErrorWire =
-  | { kind: 'notFound'; path: string }
-  | { kind: 'alreadyExists'; path: string }
-  | { kind: 'notADirectory'; path: string }
-  | { kind: 'notUtf8'; path: string }
-  | { kind: 'tooLarge'; path: string; bytes: number; limit: number }
-  | { kind: 'invalidName'; name: string; reason: string }
-  | { kind: 'invalidPath'; path: string; reason: string }
-  | { kind: 'conflict'; path: string; diskMtimeMs: number }
-  | { kind: 'trashUnavailable'; path: string; message: string }
-  | { kind: 'io'; path: string; code: number; message: string }
+import type { VaultError as PageError } from '../../src/ipc-types.ts'
+
+/** The page's type without the two kinds that nothing here raises. */
+export type VaultErrorWire = Exclude<PageError, { kind: 'noVault' | 'cancelled' }>
 
 export type VaultErrorKind = VaultErrorWire['kind']
 
@@ -86,6 +79,9 @@ const TEXT_BY_ERRNO: ReadonlyMap<number, string> = new Map(
   })
 )
 
+/** For a sentence of our own. What the page switches on is a `VaultError`. */
+export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
 export function errnoName(e: unknown): string | undefined {
   const code = (e as NodeJS.ErrnoException | null)?.code
   return typeof code === 'string' ? code : undefined
@@ -96,7 +92,7 @@ export function errnoName(e: unknown): string | undefined {
 export function osError(e: unknown): { code: number; message: string } {
   const err = e as NodeJS.ErrnoException | null
   const errno = typeof err?.errno === 'number' ? err.errno : 0
-  if (errno === 0) return { code: 0, message: err instanceof Error ? err.message : String(e) }
+  if (errno === 0) return { code: 0, message: errorText(e) }
   const text = TEXT_BY_ERRNO.get(-errno) ?? getSystemErrorMap().get(errno)?.[1] ?? String(err?.message)
   return { code: -errno, message: `${text} (os error ${-errno})` }
 }
@@ -141,6 +137,11 @@ export class VaultError extends Error {
   static trashUnavailable(path: string, message: string): VaultError {
     return new VaultError({ kind: 'trashUnavailable', path, message })
   }
+  /** A delete that ended halfway: a full copy is in the trash, and the original
+   *  could not be deleted, or a folder only in part. */
+  static originalLeft(path: string, message: string): VaultError {
+    return new VaultError({ kind: 'originalLeft', path, message })
+  }
 
   /** ALWAYS `io`, whatever the errno. For an operation on something other than
    *  the path the caller asked for (a temp file, a parent folder), so an ENOENT
@@ -179,6 +180,8 @@ function describe(w: VaultErrorWire): string {
       return `“${w.path}” was changed by another application since it was opened.`
     case 'trashUnavailable':
       return `“${w.path}” could not be moved to the Trash: ${w.message}`
+    case 'originalLeft':
+      return `A full copy of “${w.path}” is in the Trash, but the original could not be deleted: ${w.message}`
     case 'io':
       return w.path === '' ? w.message : `“${w.path}”: ${w.message}`
   }

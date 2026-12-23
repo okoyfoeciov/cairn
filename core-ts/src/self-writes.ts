@@ -1,48 +1,26 @@
 /* Which changes on disk are this app's own (CONTRACT §3.5). The watcher drops an
  * event whose file still carries a fingerprint recorded here. */
 
-import { lstatSync } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
+
+import { lstatOrUndefined } from './stat.ts'
 
 /** How many are held; the oldest goes first. Events are only read between
  *  commands, so this must hold everything a burst of commands records. */
 export const SELF_WRITE_CAP = 64
 export const SELF_WRITE_TTL_MS = 5_000
 
-/** Nanoseconds, so a genuine edit in the same second as our own write is still
- *  seen. 0 for a pre-1970 file. */
-export function mtimeNs(st: BigIntStats): bigint {
-  return st.mtimeNs < 0n ? 0n : st.mtimeNs
-}
-
-/** Whole milliseconds since 1970, truncated toward zero; negative before it. */
-export function mtimeMs(st: BigIntStats): number {
-  return Number(st.mtimeNs / 1_000_000n)
-}
-
-/** `undefined` when nothing is there, or when the disk cannot say. */
-export function lstatOrUndefined(abs: string): BigIntStats | undefined {
-  try {
-    return lstatSync(abs, { bigint: true })
-  } catch {
-    return undefined
-  }
-}
-
-/** `undefined` only when nothing is there. For a name that is about to be used: a
- *  rename replaces what has it, so a disk that cannot say is an error. */
-export function lstatIfAny(abs: string): BigIntStats | undefined {
-  return lstatSync(abs, { bigint: true, throwIfNoEntry: false })
-}
-
 interface Fingerprint {
+  /** Nanoseconds, so a genuine edit in the same second as our own write is still
+   *  seen. 0 for a pre-1970 file. */
   mtimeNs: bigint
   size: bigint
 }
 
 /** `undefined` when nothing is there. */
 function fingerprint(st: BigIntStats | undefined): Fingerprint | undefined {
-  return st === undefined ? undefined : { mtimeNs: mtimeNs(st), size: st.size }
+  if (st === undefined) return undefined
+  return { mtimeNs: st.mtimeNs < 0n ? 0n : st.mtimeNs, size: st.size }
 }
 
 const equal = (a: Fingerprint | undefined, b: Fingerprint | undefined): boolean =>

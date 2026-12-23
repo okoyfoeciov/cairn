@@ -61,9 +61,9 @@ export function mountChrome(root: ParentNode = document): void {
  * renders with three empty 44px holes in it.
  *
  * index.html ships `data-os="macos"` and this only ever overwrites it with
- * `linux`, on the one signal that cannot be wrong: `window.__CAIRN_OS__`, set
- * by lib.rs's initialization script under `#[cfg(target_os = "linux")]`.  There
- * is deliberately no `navigator.userAgent` fallback — see globals.d.ts.
+ * `linux`, on the one signal that cannot be wrong: `window.__CAIRN_OS__`, which
+ * the preload script takes from `process.platform`.  There is deliberately no
+ * `navigator.userAgent` fallback — see globals.d.ts.
  *
  * Two things ride on this attribute, and the SECOND ONE IS A BUG FIX, not new
  * behaviour: `.window-controls` is `display: none` without it (chrome.css), and
@@ -272,9 +272,8 @@ export function setSidebarW(w: number, root: ParentNode = document): void {
  *
  * CLAMPED AGAINST THE LIVE WINDOW, not trusted. A width saved on a 3440px
  * monitor would leave no editor at all on a 900px one, and `state.json` is a
- * plain file a person can edit. Rust rejects nonsense (`sane_sidebar_w`); this
- * enforces the layout policy, because only the page knows how wide the window
- * actually is right now.
+ * plain file a person can edit, out of which the shell hands over any number.
+ * Only the page knows how wide the window actually is right now.
  */
 function applySidebarW(root: ParentNode): void {
   const saved = window.__CAIRN_SIDEBAR_W__
@@ -285,7 +284,7 @@ function applySidebarW(root: ParentNode): void {
   // 180, which is `SIDEBAR_MIN`, because `max(SIDEBAR_MIN, 0 - EDITOR_MIN)` is
   // the floor.  Every restored width would have collapsed to the minimum.
   //
-  // So apply the value Rust already sanity-bounded, unclamped, and let
+  // So apply the value as it is, and let
   // `reclampSidebar` in wireChrome enforce the layout policy on the first frame
   // — by which time the window has a real width.
   setSidebarW(usableWidth() > 0 ? clampSidebarW(saved, usableWidth()) : saved, root)
@@ -454,7 +453,7 @@ export const WATCH_DEGRADED_ERROR = 'File-watching stopped.'
 
 /** Pure, so the reason→copy mapping is testable without a DOM. An unknown
  *  reason falls to the general line rather than throwing: §1.4 pins the union at
- *  two values, and a third arriving from a future Rust must not blank the bar. */
+ *  two values, and a third one from the core must not blank the bar. */
 export function watchDegradedText(reason: string): string {
   return reason === 'watch-limit' ? WATCH_DEGRADED_LIMIT : WATCH_DEGRADED_ERROR
 }
@@ -482,11 +481,11 @@ export function watchDegradedText(reason: string): string {
  * for free; `setVaultLost` anchors on `.watch-degraded, .cap-banner` and so
  * lands above it for free.  Three functions, one order, no coordination.
  *
- * THE BUTTON IS LABELLED `Refresh` AND MUST STAY SO.  Both Rust hint strings —
- * `watcher.rs`'s `degrade_hint` and `app.rs`'s `emit_degraded`, which are
- * byte-identical copies — end "Use Refresh to pick up changes.", and that
- * sentence is shown to the user in this bar's tooltip.  Rename the button and
- * the copy becomes a lie about a control that no longer exists.
+ * THE BUTTON IS LABELLED `Refresh` AND MUST STAY SO.  Both of the core's hints
+ * (`degradeHint` in core-ts/src/watcher.ts) end "Use Refresh to pick up
+ * changes.", and that sentence is shown to the user in this bar's tooltip.
+ * Rename the button and the copy becomes a lie about a control that does not
+ * exist.
  *
  * UNLIKE THE OLD OPACITY TOGGLE, THIS CHANGES LAYOUT.  The bar is a flex child
  * of `.sidebar`, so the live scroller loses 48px and owner 04 re-sizes the row
@@ -498,7 +497,7 @@ export function setWatchDegraded(reason: string, hint: string, root: ParentNode 
   if (!sidebar) return
 
   const line = watchDegradedText(reason)
-  // The hint is Rust's and is the actionable half; it goes in the tooltip
+  // The hint is the core's and is the actionable half; it goes in the tooltip
   // because it does not fit 412px, and the bar clips rather than wraps.
   const full = hint ? line + ' ' + hint : line
 
@@ -649,8 +648,8 @@ export interface ChromeDeps {
   pickVault(): void
   /** §7.3 case 8's `[ Re-open ]`: `open_vault` on the same root again. */
   reopenVault(): void
-  /** §7.2: Mod-s flushes and returns true to suppress the webview's own save
-   *  dialog.  Rust does no autosave timing and holds no dirty buffer. */
+  /** §7.2: Mod-s flushes.  The core does no autosave timing and holds no dirty
+   *  buffer. */
   flushNow(reason: string): Promise<void>
   /** §7.3 case 8, the half that is not chrome's: stop autosave, mark the buffer
    *  read-only, freeze the tree.  Called once, when the event arrives. */
@@ -721,9 +720,9 @@ export function wireChrome(deps: ChromeDeps, root: ParentNode = document): Chrom
      cheaper than a platform branch here that a later reader has to keep in sync
      with the one in chrome.css.  Nothing is emitted until something is clicked.
 
-     `close` is the ✕ and it goes through §1.6: Rust answers this event with
-     `window.close()`, which raises `CloseRequested`, which arms the flush
-     handshake.  It is NOT a quit shortcut and must never become one. */
+     `close` is the ✕ and it goes through §1.6: the shell answers this event
+     with `win.close()`, whose `close` event arms the flush handshake.  It is NOT
+     a quit shortcut and must never become one. */
   const controls = root.querySelector<HTMLElement>('.window-controls')
   on(root.querySelector('.win-minimize'), 'click', () => emitWindowControl('minimize'))
   on(root.querySelector('.win-maximize'), 'click', () => emitWindowControl('toggle-maximize'))
@@ -731,9 +730,9 @@ export function wireChrome(deps: ChromeDeps, root: ParentNode = document): Chrom
 
   /* The middle control's glyph follows the window, not the click: a maximize
      that the WM refused, a keyboard-driven un-maximize and a double-click on
-     the drag region (which invokes `internal_toggle_maximize` inside drag.js,
-     where nothing here can see it) all have to land on the same icon.  So the
-     state is Rust's and arrives as `nc://window-state`.
+     the drag region (which the window system handles, where nothing here can
+     see it) all have to land on the same icon.  So the state is the shell's and
+     arrives as `nc://window-state`.
 
      Repainting through `paintIcons` rather than assigning `innerHTML` here is
      §6.1: icons.ts is the only file in the app that may write markup. */
@@ -910,9 +909,7 @@ export function wireChrome(deps: ChromeDeps, root: ParentNode = document): Chrom
       e.preventDefault()
       deps.toggleFind()
     } else if (k === 's') {                                                   // ⌘S   save
-      // §7.2: Mod-s flushes AND suppresses the webview's own save dialog.
-      // preventDefault is the load-bearing half — without it WebKit opens a
-      // native save panel over a note that is already being written.
+      // §7.2: Mod-s flushes, and nothing else may act on the key.
       e.preventDefault()
       guard(deps.flushNow('shortcut'), 'flush')
     }
@@ -963,7 +960,7 @@ function isTabMod(e: KeyboardEvent): boolean {
  * `--pixeltest` chain.
  *
  * On the first animation frame after `nc://vault-opened`, if the probe was
- * injected, run it in gate mode and emit the report.  main.rs (07) listens,
+ * injected, run it in gate mode and emit the report.  The shell (07) listens,
  * prints one JSON line to stdout and exits 0 iff `ok`; that exit code IS gate
  * G9, and no other process needs to understand the event.
  *

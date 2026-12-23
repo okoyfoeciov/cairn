@@ -18,28 +18,28 @@
  * Nothing is silently accepted-then-rejected.  On `invalidName` /
  * `alreadyExists` the editor STAYS OPEN with the message inline.
  *
- * Rust re-validates independently: `validate_name` (create/rename) and
- * `validate_rel_for_lookup` (resolution) are DIFFERENT FUNCTIONS (M52), and the
- * frontend filter is a COURTESY, NEVER THE GUARANTEE.  `validateName` below is a
- * transcription of core/src/path.rs's `validate_name`, rule for rule and in
- * the same order, so the two cannot disagree about which name is legal — but the
- * commit path still surfaces whatever Rust says, and Rust's answer wins.
+ * The core re-validates independently (core-ts/src/path.ts): `validateName`
+ * (create/rename) and `validateRelForLookup` (resolution) are DIFFERENT FUNCTIONS
+ * (M52), and the frontend filter is a COURTESY, NEVER THE GUARANTEE.
+ * `validateName` below has the core's rules in the same order, so the two cannot
+ * disagree about which name is legal — but the commit path still surfaces
+ * whatever the core says, and the core's answer wins.
  *
  * §5.12.4.3: the inline message is a small `position: fixed` element appended to
  * <body> for exactly as long as it is shown.  It never scrolls and it is never a
  * viewport-sized layer, so it cannot become the document's third scrollable box.
  */
 
-/* ── the character rules (path.rs RESERVED + the C0 range) ─────────────────── */
+/* ── the character rules (the core's RESERVED + the C0 range) ──────────────── */
 
-/** path.rs `RESERVED`: the nine characters no vault name may contain. */
+/** The nine characters no vault name may contain. */
 export const RESERVED_CHARS = '\\/:*?"<>|'
 
-/** path.rs `MAX_NAME_BYTES`.  Bytes, not UTF-16 code units — a name of 128 CJK
+/** Bytes, not UTF-16 code units, as in the core — a name of 128 CJK
  *  characters is 384 bytes and is refused. */
 export const MAX_NAME_BYTES = 255
 
-/** path.rs `DEVICE_NAMES`, all 22.  Compared ASCII-case-insensitively against
+/** All 22 of Windows' device names.  Compared ASCII-case-insensitively against
  *  the stem (everything before the FIRST '.'), which is what makes `NUL.md`
  *  and `nul.tar.gz` both illegal. */
 const DEVICE_NAMES = [
@@ -67,7 +67,7 @@ export function sanitizeNameInput(data: string): string {
   return out
 }
 
-/** UTF-8 byte length, because path.rs measures `name.len()` in bytes.  It also
+/** UTF-8 byte length, because the limit on a name is in bytes.  It also
  *  runs over a whole note on every save (`editor.ts`), so it allocates nothing:
  *  not `TextEncoder`, which copies the document, and never `.length`, which
  *  counts UTF-16 units and understates a CJK note by two thirds. */
@@ -89,14 +89,15 @@ export function utf8Length(s: string): number {
 export type NameCheck = { ok: true } | { ok: false; reason: string }
 
 /**
- * CONTRACT §7.3 case 11, the `validate_name` row — CREATION AND RENAME TARGETS
- * ONLY.  Never applied to a lookup path: that is `validate_rel_for_lookup`, a
- * different and far weaker function (M52), and conflating the two is what made
- * legitimate notes visible-but-permanently-unopenable.
+ * CONTRACT §7.3 case 11, the name row — CREATION AND RENAME TARGETS ONLY.  Never
+ * applied to a lookup path: that is the core's `validateRelForLookup`, a different
+ * and far weaker function (M52), and conflating the two would make legitimate
+ * notes visible-but-permanently-unopenable.
  *
- * Rule order and reason strings are core/src/path.rs:61-93 verbatim, so a
- * name refused here is refused there with the same sentence and the user never
- * sees two different explanations for one keystroke.
+ * Rule order and reason strings are those of `validateName` in
+ * core-ts/src/path.ts verbatim, so a name refused here is refused there with the
+ * same sentence and the user never sees two different explanations for one
+ * keystroke.
  */
 export function validateName(name: string): NameCheck {
   if (name.length === 0) return { ok: false, reason: 'a name cannot be empty' }
@@ -115,18 +116,17 @@ export function validateName(name: string): NameCheck {
   if (name.endsWith('.')) return { ok: false, reason: 'a name cannot end with a period' }
   const stem = name.split('.')[0] ?? name
   for (const d of DEVICE_NAMES) {
-    // ASCII-only folding, because path.rs compares with `eq_ignore_ascii_case`.
-    // `String.toUpperCase()` is Unicode-aware and folds characters Rust leaves
-    // alone, which would make the frontend refuse a name Rust accepts — a note
-    // the user cannot create with no explanation that matches the real rule.
+    // ASCII-only folding, as in the core.  `String.toUpperCase()` is Unicode-aware
+    // and folds characters that the core leaves alone, which would make the
+    // frontend refuse a name the core accepts — a note the user cannot create with
+    // no explanation that matches the real rule.
     if (eqAsciiIgnoreCase(d, stem))
       return { ok: false, reason: 'this name is reserved on Windows' }
   }
   return { ok: true }
 }
 
-/** `str::eq_ignore_ascii_case`, exactly: A-Z/a-z fold, every other code unit is
- *  compared as-is. */
+/** A-Z/a-z fold, every other code unit is compared as-is. */
 function eqAsciiIgnoreCase(a: string, b: string): boolean {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) {
@@ -177,15 +177,15 @@ export function rebasePath(path: string, oldPath: string, newPath: string): stri
 }
 
 /** §0.55 E108.  A book is a tree file whose trailing `.epub` is ASCII-case
- *  insensitive, exactly as `core/src/path.rs` scans it. */
+ *  insensitive, exactly as the core's `isEpub`. */
 export function isBookPath(path: string): boolean {
   return path.length > 5 && path.slice(-5).toLowerCase() === '.epub'
 }
 
 /** E112.  Only a note reaches the editor: a name ending `.md`, ASCII case-
- *  insensitive and longer than the extension, exactly `core/src/path.rs`'s
- *  `is_md`.  Everything else in the tree that is not a book is an attachment,
- *  and the core refuses to read or write one as a note. */
+ *  insensitive and longer than the extension, exactly as the core's `isMd`.
+ *  Everything else in the tree that is not a book is an attachment, and the core
+ *  refuses to read or write one as a note. */
 export function isNotePath(path: string): boolean {
   const name = basename(path)
   return name.length > 3 && name.slice(-3).toLowerCase() === '.md'
@@ -232,8 +232,8 @@ export function displayName(rel: string): string {
  *     in practice) must not produce `//Notes`.  POSIX leaves a leading `//`
  *     implementation-defined, so it is trimmed rather than relied on.
  * No separator is inserted anywhere else: `rel` never begins with `/` (§1.5
- * vault-relative paths are `a/b/c.md`), which `validate_rel_for_lookup`
- * enforces on the Rust side.
+ * vault-relative paths are `a/b/c.md`), which the core's `validateRelForLookup`
+ * enforces.
  */
 export function absolutePath(root: string, rel: string): string {
   const base = root.length > 1 && root.endsWith('/') ? root.slice(0, -1) : root
@@ -536,8 +536,9 @@ export function kindOf(err: unknown, fallback = ''): string {
 
 /** A VaultError (§1.5) or an Error, rendered as one line.  The frontend
  *  switches on `kind` and MUST NOT parse `message`, which is OS-localised — so
- *  every sentence below is OURS, and `message` is only ever appended for `io`,
- *  where the OS string is the only thing that says what actually went wrong. */
+ *  every sentence below is OURS, and `message` is only ever shown for `io` and
+ *  `originalLeft`, where the OS string is the only thing that says what actually
+ *  went wrong. */
 export function messageOf(err: unknown): string {
   if (err && typeof err === 'object' && 'kind' in err) {
     const e = err as { kind: string; reason?: string; path?: string; message?: string
@@ -553,6 +554,8 @@ export function messageOf(err: unknown): string {
       case 'invalidPath':      return e.reason ?? 'That path cannot be used.'
       case 'conflict':         return 'This note changed on disk since it was opened.'
       case 'trashUnavailable': return 'The Trash is not available for this location.'
+      case 'originalLeft':
+        return `A full copy is in the Trash, but the original could not be deleted: ${e.message ?? 'no reason was given'}.`
       case 'io':               return e.message ?? 'The file could not be read or written.'
       case 'cancelled':        return 'Cancelled.'
       default:                 return 'Something went wrong.'

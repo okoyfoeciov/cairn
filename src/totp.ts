@@ -68,8 +68,7 @@
  *
  * `crypto.subtle` IS available (measured) — `app://cairn` is registered
  * `secure`, so `isSecureContext === true`, and HMAC-SHA-1 returns its 20
- * bytes.  So there is no hand-rolled SHA-1 here and no new Rust dependency;
- * that was checked before it was assumed.
+ * bytes.  So there is no hand-rolled SHA-1 here.
  */
 
 import type { EditorState, Extension, Range } from '@codemirror/state'

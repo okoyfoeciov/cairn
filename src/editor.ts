@@ -1428,7 +1428,7 @@ function backgroundFlush(reason: FlushReason): Promise<void> {
  * can only wait for work that is ON the chain.  A write issued outside it is
  * invisible to the §7.3 case 3 guard, which is exactly how `saveAs` used to
  * re-open finding F3's ~5.04 ms in-flight window: the guard could return
- * `'proceed'` with a *Save as…* rename still running inside Rust.
+ * `'proceed'` with a *Save as…* rename still running in the core.
  *
  * `chain` keeps a SWALLOWED copy of the tail, so one refused write can never
  * poison the next caller (dirty-delete.test.mjs pins that).  The returned
@@ -1519,19 +1519,19 @@ export function flushNow(reason: FlushReason): Promise<void> {
  *
  * THIS IS WHAT CLOSES FINDING F3'S WINDOW, and it is three lines because
  * `flushNow`, `keepMine` and every autosave already serialise through one
- * promise chain.  F3, exactly: `x-create: '0'` (§7.1 rule 1) makes an autosave
- * issued AFTER the delete unable to resurrect the note — step 1b stats the
- * destination, finds it gone, returns `NotFound`, and `dl_05` proves it.  It
- * does NOT close a write that had already passed step 1b when the delete
- * landed, because step 8's `fs::rename` creates the destination whether or not
- * it existed.  That window is `write_all` + `sync_data`, measured at 5.04 ms
- * for an 11 KB note on APFS.  Cancelling the timers does not close it either:
- * cancelling stops a write from being ISSUED and does nothing to one already
- * running.
+ * promise chain.  F3, exactly: `create: false` (§7.1 rule 1) makes an autosave
+ * issued AFTER the delete unable to resurrect the note — the core finds the
+ * destination gone and answers `notFound`.  It says nothing about a write that is
+ * already under way when the delete lands: the rename at its end creates the
+ * destination whether or not it existed.  Writing and flushing before that rename
+ * was measured at 5.04 ms for an 11 KB note on APFS.  Cancelling the timers does
+ * not close that window either: cancelling stops a write from being ISSUED and
+ * does nothing to one already running.  (The core runs one command at a time,
+ * which closes it from the other side too.  This holds whatever the core does.)
  *
  * Awaiting the chain does, because the chain's tail is the `writeNote` INVOKE,
- * and that promise resolves only after Rust has returned a receipt — i.e. after
- * step 8's rename has already happened.  So when this resolves, there is no
+ * and that promise resolves only after the core has returned a receipt — i.e.
+ * after its rename has already happened.  So when this resolves, there is no
  * rename left to race.
  *
  * THAT HOLDS ONLY WHILE EVERY WRITE IS ON THE CHAIN.  `saveAs` used to call
@@ -1632,7 +1632,7 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
   // further write IMPOSSIBLE rather than merely unlikely: `scheduleAutosave()`
   // returns on `!open`, `write()` returns on `!note`, and `flushNow` therefore
   // resolves without touching the disk.  Without it the user can still type
-  // during `delete_entry`'s IPC round trip, and only `x-create: '0'` would be
+  // during `delete_entry`'s IPC round trip, and only `create: false` would be
   // left to catch the result.
   //
   // The contract prints this on the two dirty branches; it is done on the
@@ -1654,7 +1654,7 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
 /**
  * What a flush actually did.  `'skipped'` is returned, never thrown, on every
  * `flushWouldSkip()` row; `'written'` means `writeNote` returned a receipt —
- * i.e. Rust's atomic rename has already happened.
+ * i.e. the core's atomic rename has already happened.
  *
  * The two are a TYPE and not a comment so that a future edit which adds another
  * early return has to say which one it is.
@@ -1663,8 +1663,9 @@ type WriteOutcome = 'written' | 'skipped'
 
 /**
  * §7.1 rule 1 IS THIS SIGNATURE: there is no `create` parameter, so no autosave,
- * idle, blur, close or *Keep mine* write can ever set `x-create: '1'`.  The one
- * `create: true` call site in the app is `doSaveAs` below (X16, dl_06).
+ * idle, blur, close or *Keep mine* write can ever ask for a new file.  The one
+ * `create: true` call site in the app is `doSaveAs` below (X16), and
+ * core-ts/tests/dataloss.test.ts reads this source to keep it so.
  */
 async function write(
   baseOverride: number | null | undefined,
@@ -1702,7 +1703,7 @@ async function write(
 }
 
 /**
- * §7.3 case 7's *Keep mine*: re-write with `x-base-mtime: ""` (force overwrite).
+ * §7.3 case 7's *Keep mine*: re-write with `baseMtimeMs: null` (force overwrite).
  * Before the overwrite, the DISK (losing) version is snapshotted to a
  * `<stem>.conflict-<secs>.md` sidecar in the same folder through the ordinary
  * create/write commands — best effort, never vetoing the overwrite the user
@@ -1778,7 +1779,7 @@ export async function reloadFromDisk(): Promise<void> {
 }
 
 /**
- * §7.3 case 5's *Save as…* — the ONLY producer of `x-create: '1'` in the whole
+ * §7.3 case 5's *Save as…* — the ONLY producer of `create: true` in the whole
  * app (X16).  No base mtime: there is nothing to conflict against.  An existing
  * destination comes back `alreadyExists` (§7.1 step 1c) and the editor stays open.
  *
@@ -1815,7 +1816,7 @@ async function doSaveAs(newPath: string): Promise<void> {
  *      older write's receipt handling, so the receipt for the OLD path could
  *      land on the NEW one.
  *   2. `settleWrites()` could not see it.  The chain's tail is the `writeNote`
- *      invoke, which resolves only after Rust's step 8 rename — that is what
+ *      invoke, which resolves only after the core's rename — that is what
  *      makes `settleWrites()` close finding F3's ~5.04 ms window rather than
  *      narrow it.  A write outside the chain is simply not waited for, so
  *      `guardDeleteOfOpenNote` could return `'proceed'` with a rename genuinely
@@ -1851,7 +1852,7 @@ function commitFocusedWidgetEditor(): void {
  * §1.6's frontend half.  The shell listens for `nc://flush-and-close` and calls
  * this; `{ok:false}` means `confirm_close(false, kind)` and the modal — a flush
  * that REJECTS cancels the close.  Only a flush that has not returned at all
- * after 2,000 ms may fall through to Rust's watchdog, which is why this never
+ * after 2,000 ms may fall through to the core's watchdog, which is why this never
  * imposes a timeout of its own.
  */
 export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kind: string }> {
@@ -1881,8 +1882,8 @@ export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kin
 const DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i
 
 /** §7.3 case 11's name-level rules, in the title's own words.  The character
- *  rules are `inline-edit.ts`'s, shared with the tree, and Rust's
- *  `validate_name` is the authority for both. */
+ *  rules are `inline-edit.ts`'s, shared with the tree, and the core's
+ *  `validateName` is the authority for both. */
 export function validateName(name: string): string | null {
   if (name.trim() === '') return 'Name cannot be empty'
   if (sanitizeNameInput(name) !== name) return 'Name contains an illegal character'

@@ -27,7 +27,7 @@
  *      REJECTING ABORTS THE SWITCH.  Never resolve on a failed flush: the
  *      buffer is the user's text and the outgoing vault is where it belongs.
  *   4. §1.6's quit handshake flushes the EDITOR BUFFER FIRST and `state.json`
- *      SECOND, then answers `confirm_close`.  Rust closes the moment it gets a
+ *      SECOND, then answers `confirm_close`.  The core closes as soon as it gets a
  *      `true`, so anything not written before that call is lost.
  */
 
@@ -236,7 +236,7 @@ function linkHost(): void {
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * 3.  §4.3 — the vault switch.  The order is normative on both sides and steps
- *     1-5 are the FRONTEND's, run before Rust is asked for anything.
+ *     1-5 are the FRONTEND's, run before the core is asked for anything.
  * ═══════════════════════════════════════════════════════════════════════════ */
 async function releaseVault(reason: string): Promise<void> {
   noteTab.cancelOpens()
@@ -377,7 +377,7 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   const cameBack = lostRoot() === info.root
   vaultApplied(info)
   if (switched) noteTab.seedLastNote(info.lastNote)
-  // §0.55 E108's READ PATH.  `info.bookmarks` is already sanitised by Rust and
+  // §0.55 E108's READ PATH.  `info.bookmarks` is already sanitised by the core and
   // is per-vault keyed; the reader hands positions back through `patchUi`.
   if (switched) loadBookmarks(info.bookmarks)
 
@@ -408,7 +408,7 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
 
   // The tree: `setExpanded`, the snapshot, then `setScrollTop`, in that order
   // (this file's header, rule 1).  §7.6.1: `info.expanded` and `info.scrollTop` are
-  // the view state saved for this vault.  Rust has already truncated `expanded` to
+  // the view state saved for this vault.  The core has already truncated `expanded` to
   // 2,000 and clamped `scrollTop` finite and >= 0, so nothing is re-validated here.
   //
   // ONLY WHEN `switched`: a `rescan_all` and a re-emitted `nc://vault-opened` both
@@ -498,7 +498,7 @@ async function askToQuit(title: string, detail: string, keepLabel = 'Keep editin
 
 async function flushAndClose(): Promise<void> {
   // EDITOR BUFFER FIRST, THE MEMOIR PAGE'S SECOND, `state.json` LAST (§1.6,
-  // §7.6).  Rust closes the instant it sees `confirm_close(true)`, so every
+  // §7.6).  The core closes as soon as it sees `confirm_close(true)`, so every
   // write must be on disk before that call — not merely started.
   //
   // §0.64 E117: text still waiting for its vault is in no buffer the flushes

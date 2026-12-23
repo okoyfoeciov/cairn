@@ -15,7 +15,6 @@ import {
   readlinkSync,
   realpathSync,
   renameSync,
-  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -24,10 +23,10 @@ import type { BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import { copyWhole, isUnchanged, syncFolder } from './copy-file.ts'
-import { errnoName, orIo, quietly, VaultError } from './error.ts'
+import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
 import { withRegular } from './read.ts'
 import { joinBytes, removeTree } from './remove-tree.ts'
-import { lstatIfAny } from './self-writes.ts'
+import { isFolder, lstatIfAny } from './stat.ts'
 
 const BIGINT = { bigint: true } as const
 const S_ISVTX = 0o1000
@@ -35,9 +34,7 @@ const S_ISVTX = 0o1000
 const PRIVATE = 0o700
 
 /** Throws an Error whose message a person can read. The item is then still where
- *  it was and nothing is in the trash, with one exception, which the message
- *  names: a full copy is in the trash, and the original could only be deleted in
- *  part or not at all. */
+ *  it was and nothing is in the trash, unless it is a `VaultError.originalLeft`. */
 export function trashOnLinux(abs: string): void {
   trashWithMounts(abs, mountPoints())
 }
@@ -96,14 +93,6 @@ function trashOnDisk(top: string): string {
   return own
 }
 
-function isFolder(path: string): boolean {
-  try {
-    return statSync(path).isDirectory()
-  } catch {
-    return false
-  }
-}
-
 function diskOf(path: string, mounts: readonly string[]): string {
   let best = '/'
   for (const mount of mounts) {
@@ -158,8 +147,7 @@ function moveInto(trash: string, item: string): void {
   try {
     removeTree(item)
   } catch (e) {
-    const { message } = VaultError.io(item, e)
-    throw new Error(`a full copy is in the Trash, but the original could not be deleted: ${message}`)
+    throw VaultError.originalLeft(item, osError(e).message)
   }
 }
 

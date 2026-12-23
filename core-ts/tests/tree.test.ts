@@ -536,7 +536,7 @@ test('a longer name that starts with a shorter one’s stem sorts after it', () 
   const want = ['Note 0212.md', 'Note 0212 a very long filename.md', 'Note 0213.md']
   const t = flat(['Note 0213.md', 'Note 0212 a very long filename.md', 'Note 0212.md'])
   assert.deepEqual(names(t), want)
-  t.setSort(SORT_NAME_DESC, 2)
+  t.setSort(SORT_NAME_DESC)
   assert.deepEqual(names(t), want.toReversed())
 })
 
@@ -571,9 +571,9 @@ test('files sort by their basename and a tied stem falls to the on-disk name', (
   for (const order of [created, created.toReversed()]) {
     const t = flat(order)
     assert.deepEqual(names(t), want)
-    t.setSort(SORT_NAME_DESC, 2)
+    t.setSort(SORT_NAME_DESC)
     assert.deepEqual(names(t), want.toReversed(), 'the exact mirror, the tie-break included')
-    t.setSort(SORT_NAME_ASC, 3)
+    t.setSort(SORT_NAME_ASC)
     assert.deepEqual(names(t), want)
     assert.deepEqual(names(flat(order, 7_000, SORT_MTIME_DESC)), want)
     assert.deepEqual(names(flat(order, 7_000, SORT_MTIME_ASC)), want)
@@ -605,25 +605,20 @@ test('the four sort orders and their stability', () => {
   const t = read()
   assert.deepEqual(names(t), ['Alpha', 'zeta', 'apple.md', 'Note 2.md', 'Note 10.md'])
 
-  t.setSort(SORT_NAME_DESC, 2)
+  t.setSort(SORT_NAME_DESC)
   assert.deepEqual(names(t), ['zeta', 'Alpha', 'Note 10.md', 'Note 2.md', 'apple.md'])
-  assert.equal(t.epoch, 2)
 
   /* Folders stay first, in the order of their own times. */
-  t.setSort(SORT_MTIME_DESC, 3)
+  t.setSort(SORT_MTIME_DESC)
   assert.deepEqual(names(t), ['Alpha', 'zeta', 'Note 10.md', 'apple.md', 'Note 2.md'])
-  t.setSort(SORT_MTIME_ASC, 4)
+  t.setSort(SORT_MTIME_ASC)
   assert.deepEqual(names(t), ['zeta', 'Alpha', 'Note 2.md', 'apple.md', 'Note 10.md'])
 
-  t.setSort(SORT_NAME_ASC, 5)
+  t.setSort(SORT_NAME_ASC)
   assert.deepEqual(names(t), names(read()), 'a re-sort agrees with the first sort')
 
-  /* A new epoch makes the page rebuild its whole tree. */
-  t.setSort(SORT_NAME_ASC, 99)
-  assert.equal(t.epoch, 5)
-
   for (const mode of [SORT_NAME_ASC, SORT_NAME_DESC, SORT_MTIME_DESC, SORT_MTIME_ASC] as const) {
-    t.setSort(mode, t.epoch + 1)
+    t.setSort(mode)
     const b = blobOf(t)
     assert.equal(b.sort, mode)
     assert.deepEqual(b.rels(), names(t), `mode ${mode}`)
@@ -632,7 +627,7 @@ test('the four sort orders and their stability', () => {
 
 test('setSort reaches every folder', () => {
   const t = treeOf({ A: { B: { '1.md': 1, '2.md': 2 }, 'x.md': 1, 'y.md': 2 }, 'z.md': 1 })
-  t.setSort(SORT_NAME_DESC, 2)
+  t.setSort(SORT_NAME_DESC)
   assert.deepEqual(preorderRels(t), [
     'A',
     'A/B',
@@ -658,7 +653,7 @@ test('time modes are stable across rescans', () => {
   for (const mode of [SORT_MTIME_DESC, SORT_MTIME_ASC] as const) {
     for (const order of [sorted, sorted.toReversed(), shuffled]) {
       const t = flat(order, 1_700_000_000)
-      t.setSort(mode, 2)
+      t.setSort(mode)
       assert.deepEqual(names(t), sorted, 'the names decide, ascending in both time modes')
     }
   }

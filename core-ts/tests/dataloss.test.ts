@@ -31,18 +31,19 @@ import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import ts from 'typescript'
 
-import type { RenameResult, VaultInfo, WriteReceipt } from '../../src/ipc.d'
+import type { RenameResult, VaultInfo, WriteReceipt } from '../../src/ipc-types.ts'
 import { seams as saveSeams } from '../src/atomic-write.ts'
 import * as client from '../src/client.ts'
 import { Core } from '../src/core.ts'
 import { VaultError } from '../src/error.ts'
 import type { VaultErrorWire } from '../src/error.ts'
-import { decodeNote, FLAG_BOM, FLAG_CRLF, MAX_NOTE_BYTES } from '../src/note-frame.ts'
-import type { DecodedNote } from '../src/note-frame.ts'
-import { mtimeMs } from '../src/self-writes.ts'
+import { FLAG_BOM, FLAG_CRLF, MAX_NOTE_BYTES } from '../src/note-frame.ts'
+import { mtimeMs } from '../src/stat.ts'
 import { parseRenameTmp, parseTempPid } from '../src/temp-names.ts'
 import { trashWithMounts } from '../src/trash.ts'
 import { seams as watchSeams } from '../src/watcher.ts'
+import { decodeNote } from './decode-note.ts'
+import type { PageNote } from './decode-note.ts'
 
 const REPO = realpathSync(new URL('../..', import.meta.url))
 const IS_ROOT = process.getuid?.() === 0
@@ -147,7 +148,7 @@ class Session {
   }
 
   /** Opens a note as the page does, which also makes it the open one. */
-  read(rel: string): DecodedNote {
+  read(rel: string): PageNote {
     return decodeNote(this.core.readNote(rel, true))
   }
 
@@ -399,7 +400,7 @@ test('killed at any moment, the note is whole and the next open cleans up', asyn
 
     const s = f.open()
     assert.deepEqual(entries(f.root), ['A', 'Misc.md', 'Notes'], `round ${round}`)
-    assert.ok(now.equals(s.read('Misc.md').text), 'the note does not open as it is on the disk')
+    assert.ok(s.read('Misc.md').text === now.toString(), 'the note does not open as it is on the disk')
   }
   assert.ok(wrote > 0, 'no save finished, so nothing was killed among saves')
   assert.ok(debris > 0, 'no kill left a file behind, so there was nothing to clean up')
@@ -422,7 +423,7 @@ test('opening a vault deletes what a dead process left, and nothing else', (t) =
   assert.ok(!existsSync(left), 'the leftover is still there')
   assert.ok(existsSync(live), 'the file of a running program was deleted')
   assert.equal(read(theirs), "the user's own file")
-  assert.equal(Buffer.from(s.read('Renamed.md').text).toString(), 'the only copy\n')
+  assert.equal(s.read('Renamed.md').text, 'the only copy\n')
 })
 
 /* ══ case 2: quit with unsaved text ══ */
@@ -502,7 +503,7 @@ test('a late autosave never brings a deleted note back', async (t) => {
   const f = new Fixture(t)
   const s = f.open()
   const opened = s.read('Misc.md')
-  assert.equal(Buffer.from(opened.text).toString(), 'before\n')
+  assert.equal(opened.text, 'before\n')
   assert.equal(s.info.lastNote, 'Misc.md')
 
   s.core.deleteEntry('Misc.md', true)
@@ -1101,7 +1102,7 @@ test('a name the app would never make still opens, saves, renames and deletes', 
     s.save(rel, 'edited\n', s.read(rel).mtimeMs)
     assert.equal(read(f.abs(rel)), 'edited\n')
     const renamed = s.core.renameEntry(rel, 'fine').path
-    assert.equal(Buffer.from(s.read(renamed).text).toString(), 'edited\n')
+    assert.equal(s.read(renamed).text, 'edited\n')
     s.core.deleteEntry(renamed, true)
     assert.ok(!existsSync(f.abs(renamed)))
   }

@@ -27,17 +27,17 @@ import { after, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import type { SearchMsg, VaultInfo } from '../../src/ipc.d'
+import type { SearchMsg, VaultInfo } from '../../src/ipc-types.ts'
 import { seams as writeSeams } from '../src/atomic-write.ts'
 import { Core } from '../src/core.ts'
 import { probeDir } from '../src/disk-probe.ts'
 import { VaultError } from '../src/error.ts'
-import { decodeNote } from '../src/note-frame.ts'
 import { FILE_FRAME_HEADER, FILE_FRAME_MAGIC } from '../src/read.ts'
 import { Search } from '../src/search.ts'
 import { SORT_MTIME_DESC, SORT_NAME_ASC, SORT_NAME_DESC } from '../src/tree.ts'
 import { degradeHint, VaultWatcher, WatchStartError } from '../src/watcher.ts'
 import type { DegradeReason, WatchEvent } from '../src/watcher.ts'
+import { decodeNote } from './decode-note.ts'
 import { patchBuiltin } from './patch-builtin.ts'
 
 const NOT_ROOT = { skip: process.getuid?.() === 0 && 'root may open every folder' }
@@ -205,7 +205,7 @@ class Rig {
     return this.events.map((e) => e.event)
   }
   text(rel: string): string {
-    return Buffer.from(decodeNote(this.core.readNote(rel, false)).text).toString()
+    return decodeNote(this.core.readNote(rel, false)).text
   }
   save(rel: string, body: string, create = false): void {
     this.core.writeNote({ rel, flags: 0, baseMtimeMs: null, create }, Buffer.from(body))
@@ -615,7 +615,7 @@ test('reading a note makes it the open one, and a refused read does not', async 
   const rig = new Rig(t)
   const root = rig.open()
   const { text, flags, mtimeMs } = decodeNote(rig.core.readNote('Projects/Plan.md', true))
-  assert.equal(Buffer.from(text).toString(), '# plan\n')
+  assert.equal(text, '# plan\n')
   assert.equal(flags, 0)
   assert.equal(mtimeMs, OLD * 1000)
   assert.equal(rig.openNote, 'Projects/Plan.md')
@@ -630,10 +630,7 @@ test('a read for a copy leaves the open note alone', async (t) => {
   const rig = new Rig(t)
   rig.open()
   rig.core.readNote('Projects/Plan.md', true)
-  assert.equal(
-    Buffer.from(decodeNote(rig.core.readNote('Top.md', false)).text).toString(),
-    '# top\n'
-  )
+  assert.equal(rig.text('Top.md'), '# top\n')
   assert.equal(rig.openNote, 'Projects/Plan.md')
   assert.equal(await kindOf(() => rig.core.readNote('Projects', false)), 'notFound')
   assert.equal(rig.openNote, 'Projects/Plan.md')

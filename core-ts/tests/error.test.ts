@@ -43,6 +43,10 @@ test('wire shape is camel case', () => {
     '{"kind":"trashUnavailable","path":"p","message":"m"}'
   )
   assert.equal(
+    JSON.stringify(VaultError.originalLeft('p', 'm').wire),
+    '{"kind":"originalLeft","path":"p","message":"m"}'
+  )
+  assert.equal(
     JSON.stringify(VaultError.invalidName('n', 'r').wire),
     '{"kind":"invalidName","name":"n","reason":"r"}'
   )
@@ -65,9 +69,10 @@ test('kind matches the wire tag', () => {
     [VaultError.invalidPath('p', 'r'), 'invalidPath'],
     [VaultError.conflict('p', 1), 'conflict'],
     [VaultError.trashUnavailable('p', 'm'), 'trashUnavailable'],
+    [VaultError.originalLeft('p', 'm'), 'originalLeft'],
     [VaultError.io('p', new Error('m')), 'io'],
   ]
-  assert.equal(all.length, 10)
+  assert.equal(all.length, 11)
   for (const [e, kind] of all) {
     assert.equal(e.wire.kind, kind)
     assert.equal(e.kind, kind)

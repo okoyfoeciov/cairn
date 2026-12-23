@@ -1,13 +1,11 @@
-/* The note read/write frame (CONTRACT §2). The only copy of the layout on this
- * side; `src/note_frame.js` is the page's decoder and must match it.
+/* A note on its way to the page and back (CONTRACT §2). Reading gives a frame,
+ * which `src/note_frame.js` decodes and must match:
  *
  *   0 u32 magic | 4 u32 version | 8 i64 mtime_ms | 16 u32 size | 20 u32 flags | 24 text
  */
 
-import { VaultError } from './error.ts'
-
-export const NOTE_MAGIC = 0x4e4f_5445 // "NOTE"
-export const NOTE_VERSION = 1
+const NOTE_MAGIC = 0x4e4f_5445 // "NOTE"
+const NOTE_VERSION = 1
 export const NOTE_HEADER = 24
 /** The file had CRLF line endings. */
 export const FLAG_CRLF = 1
@@ -30,12 +28,6 @@ export interface WriteArgs {
   create: boolean
 }
 
-export interface DecodedNote {
-  mtimeMs: number
-  flags: number
-  text: Uint8Array
-}
-
 /** Always a buffer of its own, never a slice of Node's pool: the bytes are
  *  handed to the page by their `ArrayBuffer`. */
 export function encodeNote(mtimeMs: number, flags: number, content: Uint8Array): Uint8Array {
@@ -48,20 +40,6 @@ export function encodeNote(mtimeMs: number, flags: number, content: Uint8Array):
   dv.setUint32(20, flags, true)
   out.set(content, NOTE_HEADER)
   return out
-}
-
-/** The same four checks as the page's decoder, in the same order. */
-export function decodeNote(buf: Uint8Array): DecodedNote {
-  const bad = (reason: string): VaultError => VaultError.invalidPath('', reason)
-  if (buf.length < NOTE_HEADER) throw bad('note frame too short')
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
-  if (dv.getUint32(0, true) !== NOTE_MAGIC) throw bad('note frame magic mismatch')
-  if (dv.getUint32(4, true) !== NOTE_VERSION) throw bad('note frame version mismatch')
-  const text = buf.subarray(NOTE_HEADER)
-  if (text.length !== dv.getUint32(16, true)) {
-    throw bad('note frame size disagrees with the body')
-  }
-  return { mtimeMs: Number(dv.getBigInt64(8, true)), flags: dv.getUint32(20, true), text }
 }
 
 /** Strip one leading BOM (a second one is content), turn `\r\n` into `\n`, and

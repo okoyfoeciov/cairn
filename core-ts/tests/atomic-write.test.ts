@@ -31,12 +31,13 @@ import {
   FLAG_BOM,
   FLAG_CRLF,
   MAX_NOTE_BYTES,
-  decodeNote,
   type WriteArgs,
 } from '../src/note-frame.ts'
-import { readNote, readNoteFramed } from '../src/read.ts'
-import { SelfWrites, mtimeMs } from '../src/self-writes.ts'
+import { readNote } from '../src/read.ts'
+import { SelfWrites } from '../src/self-writes.ts'
+import { mtimeMs } from '../src/stat.ts'
 import { parseTempPid, sweepTemp } from '../src/temp-names.ts'
+import { decodeNote } from './decode-note.ts'
 import { matchesOnDisk } from './matches-on-disk.ts'
 import { patchBuiltin } from './patch-builtin.ts'
 
@@ -550,16 +551,10 @@ test('reading and saving with no edit is byte-identical', (t) => {
   }
   for (const [name, original] of Object.entries(cases)) {
     const { abs } = seed(dir, name, original)
-    const read = readNote(abs, name)
-    const got = Buffer.from(read.text)
-    assert.ok(!got.includes('\ufeff') && !got.includes('\r\n'), `${name}: BOM or CRLF in the text`)
-    writeNote(abs, args(name, read.mtimeMs, false, read.flags), read.text, s)
+    const note = decodeNote(readNote(abs, name).framed)
+    assert.ok(!/\ufeff|\r\n/.test(note.text), `${name}: BOM or CRLF in the text`)
+    writeNote(abs, args(name, note.mtimeMs, false, note.flags), bytes(note.text), s)
     assert.ok(readFileSync(abs).equals(Buffer.from(original)), `${name} changed`)
-
-    /* And through the frame the page receives. */
-    const note = decodeNote(readNoteFramed(abs, name))
-    writeNote(abs, args(name, note.mtimeMs, false, note.flags), note.text, s)
-    assert.ok(readFileSync(abs).equals(Buffer.from(original)), `${name} changed by the frame`)
   }
   assert.deepEqual(readdirSync(dir).sort(), Object.keys(cases).sort())
 })
@@ -568,8 +563,8 @@ test('mixed line endings are unified on CRLF, never stripped', (t) => {
   const { abs } = seed(tempDir(t), 'mixed.md', 'crlf\r\nbare\nboth\r\n\nend')
   const s = new SelfWrites()
   for (let i = 0; i < 2; i++) {
-    const read = readNote(abs, 'mixed.md')
-    writeNote(abs, args('mixed.md', read.mtimeMs, false, read.flags), read.text, s)
+    const note = decodeNote(readNote(abs, 'mixed.md').framed)
+    writeNote(abs, args('mixed.md', note.mtimeMs, false, note.flags), bytes(note.text), s)
     assert.equal(text(abs), 'crlf\r\nbare\r\nboth\r\n\r\nend')
   }
 })
@@ -591,7 +586,7 @@ test('a save over the limit is refused, counted as it would land on the disk', (
   assert.deepEqual(readdirSync(dir), ['AtCap.md'])
 
   assert.equal(writeNote(abs, args('AtCap.md', null), lines, s).size, MAX_NOTE_BYTES)
-  assert.equal(readNote(abs, 'AtCap.md').text.length, MAX_NOTE_BYTES)
+  assert.equal(decodeNote(readNote(abs, 'AtCap.md').framed).text, lines.toString())
 })
 
 /* ── state.json ── */

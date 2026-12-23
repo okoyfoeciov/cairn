@@ -23,7 +23,7 @@
  * ===========================================================================
  * THE WIRE TYPES AND THE TRANSPORT SEAM
  * ===========================================================================
- * §1.5's types come from `./ipc` (declared in `src/ipc.d.ts`, re-exported by
+ * §1.5's types come from `./ipc` (declared in `src/ipc-types.ts`, re-exported by
  * `src/ipc.ts`), which is the app's only module allowed to talk to the shell.
  * `SearchDeps` is the seam to the four things this panel cannot reach on its
  * own, and `main.ts` passes them in at boot.
@@ -80,7 +80,7 @@ export interface SearchDeps {
    *  `nc://` bus (§1.4). */
   start(query: string, gen: number, onMsg: (msg: SearchMsg) => void): Promise<void>
   /** CONTRACT §1.3 command 16.  The number passed back is one THIS module
-   *  issued; Rust never invents, bumps or reorders it (X15). */
+   *  issued; the core never invents, bumps or reorders it (X15). */
   cancel(gen: number): Promise<void>
   /** CONTRACT §1.3 command 15.  Re-greps ONE file at call time; a deleted file
    *  is an empty array, never an error (spec-05 §11.3). */
@@ -96,12 +96,11 @@ export interface SearchDeps {
 /* ═══════════════════════════════════════════════════════════════════════════
  * 4.  THE GENERATION COUNTER — CONTRACT §4.3, X15.
  *
- * "The frontend owns the number."  A frontend-side monotonic u64 starting at 1
- * PER PROCESS (not per vault), incremented on every `search_start`, never
- * reused, passed back verbatim to `search_cancel`.  A VAULT SWITCH DOES NOT
- * TOUCH IT — it cancels through Rust's generation-independent
- * `search_cancel_all()`, precisely so it cannot collide with a number this
- * module is about to issue.
+ * "The frontend owns the number."  A monotonic counter starting at 1 PER PROCESS
+ * (not per vault), incremented on every `search_start`, never reused, passed back
+ * verbatim to `search_cancel`.  A VAULT SWITCH DOES NOT TOUCH IT — the core then
+ * cancels every search whatever its number, precisely so it cannot collide with a
+ * number this module is about to issue.
  *
  * This is the only writer in the process.  It is module-scoped rather than a
  * field so that a second `SearchPanel` (there is never one, but a test can make
@@ -124,11 +123,10 @@ export function currentGeneration(): number {
 /* ═══════════════════════════════════════════════════════════════════════════
  * 5.  QUERY SHAPE — the frontend half of spec-05 §5.1/§5.2.
  *
- * Rust's `parse()` is the whole query language and this module does NOT
- * re-implement it.  These two helpers exist only so the count line and the
- * empty state can be rendered BEFORE `Complete` arrives; both agree with
- * `search.rs` by construction (`/x/` needs len >= 3; smart case is
- * "any uppercase in the needle").
+ * The core's `parseQuery` (core-ts/src/query.ts) is the whole query language and
+ * this module does NOT re-implement it.  These two helpers exist only so the count
+ * line and the empty state can be rendered BEFORE `Complete` arrives; both follow
+ * its rules (`/x/` needs len >= 3; smart case is "any uppercase in the needle").
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 /** `/pattern/` with at least one character between the slashes, so `/` and `//`
@@ -184,7 +182,7 @@ export class SearchModel {
   inFlight = false
   startedAt = 0
 
-  /** Filename hits.  Pinned to the top, capped at 20 by Rust, never collapsible. */
+  /** Filename hits.  Pinned to the top, capped at 20 by the core, never collapsible. */
   files: FileGroup[] = []
   /** Content groups in ARRIVAL order until `Complete` supplies `order`. */
   groups: FileGroup[] = []
@@ -347,10 +345,9 @@ export class SearchModel {
    * 1000+ matches it did not find.  Both caps hit still renders the spec's exact
    * string.
    *
-   * MEASURED, not asserted: `cargo test --release --test search_int
-   * gate_g4_ten_megabyte_corpus -- --ignored` over `fixtures/corpus-a`
-   * (5,000 notes, 9.9 MB) reports `files=200 matches=526 TRUNCATED` in 4.4 ms
-   * median, and the panel renders exactly that string from it.
+   * MEASURED, not asserted: over `fixtures/corpus-a` (5,000 notes, 9.9 MB) the
+   * core reports 200 files and 526 matches, truncated, and the panel renders
+   * exactly that string from it.
    */
   countLine(now: number): string | null {
     if (this.query.trim() === '') return null
@@ -637,9 +634,9 @@ export class SearchPanel {
 
   /**
    * CONTRACT §4.3 / spec-05 §10.2.  ONE `search_start` per keystroke and THE
-   * FRONTEND HAS NO DEBOUNCE TIMER AT ALL: `FILENAME_DEBOUNCE_MS = 0` and
-   * `CONTENT_DEBOUNCE_MS = 90` are constants in Rust, so the coordinator owns
-   * both and a superseded query dies inside its own sleep having opened no file.
+   * FRONTEND HAS NO DEBOUNCE TIMER AT ALL: the core answers with the names at once
+   * and waits `CONTENT_DEBOUNCE_MS` before it reads a note, so a superseded query
+   * dies inside that wait having opened no file.
    *
    * The generation is bumped HERE and nowhere else, which is X15's whole point.
    */
@@ -648,7 +645,7 @@ export class SearchPanel {
     const gen = nextGeneration()
 
     if (raw.trim() === '') {
-      // Cancel on the number we just issued, exactly as §4.3 requires: Rust
+      // Cancel on the number we just issued, exactly as §4.3 requires: the core
       // records the newest generation it has been given, so cancelling on a
       // fresh one also invalidates everything older.
       void this.deps.cancel(gen)
@@ -673,9 +670,8 @@ export class SearchPanel {
 
   /**
    * Messages arrive BATCHED — CONTRACT §4.4: flush every 16 ms, <= 8 groups or
-   * <= 6,000 serialised bytes.  Spike B measured `Channel::send` at 16.3 µs PER
-   * MESSAGE regardless of payload, i.e. 82 ms of main-thread eval for 5,000
-   * unbatched hits, which is why per-hit streaming is forbidden.
+   * <= 6,000 serialised bytes.  Every message costs the page a turn whatever is in
+   * it, which is why per-hit streaming is forbidden.
    *
    * Rendering is INCREMENTAL: `files` paints immediately (it is on the wire
    * within ~1 ms of the keystroke and is what makes the panel feel instant), and
@@ -743,10 +739,8 @@ export class SearchPanel {
    * cleared by the FRONTEND as part of that sequence, not in reaction to an
    * event.  Also the `nc://vault-opened` handler.
    *
-   * It cancels; it does NOT bump for the sake of bumping (X15).  Rust's own
-   * `search_cancel_all()` is what stops the in-flight job, and it is
-   * generation-independent precisely so it cannot collide with the next number
-   * this module issues.
+   * It cancels; it does NOT bump for the sake of bumping (X15).  What stops the
+   * in-flight job is the core, which cancels every search when it leaves a vault.
    */
   reset(vaultNotes: number | null = null): void {
     this.stopTimers()

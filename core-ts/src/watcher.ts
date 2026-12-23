@@ -19,8 +19,9 @@ import { canonicalRoot } from './entries.ts'
 import { errnoName } from './error.ts'
 import { isMd } from './path.ts'
 import { readNames } from './scan.ts'
-import { lstatOrUndefined, mtimeMs } from './self-writes.ts'
 import type { SelfWrites } from './self-writes.ts'
+import { lstatOrUndefined, mtimeMs, sameFile } from './stat.ts'
+import type { FileId } from './stat.ts'
 
 /** A batch is sent after this much quiet. */
 export const DEBOUNCE_MS = 150
@@ -98,22 +99,17 @@ interface Batch {
   fullRescan: boolean
 }
 
-/** Which folder the root is, whatever its path: an unmount leaves an empty
- *  folder with the same path behind. */
-export interface RootId {
-  dev: bigint
-  ino: bigint
-}
-
-export function rootId(root: string): RootId | undefined {
+/** Which folder the root is: an unmount leaves an empty one with the same path
+ *  behind. */
+export function rootId(root: string): FileId | undefined {
   const st = lstatOrUndefined(root)
   return st?.isDirectory() ? { dev: st.dev, ino: st.ino } : undefined
 }
 
 /** True only when the root is certainly no longer that folder. Any other error,
  *  as from a slow network mount, reads as "still here". */
-export function rootIsGone(id: RootId, error: unknown, st: BigIntStats | undefined): boolean {
-  if (st !== undefined) return !st.isDirectory() || st.dev !== id.dev || st.ino !== id.ino
+export function rootIsGone(id: FileId, error: unknown, st: BigIntStats | undefined): boolean {
+  if (st !== undefined) return !st.isDirectory() || !sameFile(st, id)
   const code = errnoName(error)
   return code === 'ENOENT' || code === 'ENOTDIR'
 }
@@ -159,7 +155,7 @@ export class VaultWatcher {
   /** The canonical path. The tree must be built from the same one: a save is
    *  recognised as our own by its path. */
   readonly root: string
-  readonly #id: RootId
+  readonly #id: FileId
   readonly #selfWrites: SelfWrites
   readonly #sink: (ev: WatchEvent) => void
   readonly #openNote: () => string | null
@@ -178,7 +174,7 @@ export class VaultWatcher {
 
   private constructor(
     root: string,
-    id: RootId,
+    id: FileId,
     selfWrites: SelfWrites,
     sink: (ev: WatchEvent) => void,
     openNote: () => string | null

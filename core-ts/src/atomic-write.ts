@@ -26,14 +26,15 @@ import {
 import type { BigIntStats } from 'node:fs'
 import { basename, dirname } from 'node:path'
 
-import type { WriteReceipt } from '../../src/ipc.d'
+import type { WriteReceipt } from '../../src/ipc-types.ts'
 import { inFolder, isUnchanged } from './copy-file.ts'
 import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
+import { log } from './log.ts'
 import { MAX_NOTE_BYTES, denormalise } from './note-frame.ts'
 import type { WriteArgs } from './note-frame.ts'
 import { openRegular } from './read.ts'
-import { lstatOrUndefined, mtimeMs } from './self-writes.ts'
 import type { SelfWrites } from './self-writes.ts'
+import { lstatOrUndefined, mtimeMs } from './stat.ts'
 import { tempPath } from './temp-names.ts'
 
 const NEW_FILE_MODE = 0o644
@@ -306,7 +307,7 @@ function tellLost(reason: string): void {
   if (told) return
   told = true
   const line = reason.replaceAll('\n', ' ')
-  process.stderr.write(`cairn: a save may lose attributes or the ACL of a note: ${line}\n`)
+  log(`a save may lose attributes or the ACL of a note: ${line}`)
 }
 
 /** The group bits of a file with an ACL are its mask, which looks the same as

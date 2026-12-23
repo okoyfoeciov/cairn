@@ -52,7 +52,7 @@
 
 import { splitExt } from './inline-edit'
 
-/** `"NTB1"` little-endian — core/src/tree.rs `MAGIC`. */
+/** `"NTB1"` little-endian — `BLOB_MAGIC` in core-ts/src/tree.ts. */
 export const MAGIC = 0x3142_544e
 export const VERSION = 1
 export const HEADER_LEN = 32
@@ -254,7 +254,7 @@ export class TreeBlob {
 
   /**
    * The name `names` holds — a note's `.md` and a book's `.epub` are already
-   * stripped by Rust; an attachment's is its full on-disk name.
+   * stripped by the core; an attachment's is its full on-disk name.
    * Cached; the cache is dropped wholesale at NAME_CACHE_MAX (§3.2).
    */
   nameOf(i: number): string {

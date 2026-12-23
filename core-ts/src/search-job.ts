@@ -1,6 +1,6 @@
 /* What a search (`search.ts`) and its threads (`search-worker.ts`) share. */
 
-import type { Snippet } from '../../src/ipc.d'
+import type { Snippet } from '../../src/ipc-types.ts'
 
 /** Notes that a thread takes at a time. */
 export const CHUNK = 32
@@ -54,5 +54,3 @@ export interface NoteHit {
 
 /** Any number of hits, then one `done`, with the lines when they were asked for. */
 export type SearchReply = { kind: 'hit'; hit: NoteHit } | { kind: 'done'; snippets: Snippet[] }
-
-export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))

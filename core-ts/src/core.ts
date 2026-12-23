@@ -2,7 +2,6 @@
  * disk means to the page. One command runs at a time, to completion, so nothing
  * here needs a lock; `worker.ts` is the thread it runs in. */
 
-import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 
 import type {
@@ -17,7 +16,7 @@ import type {
   VaultInfo,
   VaultState,
   WriteReceipt,
-} from '../../src/ipc.d'
+} from '../../src/ipc-types.ts'
 import { writeNote } from './atomic-write.ts'
 import type { DirProbe } from './disk-probe.ts'
 import {
@@ -31,15 +30,24 @@ import {
   renameTarget,
   revealInOs,
 } from './entries.ts'
-import { VaultError } from './error.ts'
-import { decodeNote } from './note-frame.ts'
+import { errorText, VaultError } from './error.ts'
+import { log } from './log.ts'
 import type { WriteArgs } from './note-frame.ts'
-import { baseName, isMd, joinRel, parentRel, validateName, validateRelForLookup } from './path.ts'
+import {
+  baseName,
+  isMd,
+  joinAbs,
+  joinRel,
+  parentRel,
+  validateName,
+  validateRelForLookup,
+} from './path.ts'
 import { applyPatch, PrefsStore, touchVault } from './prefs.ts'
-import { readBook, readFile, readNoteFramed } from './read.ts'
+import { readBook, readFile, readNote } from './read.ts'
 import { walkVault } from './scan.ts'
 import { Search } from './search.ts'
-import { lstatOrUndefined, mtimeMs, SelfWrites } from './self-writes.ts'
+import { SelfWrites } from './self-writes.ts'
+import { isFolder, lstatOrUndefined, mtimeMs, unixSeconds } from './stat.ts'
 import { SORT_NAME_ASC, sortFrom } from './tree.ts'
 import type { TreeNode } from './tree.ts'
 import { openAt, Vault, vaultInfo } from './vault.ts'
@@ -49,7 +57,8 @@ import type { DegradeReason, WatchEvent } from './watcher.ts'
 export interface CoreHost {
   /** CONTRACT §1.4's events, and `search:<generation>` messages. */
   emit(event: string, payload: unknown): void
-  /** Move one entry to the system trash, or throw an Error that says why not. */
+  /** Move one entry to the system trash, or throw an Error that says why not:
+   *  `VaultError.originalLeft` when a copy is there and the original is too. */
   trash(abs: string): void
   /** True from the start of a vault open to its end, so `current_vault` can
    *  answer "loading" while this thread is busy with the walk. */
@@ -59,10 +68,6 @@ export interface CoreHost {
   /** False while a thread of this process holds a file on a dead disk: a new
    *  process closes its copy of that first, and whoever starts it waits. */
   mayStartPrograms(): boolean
-}
-
-const logLine = (text: string): void => {
-  process.stderr.write(`cairn: ${text}\n`)
 }
 
 export class Core {
@@ -101,7 +106,7 @@ export class Core {
       const sort = sortFrom(this.#prefs?.snapshot().vaults.get(root)?.sort) ?? SORT_NAME_ASC
       const opened = openAt(root, sort, ++this.#epoch)
       if (opened.swept > 0) {
-        logLine(`swept ${opened.swept} temp file(s) left by a previous run`)
+        log(`swept ${opened.swept} temp file(s) left by a previous run`)
       }
       vault = opened.vault
       this.#vault = vault
@@ -157,7 +162,7 @@ export class Core {
   rescanAll(): VaultInfo {
     const vault = this.#requireVault()
     const root = vault.root
-    if (!isDirectory(root)) throw VaultError.notFound(root)
+    if (!isFolder(root)) throw VaultError.notFound(root)
     this.#stopWatcher()
     this.#startWatcher(root)
     const epoch = this.#repair()
@@ -212,7 +217,7 @@ export class Core {
     if (sort === undefined) throw VaultError.invalidPath('<sort>', 'sort must be 0, 1, 2 or 3')
     const vault = this.#requireVault()
     const epoch = ++this.#epoch
-    vault.tree.setSort(sort, epoch)
+    vault.tree.setSort(sort)
     vault.tree.epoch = epoch
     this.#prefs?.edit((s) => applyPatch(s, vault.root, { sort }))
     this.#prefs?.saveDebounced()
@@ -230,10 +235,10 @@ export class Core {
   readNote(path: string, claimOpen: boolean): Uint8Array {
     const { abs } = this.#resolveFile(path)
     if (!isMd(path)) throw VaultError.invalidPath(path, 'not a note')
-    const framed = readNoteFramed(abs, path)
+    const { framed, mtimeMs } = readNote(abs, path)
     if (claimOpen) {
       this.#openNote = path
-      this.#inEditor = { rel: path, mtimeMs: decodeNote(framed).mtimeMs }
+      this.#inEditor = { rel: path, mtimeMs }
     }
     return framed
   }
@@ -376,7 +381,7 @@ export class Core {
     try {
       this.#prefs?.flushNow()
     } catch (e) {
-      logLine(`could not write state.json: ${errorText(e)}`)
+      log(`could not write state.json: ${errorText(e)}`)
     }
   }
 
@@ -551,27 +556,7 @@ export class Core {
   }
 }
 
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
-}
-
-function isDirectory(abs: string): boolean {
-  try {
-    return statSync(abs).isDirectory()
-  } catch {
-    return false
-  }
-}
-
-function joinAbs(dir: string, rel: string): string {
-  return dir.endsWith('/') ? dir + rel : `${dir}/${rel}`
-}
-
 /** `path` itself, or anything inside it. */
 function isAtOrUnder(rel: string, path: string): boolean {
   return rel === path || rel.startsWith(`${path}/`)
-}
-
-function unixSeconds(ms: number): number {
-  return Math.floor(Math.max(ms, 0) / 1000)
 }

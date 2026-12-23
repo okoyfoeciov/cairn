@@ -6,11 +6,8 @@
  *
  * The bottom-left vault switcher and its recents popover.
  *
- * THE ORDERING IS NORMATIVE AND IT IS A DATA-LOSS RULE (M30, §4.3).  On the JS
- * side: FLUSH THE EDITOR FIRST, then switch.  On the Rust side the swap is
- * `let old = guard.take(); drop(guard); drop(old);` — the old snapshot is
- * dropped OUTSIDE the lock, so a 5,000-node arena teardown does not hold every
- * reader out.  spec-06 §6.6's Rust paragraph and its JS ordering are STRUCK.
+ * THE ORDERING IS NORMATIVE AND IT IS A DATA-LOSS RULE (M30, §4.3): FLUSH THE
+ * EDITOR FIRST, then switch.  spec-06 §6.6's ordering is STRUCK.
  *
  * §4.3's six steps, and which side of the seam each one lives on:
  *
@@ -53,7 +50,7 @@
 import { openMenu, closeMenu, type MenuEntry } from './menu'
 
 /** §1.5 `VaultInfo`, narrowed to what this bar renders.  The full type is
- *  ipc.d.ts's (owner 02); this file states only the fields it reads so it does
+ *  ipc-types.ts's (owner 02); this file states only the fields it reads so it does
  *  not have to wait on that file to compile, and structural typing makes the
  *  real `VaultInfo` assignable to it unchanged. */
 export interface VaultBarInfo {

@@ -872,10 +872,10 @@ test('no late save brings back a deleted note, or the folder it was in', (t) => 
   for (const [note, victim] of cases) {
     const abs = join(root, note)
     write(abs, 'before\n')
-    const opened = readNote(abs, note)
+    const { mtimeMs } = readNote(abs, note)
     deleteEntry(join(root, victim), victim, true, sw, noTrash)
-    for (const baseMtimeMs of [opened.mtimeMs, null]) {
-      const args = { rel: note, flags: opened.flags, baseMtimeMs, create: false }
+    for (const baseMtimeMs of [mtimeMs, null]) {
+      const args = { rel: note, flags: 0, baseMtimeMs, create: false }
       assertRefused('notFound', () => writeNote(abs, args, Buffer.from('typed\n'), sw))
     }
   }

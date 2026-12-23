@@ -7,8 +7,9 @@
 
 import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises'
 
-import type { FileGroup, SearchMsg, Snippet } from '../../src/ipc.d'
-import { baseName, displayName } from './path.ts'
+import type { FileGroup, SearchMsg, Snippet } from '../../src/ipc-types.ts'
+import { errorText } from './error.ts'
+import { asciiLower, baseName, displayName } from './path.ts'
 import { siblingUrl } from './protocol.ts'
 import { compileQuery, needleLength, parseQuery, smartCaseEngaged, trimQuery } from './query.ts'
 import {
@@ -20,7 +21,6 @@ import {
   MAX_TOTAL_MATCHES,
   SCANNED,
   SKIPPED,
-  errorText,
 } from './search-job.ts'
 import type { NoteHit, ScanRequest } from './search-job.ts'
 import { SearchThread } from './search-thread.ts'
@@ -46,13 +46,11 @@ const MAX_U32 = 0xffff_ffff
 
 /* ── the names ────────────────────────────────────────────────────────────── */
 
-const lowerAscii = (s: string): string => s.replace(/[A-Z]+/g, (upper) => upper.toLowerCase())
-
-/** Where `needle` is in `text`, both ignoring the case of ASCII letters only:
- *  every other lower-casing can change the length, and with it the offsets. */
+/** Where `needle` is in `text`. Only the case of ASCII letters is ignored, because
+ *  the offsets have to stay right. */
 export function nameSpans(text: string, needle: string): [number, number][] {
-  const hay = lowerAscii(text)
-  const wanted = lowerAscii(needle)
+  const hay = asciiLower(text)
+  const wanted = asciiLower(needle)
   const spans: [number, number][] = []
   if (wanted === '') return spans
   for (let at = hay.indexOf(wanted); at >= 0; ) {
@@ -65,7 +63,7 @@ export function nameSpans(text: string, needle: string): [number, number][] {
 
 /** Names that contain the query, most occurrences first. The whole path counts
  *  only when the query has a `/`: with it, deep vaults match everything. */
-export function filenameHits(snapshot: VaultSnapshot, rawQuery: string): FileGroup[] {
+function filenameHits(snapshot: VaultSnapshot, rawQuery: string): FileGroup[] {
   const needle = trimQuery(rawQuery)
   const usePath = needle.includes('/')
   const hits: { count: number; group: FileGroup }[] = []

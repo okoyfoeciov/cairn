@@ -281,9 +281,8 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
 
   /**
    * §7.3 case 4.  The new path comes back in `RenameResult.path` and is ADOPTED,
-   * never recomputed here: `rename_entry` updates `AppState.open_note` under the
-   * write lock (M54), and a guessed string would drift from it on the first
-   * sanitised character.
+   * never recomputed here: `rename_entry` also moves the core's open note (M54),
+   * and a guessed string would drift from it on the first sanitised character.
    *
    * [S] The editor is the tree ROW, as in Obsidian's `startRenameFile`, with the
    * whole name selected.  The field shows the name without its extension, and the
@@ -416,21 +415,10 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * same name.
    */
   async function reportDeleteFailure(path: string, isDir: boolean, err: unknown, same: () => boolean): Promise<void> {
-    const kind = kindOf(err)
-    // Only claim the entry survived where that is actually known to be true.
-    // `trashUnavailable` is the refusal `dl_27` pins: the note is byte-unchanged
-    // and still in the vault.  `notFound` is the opposite — it is already gone —
-    // and a message that told the user to look for it would send them hunting for
-    // a file that does not exist.
-    const stillThere = kind === 'trashUnavailable' || kind === 'io'
     const noun = isDir ? 'folder' : isBookPath(path) ? 'book' : isNotePath(path) ? 'note' : 'file'
     const pick = await openModal({
       title: 'Could not delete ' + displayName(path),
-      detail:
-        messageOf(err) +
-        (stillThere
-          ? ' The ' + noun + ' was not moved to the Trash and is still in your vault.'
-          : ' The ' + noun + ' was not moved to the Trash.'),
+      detail: messageOf(err) + ' ' + whereItIs(kindOf(err), isDir, noun),
       buttons: [
         // The id is `keep`, not `ok`: a test holds every shipped `defaultId` to the
         // ids that MEAN "change nothing" (§1.6.1 [N1]), and dismissing this dialog
@@ -489,11 +477,10 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * change across the awaits between them.
    *
    * WHY IT SETTLES TWICE (§7.1 rule 1, F3).  An autosave never creates a file, so
-   * one issued AFTER the delete cannot bring the note back (`dl_05`).  That does
-   * not stop a write that had already passed step 1b when the delete landed, a
-   * measured 5.04 ms window on an 11 KB note.  The guard returns only when no
-   * write is in flight and none is armed, and only then is `delete_entry` sent.
-   * None of this is redundant.
+   * one issued AFTER the delete cannot bring the note back.  That says nothing
+   * about a write already on its way when the delete is asked for.  The guard
+   * returns only when no write is in flight and none is armed, and only then is
+   * `delete_entry` sent.  None of this is redundant.
    *
    * [S] The confirm is Obsidian 1.13.7's: title `Delete file` / `Delete folder`,
    * the FULL name with its extension (`e.name`, not the stem), a non-empty
@@ -769,4 +756,20 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
   }
 
   return { rowMenu, newNoteIn, renameFlow, moveFlow, deleteTargets, deleteSubject, confirmDeleteSecret, saveAsPrompt }
+}
+
+/** The end of a failed delete's message: where the entry is now.  It says that the
+ *  entry survived only where that is known.  `notFound` is already gone, and a
+ *  message that told the user to look for it would send them hunting for a file
+ *  that does not exist. */
+function whereItIs(kind: string, isDir: boolean, noun: string): string {
+  switch (kind) {
+    case 'originalLeft':
+      return `${isDir ? 'What is left of the folder' : 'The ' + noun} is still in your vault.`
+    case 'trashUnavailable':
+    case 'io':
+      return `The ${noun} was not moved to the Trash and is still in your vault.`
+    default:
+      return `The ${noun} was not moved to the Trash.`
+  }
 }

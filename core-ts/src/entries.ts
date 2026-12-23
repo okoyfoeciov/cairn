@@ -25,17 +25,17 @@ import type { BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import { copyWhole, inFolder } from './copy-file.ts'
-import { about, errnoName, orIo, quietly, VaultError } from './error.ts'
-import { fileExt, fileStem, isEpub, isMd, validateName } from './path.ts'
+import { about, errnoName, errorText, orIo, quietly, VaultError } from './error.ts'
+import { asciiLower, fileExt, fileStem, isEpub, isMd, validateName } from './path.ts'
 import { MAX_BOOK_BYTES, withRegular } from './read.ts'
 import { removeTree } from './remove-tree.ts'
-import { lstatIfAny, lstatOrUndefined } from './self-writes.ts'
 import type { SelfWrites } from './self-writes.ts'
+import { isFolder, lstatIfAny, lstatOrUndefined, sameFile } from './stat.ts'
 import { renameTmpPath, tempPath } from './temp-names.ts'
 
 const BIGINT = { bigint: true } as const
 
-/* ── the vault root ───────────────────────────────────────────────────────── */
+/* ── folders ──────────────────────────────────────────────────────────────── */
 
 /** The one spelling of the vault's path, used by the tree and the watcher. The
  *  system reports changes under the real path, so with a second spelling (a
@@ -44,6 +44,10 @@ export function canonicalRoot(path: string): string {
   const abs = about(path, () => realpathSync.native(path))
   requireFolder(abs, path)
   return abs
+}
+
+function requireFolder(abs: string, label = abs): void {
+  if (!isFolder(abs)) throw VaultError.notADirectory(label)
 }
 
 /* ── names ────────────────────────────────────────────────────────────────── */
@@ -82,11 +86,6 @@ const withEpub = (name: string): string => (isEpub(name) ? name : `${name}.epub`
 function withExt(name: string, ext: string): string {
   const typedIt = asciiLower(fileExt(name)) === asciiLower(ext)
   return `${typedIt ? fileStem(name) : name}.${ext}`
-}
-
-/** `toLowerCase` alone also folds other alphabets, and the Kelvin sign into `k`. */
-function asciiLower(s: string): string {
-  return s.replace(/[A-Z]+/g, (caps) => caps.toLowerCase())
 }
 
 /** What has the name now. */
@@ -217,10 +216,6 @@ export function renameEntry(srcAbs: string, dstAbs: string, sw: SelfWrites): str
   sw.recordRemoved(srcAbs)
   sw.recordExisting(dstAbs, src)
   return trueAbs(dstAbs)
-}
-
-function sameFile(a: BigIntStats, b: BigIntStats): boolean {
-  return a.dev === b.dev && a.ino === b.ino
 }
 
 /** `notes.md` to `Notes.md` where the file system sees one name. Between the two
@@ -383,7 +378,7 @@ function requireBook(abs: string, st: BigIntStats): void {
 
 /** To the system trash, unless the user chose `permanent` in so many words:
  *  there is no other way back. A folder goes whole. `trash` must throw when the
- *  entry is not in the trash. */
+ *  entry is not in the trash, or is still in the vault too. */
 export function deleteEntry(
   abs: string,
   rel: string,
@@ -399,7 +394,10 @@ export function deleteEntry(
     try {
       trash(abs)
     } catch (e) {
-      throw VaultError.trashUnavailable(rel, e instanceof Error ? e.message : String(e))
+      if (e instanceof VaultError && e.wire.kind === 'originalLeft') {
+        throw VaultError.originalLeft(rel, e.wire.message)
+      }
+      throw VaultError.trashUnavailable(rel, errorText(e))
     }
   }
   sw.recordRemoved(abs)
@@ -421,16 +419,4 @@ export function revealInOs(abs: string, rel: string): void {
     throw VaultError.io(rel, new Error('/usr/bin/open could not be started'))
   }
   child.unref()
-}
-
-/* ── small helpers ────────────────────────────────────────────────────────── */
-
-function requireFolder(abs: string, label = abs): void {
-  let isFolder = false
-  try {
-    isFolder = statSync(abs).isDirectory()
-  } catch {
-    /* Whatever is wrong with it, it is no folder to work in. */
-  }
-  if (!isFolder) throw VaultError.notADirectory(label)
 }
