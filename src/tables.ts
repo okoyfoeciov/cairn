@@ -67,6 +67,8 @@ function isLineTerminator(c: number): boolean {
  * terminators.
  */
 export function isSimpleRow(s: string): boolean {
+  // At once for a line with a pasted picture: megabytes, looked at on every key.
+  if (!s.includes('|')) return false
   const n = s.length
   let a = 0
   while (a < n && WS_RE.test(s.charAt(a))) a++

@@ -13,7 +13,10 @@
 //    (`/^\s*[^|].*?\|.*[^|]\s*$/`), which backtracks quadratically on a long
 //    line that ends in `|` and runs over the whole document on note open.
 //
-// Each has a cost row that fails on the quadratic code by two orders of
+// 3. The same row test on a line with a pasted picture: megabytes without a
+//    single `|`, read letter by letter at every key.
+//
+// The first two have a cost row that fails on the quadratic code by two orders of
 // magnitude, and a row pinning that the answers did not change: the email fix
 // is a skip, not a new rule, and the row test is Obsidian's regex, so the
 // linear version is checked against the regex literal itself.
@@ -157,6 +160,21 @@ test('isSimpleRow is exactly Obsidian\'s hU regex', () => {
     checked++
   }
   assert.ok(checked > 170000)
+})
+
+test('a line without a `|` is looked through once, by the engine and not letter by letter', () => {
+  const picture = '![pasted image](data:image/png;base64,' + b64(3_000_000) + ')'
+  const fastest = (f) => {
+    let best = Infinity
+    for (let i = 0; i < 30; i++) { const t0 = performance.now(); f(); best = Math.min(best, performance.now() - t0) }
+    return best
+  }
+  // Against the engine's own search in the same line, so the speed of the
+  // computer does not matter.  Letter by letter is about 60 times as long.
+  const search = fastest(() => picture.indexOf('\u0001'))
+  const test = fastest(() => T.isSimpleRow(picture))
+  assert.ok(test < 10 * search, `${test.toFixed(3)} ms, one search through the line ${search.toFixed(3)} ms`)
+  assert.equal(T.isSimpleRow(picture), false)
 })
 
 test('a 40 KB line ending in `|` does not stall the table index', () => {
