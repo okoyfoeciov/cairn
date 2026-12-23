@@ -2852,7 +2852,7 @@ fetches the clip for it (§0.63 E116, user ruling 2026-12-07).
     download fails at once and is not retried (measured by review on Debian: `dict-fail en-US`
     22 ms after `dict-begin`, nothing on stderr or the console). Every editable element at boot has
     `spellcheck=false`, but three inputs keep Chromium's default: the note-title rename
-    (`src/editor.ts` `beginTitleRename`), the name prompt (`src/main.ts` `promptForName`) and the
+    (`src/editor.ts` `beginTitleRename`), the name prompt (`src/name-prompt.ts` `promptForName`) and the
     TOTP label (`src/totp.ts`). On a profile with no dictionary they get no squiggles. A profile that
     already has one keeps it; macOS uses the system spellchecker (not measured).
 - **The pronunciation clip: user ruling (2026-12-07), §0.63 E116.** ai-service names each clip
@@ -4903,6 +4903,7 @@ src/menu.ts              01  the one menu primitive
 src/vaultbar.ts          01  the switcher and its recents popover
 src/search.ts            05  the search panel
 src/inline-edit.ts       04  the shared inline editor
+src/name-prompt.ts       01  the centred name dialog, for a name with no tree row to host its field
 src/state.ts             02  the frontend's state.json mirror
 src/icons.ts             --  the inline SVG literals; the ONE innerHTML-adjacent sink (§6.1)
 src/styles/tokens.css    01  the only declaration site (§5.1)

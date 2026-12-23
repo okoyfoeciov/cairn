@@ -20,7 +20,7 @@ const ENTRY = 'src/main.ts'
  * module added here: as a stub it would only record that it was called, and
  * tests of the flow could pass without running a line of it.
  */
-export const APP_MODULES = [ENTRY]
+export const APP_MODULES = [ENTRY, 'src/name-prompt.ts']
 
 /**
  * Every module `src` imports, and the names it takes from each — parsed out of

@@ -538,7 +538,7 @@ light/dark twins.
 **What remains is the token and two consumers.** `--shadow-popover` (`tokens.css:199`, the single
 `0 2px 8px`) still backs:
 
-- `src/main.ts:227` — the `promptForName` dialog;
+- `src/name-prompt.ts` — the `promptForName` dialog;
 - `src/styles/chrome.css:910` — `.inline-edit-msg`.
 
 So the app draws two different shadows, and `tokens.css:199`'s comment ("the one permitted shadow",
@@ -933,7 +933,7 @@ These are their edges, recorded so nobody mistakes them for regressions or for c
 - **E114 stops the spellchecker's dictionary download.** On a fresh profile the download fails at
   once and is not retried (measured: `dict-fail en-US` 22 ms after `dict-begin`, silent). Everything
   editable at boot has `spellcheck=false`, but the note-title rename (`src/editor.ts`
-  `beginTitleRename`), the name prompt (`src/main.ts` `promptForName`) and the TOTP label
+  `beginTitleRename`), the name prompt (`src/name-prompt.ts` `promptForName`) and the TOTP label
   (`src/totp.ts`) keep Chromium's default, so on a profile with no dictionary they get no squiggles.
   A profile that has one keeps it; macOS uses the system spellchecker (not measured). *Closed by:*
   `spellcheck=false` on those three inputs, if no spellcheck is wanted anywhere; or adding the

@@ -76,7 +76,6 @@ import {
 } from './editor'
 import {
   absolutePath,
-  attachNameEditor,
   basename,
   displayName,
   messageOf,
@@ -129,6 +128,7 @@ import {
 } from './ipc'
 import type { EpubBookmark, VaultInfo } from './ipc'
 import { modalIsOpen, openModal } from './modal'
+import { promptForName } from './name-prompt'
 import { mountFind, type FindPanel } from './find'
 import type { DraftBody, DraftKind, HeldDraft } from './draft'
 import { mountSearch, type SearchPanel } from './search'
@@ -203,115 +203,6 @@ function sameVault(): () => boolean {
 function stillIn(): () => boolean {
   const same = sameVault()
   return () => same() && vaultLostPath === null
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
- * 3.  THE MODAL MOVED OUT OF THIS FILE (errata 3, Z4 — CONTRACT §1.6.1, §6.4).
- *
- * This section used to hold ~70 lines of `createElement`/`textContent` building
- * a two-button dialog, supplied here because §6.4 gave the modal NO OWNER and
- * both call sites are in this file.  That was REPORTED at the time rather than
- * claimed, and the ruling agreed with the report and against the placement:
- * spec-07 §1's line for this file is "entry: boot sequence, wires modules,
- * OWNS NOTHING ELSE", and a modal is not wiring.
- *
- * It now lives in `src/modal.ts` (owner 01) as the promise-shaped `openModal`,
- * because §7.3 case 3 asks a THREE-way question that two labelled callbacks
- * cannot express.  This file imports it, passes it to the tab strip, and owns
- * no dialog of its own.  `promptForName` below is NOT a second modal: it is the
- * inline name editor's fallback placement (see its own note), it asks no
- * data-loss question, and since the rename moved into the tree row it is not on
- * any path the user reaches by ordinary use.
- * ═══════════════════════════════════════════════════════════════════════════ */
-
-/* ═══════════════════════════════════════════════════════════════════════════
- * 4.  The name prompt — NOW A FALLBACK AND NOTHING ELSE.
- *
- * THE DEVIATION THIS BLOCK USED TO REPORT IS CLOSED.  It read: "§5.4.2 and
- * spec-04 describe an INLINE row editor for create and rename … but `tree.ts`
- * exposes NO API that hands out a host element for a row", and so every create
- * and every rename ran through a centred backdrop dialog.  The premise was
- * false when it was written and is doubly false now: `TreeController` has
- * `rowHost`, `reserveRowHost`, `beginCreate` AND `beginRename`, and tree.ts's
- * own wiring note shows them being driven from here.  §0.17 E22 moved the two
- * create gestures onto them; the rename is the last of the three and is now on
- * `beginRename` (see `renameFlow`).
- *
- * What survives is a FALLBACK with two callers and no other purpose: a create
- * whose parent folder has no visible row to reserve under, and a rename of a
- * path the tree does not hold.  It reuses `attachNameEditor`, so the validation,
- * the rejected-character filter, the flash, the `{ok:false}` keeps-it-open rule
- * and the §7.3 messages are the app's single copy either way; only the placement
- * differs, and it is placement the user will normally never see.
- * ═══════════════════════════════════════════════════════════════════════════ */
-interface NamePrompt {
-  title: string
-  initial: string
-  select?: 'all' | 'stem'
-  suffix?: string
-  commit(name: string): Promise<void>
-}
-
-function promptForName(p: NamePrompt): void {
-  const back = document.createElement('div')
-  back.setAttribute(
-    'style',
-    'position:fixed;inset:0;z-index:80;display:flex;align-items:flex-start;' +
-      'justify-content:center;padding-top:140px;background:rgba(0,0,0,.35)'
-  )
-  const box = document.createElement('div')
-  box.setAttribute(
-    'style',
-    // MEASURED, NOT ASSUMED: `--border-normal`, `--interactive-accent` and
-    // `--fs-ui` are named by CONTRACT §1.6.1 and are DECLARED NOWHERE — not in
-    // `tokens.css`, not in any sheet.  An undeclared custom property resolves to
-    // the empty string rather than throwing, so this box has been rendering with
-    // no border since it was written.  The tokens that exist are used instead,
-    // and `--shadow-popover` is §5.1's ONE permitted shadow.  See the erratum
-    // note at the top of `src/modal.ts`.
-    'width:420px;padding:14px;border-radius:var(--radius-m);background:var(--bg-secondary);' +
-      'border:1px solid var(--bg-modifier-border);box-shadow:var(--shadow-popover)'
-  )
-  const label = document.createElement('div')
-  label.textContent = p.title
-  label.setAttribute(
-    'style',
-    'font-size:var(--fs-ui-small);color:var(--text-muted);margin-bottom:8px'
-  )
-  const input = document.createElement('input')
-  input.type = 'text'
-  input.setAttribute(
-    'style',
-    'width:100%;box-sizing:border-box;padding:6px 8px;border-radius:5px;' +
-      'background:var(--bg-primary);color:var(--text-normal);' +
-      'border:1px solid var(--bg-modifier-border);font-size:var(--fs-ui-medium)'
-  )
-  box.append(label, input)
-  back.append(box)
-  document.body.appendChild(back)
-
-  const handle = attachNameEditor(input, {
-    initial: p.initial,
-    ...(p.select ? { select: p.select } : {}),
-    ...(p.suffix !== undefined ? { suffix: p.suffix } : {}),
-    // A centred dialog is not an inline row: clicking the backdrop to dismiss is
-    // the expected gesture, and committing on blur would create a note the user
-    // was in the middle of abandoning.  §5.4.2's "blur commits" is about the
-    // INLINE editors, both of which keep the default.
-    commitOnBlur: false,
-    async onCommit(name: string) {
-      // A throw is `{ok:false, message}` — `attachNameEditor` does that for us,
-      // so a VaultError keeps the field open with the reason under it instead of
-      // closing over a failure.
-      await p.commit(name)
-      back.remove()
-      return { ok: true as const }
-    },
-    onCancel() {
-      back.remove()
-    },
-  })
-  handle.focus()
 }
 
 /**
