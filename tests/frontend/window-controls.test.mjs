@@ -35,6 +35,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as esbuild from 'esbuild'
 import { ADocument, AElement, installGlobals } from './_minidom.mjs'
+import { functionSource } from './_source.mjs'
 
 const ROOT = new URL('../../', import.meta.url).pathname
 const read = (p) => readFileSync(ROOT + p, 'utf8')
@@ -324,11 +325,7 @@ test('E7 — the ✕ goes through §1.6 and cannot become a shortcut past it', (
   // which is where the dirty-buffer flush handshake is armed.  `destroy()` and
   // `app.exit()` skip it and silently discard the user's unsaved note — the
   // same class of defect dl_03 / dl_04 / dl_28 exist to prevent.
-  const listener = appMain.slice(
-    appMain.indexOf('function handleWindowControl'),
-    appMain.indexOf('nc://window-state`, the middle glyph')
-  )
-  assert.ok(listener.length > 0, 'the window-control handler is gone from app-main.mjs')
+  const listener = functionSource(appMain, 'handleWindowControl', 'app-main.mjs')
   assert.match(listener, /win\.close\(\)/, 'the close arm no longer calls close()')
   assert.doesNotMatch(listener, /destroy\(\)|app\.exit\(/,
     'destroy()/exit() skip the close event and discard the buffer (§1.6)')

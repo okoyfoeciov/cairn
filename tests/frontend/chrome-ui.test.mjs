@@ -44,6 +44,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as esbuild from 'esbuild'
+import { functionSource } from './_source.mjs'
 
 const ROOT = new URL('../../', import.meta.url).pathname
 const read = (p) => readFileSync(ROOT + p, 'utf8')
@@ -2110,8 +2111,7 @@ test('§0.12 E14 — Copy absolute path writes the clipboard from the click, wit
   //    as the subject.  `absolutePath(root, '')` is the vault root itself, so
   //    the empty-space row copies the vault path.  The exact call is asserted
   //    rather than the word `copyPath`, which also appears on the row wiring.
-  const rowMenu = mainTs.slice(mainTs.indexOf('function rowMenu('),
-                               mainTs.indexOf('/** The one route into the editor.'))
+  const rowMenu = functionSource(mainTs, 'rowMenu', 'main.ts')
   assert.match(rowMenu, /copyPath: \(\) => copyAbsolutePath\(''\)/,
     'empty space no longer copies the vault root')
   assert.match(rowMenu, /copyPath: \(\) => copyAbsolutePath\(path\)/)

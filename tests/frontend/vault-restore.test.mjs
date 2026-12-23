@@ -34,6 +34,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import * as esbuild from 'esbuild'
+import { functionSource } from './_source.mjs'
 
 const ROOT = new URL('../../', import.meta.url).pathname
 const read = (p) => readFileSync(ROOT + p, 'utf8')
@@ -458,8 +459,7 @@ test('§0.16 E18 — main.ts hands a FILE only its entry actions, a FOLDER all s
   // already torn down. Scoped to `rowMenu`'s own body so it cannot be satisfied
   // by an unrelated `newNoteIn` elsewhere in the file.
   const main = read('src/main.ts')
-  const body = main.slice(main.indexOf('function rowMenu('),
-                          main.indexOf('/** The one route into the editor.'))
+  const body = functionSource(main, 'rowMenu', 'main.ts')
   assert.match(body, /newNote: \(\) => newNoteIn\(path\)/,
     'a create on a folder row must land INSIDE it, not in its parent')
   assert.match(body, /newFolder: \(\) => newFolderIn\(path\)/)
@@ -521,8 +521,7 @@ test('New secret file names through the inline row, with the dialog fallback', a
   // `newFolderIn` next door — the standing hazard of source scans, named in
   // the E18 test above.
   const main = read('src/main.ts')
-  const body = main.slice(main.indexOf('function newSecretIn('),
-                          main.indexOf('The second half of both secret-file creation paths'))
+  const body = functionSource(main, 'newSecretIn', 'main.ts')
   assert.match(body, /tree\.beginCreate\(parent,/, 'the secret create reserves no inline row')
   assert.match(body, /suffix: '\.md'/, 'the field would commit without the extension')
   assert.match(body, /promptForName\(\{/, 'no fallback when no row can host the editor')
