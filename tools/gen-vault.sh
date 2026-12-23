@@ -1,23 +1,18 @@
 #!/bin/bash
-# tools/gen-vault.sh -- deterministic synthetic vault generator.  Owner: 06.
+# tools/gen-vault.sh -- deterministic synthetic vault generator.
 #
-# Produces the fixture vaults every measured number in the project is defined
-# against:
+# Produces the fixture vaults that the project's measured numbers are about:
 #
-#   * the MEMORY fixture (spec-06 §9.1, spike-A §6, spike-L2 §0) -- the default
-#     shape, 5,000 notes in 620 folders at seed 1, 10,059,538 B of markdown.
-#     THAT BYTE TOTAL IS A RECORDED MEASUREMENT IN TWO SPIKES.  The default path
-#     below is therefore byte-for-byte frozen: no sizing flag means no scaling,
-#     no calibration, and the identical stream of pseudo-random draws this
-#     script has always made.  Regenerating the default must reproduce
-#     10,059,538 B exactly, and `--verify` is what catches it if it ever stops.
+#   * the DEFAULT shape: 5,000 notes in 620 folders at seed 1, 10,059,538 B of
+#     markdown.  It is frozen, byte for byte, because numbers in docs/ were
+#     measured on it: no sizing flag means no scaling, no calibration and the
+#     same stream of pseudo-random draws.  A change that moves that total makes
+#     another fixture.
 #
-#   * the SEARCH fixtures (spec-05 §2.1, CONTRACT §4.4) -- Corpus A, 5,000 notes
-#     at a ~2,054 B mean (10.27 MB), and Corpus B, 5,000 notes at a ~5,107 B
-#     mean (25.53 MB).  Corpus B is why `--mean-bytes` exists: the mean used to
-#     be hard-coded in the awk body, so `--notes 12500` bought 25 MB of the
-#     WRONG SHAPE -- 12,500 small files rather than 5,000 large ones -- and the
-#     25 MB half of §4.4 was not reproducible from this repo at all.
+#   * the SEARCH fixtures (CONTRACT §4.4) -- Corpus A, 5,000 notes at a ~2,054 B
+#     mean (10.27 MB), and Corpus B, 5,000 notes at a ~5,107 B mean (25.53 MB).
+#     Corpus B needs `--mean-bytes`: more notes would give the same total in the
+#     wrong shape, many small files instead of few large ones.
 #
 # Deterministic: the same flags and the same --seed always produce byte-identical
 # output, so a regression run is comparable to the baseline it is diffed against.
@@ -54,8 +49,8 @@
 # hit.
 #
 # --verify re-reads the manifest written at generation time and asserts the vault
-# on disk still matches it.  The measurement harness calls this first; a mutated
-# vault silently changes every number it feeds.
+# on disk still matches it.  Run it before you measure: a mutated vault silently
+# changes every number.
 set -euo pipefail
 
 # Portable file sizes.  BSD `stat -f%z` does not exist on GNU coreutils and GNU
@@ -66,8 +61,9 @@ set -euo pipefail
 sum_bytes() { xargs -0 wc -c | awk '$2 != "total" {s+=$1} END{print s+0}'; }
 file_bytes() { wc -c < "$1" | tr -d ' '; }
 
+# The comment at the top of this file.
 usage() {
-  sed -n '3,57p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d; s/^# \{0,1\}//'
 }
 
 DIR=""; NOTES=5000; FOLDERS=620; SEED=1; FORCE=0; VERIFY=0

@@ -108,3 +108,11 @@ test('an EMPTY directory can be generated into with --force', () => {
     rmSync(t, { recursive: true, force: true })
   }
 })
+
+test('--help prints the header, all of it, and no code', () => {
+  const r = gen('--help')
+  assert.equal(r.status, 0)
+  const source = readFileSync(GEN, 'utf8').split('\n')
+  const header = source.slice(1, source.indexOf('set -euo pipefail')).map((l) => l.replace(/^# ?/, ''))
+  assert.equal(r.stdout, header.join('\n') + '\n')
+})
