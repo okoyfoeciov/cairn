@@ -2,8 +2,8 @@
  * src/modal.ts
  * Owner: 01.  NEW in errata 3 (CONTRACT.md §0.1 Z4, §1.6.1, §6.4's file table).
  *
- * THE ONLY MODAL IN THE APP.  It has exactly five call sites, all of them
- * standing between a user and something destructive:
+ * THE ONLY MODAL IN THE APP.  Most callers stand between a user and
+ * something destructive.  The ones that set its shape:
  *
  *   §1.6   the flush-on-quit handshake's "This note could not be saved."
  *   §7.3 case 3   the dirty-delete prompt (Cancel / Save and delete /
@@ -49,17 +49,11 @@
  *     ~23.5 MB regression at 2x and fails G5d as well as the geometry gate.
  *     That is why the box has a `max-width` and NO `max-height`: the detail
  *     text wraps, it never scrolls.
- *   - NO `overflow` on any element (§5.12.4.3, §5.11's `layers.scrollers`
- *     row).  `position: fixed` with no overflow declares no scrollable box, so
- *     this dialog can never become the THIRD RENDERED SCROLLER, which is a
- *     ~23.5 MB regression at 2x and fails G5d as well as the geometry gate.
- *     That is why the box has a `max-width` and NO `max-height`: the detail
- *     text wraps, it never scrolls.
  */
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * The interface — §1.6.1's, PLUS the three fields the Obsidian transcription
- * needed (2026-09-14): `details` (the delete confirm has TWO paragraphs),
+ * The interface — §1.6.1's, PLUS what the Obsidian transcription needed: a
+ * `detail` that may be a list (the delete confirm has TWO paragraphs),
  * `warnings` (its amber rows), `cta` (its SOLID red Delete), and `focusId`
  * (Obsidian focuses the ACCEPT button — measured — where §1.6.1 behaviour 1
  * says the default takes focus).
