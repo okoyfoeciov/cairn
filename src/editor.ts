@@ -1994,9 +1994,8 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   input.focus()
   // A CLICK places the caret where it landed; a PROGRAMMATIC open (New note,
   // which passes no pointer position) selects the whole name. Both are
-  // measured against Obsidian 1.13.7. §5.4.2's "fully selected" describes only
-  // the second case and is deviated from for the first -- see the note in
-  // electron-shell/app-chrome.css on the same widget.
+  // measured against Obsidian 1.13.7 (§5.4.2, §0.17 E20). The field's look is
+  // `.nc-title-edit` in src/styles/editor.css.
   if (caret === undefined) input.select()
   else input.setSelectionRange(caret, caret)
 
