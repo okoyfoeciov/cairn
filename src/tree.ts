@@ -937,6 +937,14 @@ export function createTree(host: TreeHost): TreeController {
       cursorPath = null
       host.onCursorMoved?.(null)
     }
+  }
+
+  /**
+   * Only a NEW tree can say that the open note is gone.  After a rename or a move
+   * in the app, the note has its new path while the blob is still the old one, and
+   * whatever calls `restore()` in between must not detach it (§7.3 case 4).
+   */
+  function reportVanished(): void {
     if (activePath !== null && activeNode < 0) {
       // The tree's obligation is only to stop drawing an active row — NOT to
       // clear `activePath`.  The editor still holds a buffer for it and the user
@@ -2497,6 +2505,7 @@ export function createTree(host: TreeHost): TreeController {
       else hidden.fill(0, 0, next.n)
       if (visible.length < next.n) visible = new Int32Array(next.n)
       restore()
+      reportVanished()
       flatten()
       // The pool depends on clientHeight alone, but a first snapshot can arrive
       // before the scroller has a height (window still hidden, §6.1), so re-check.

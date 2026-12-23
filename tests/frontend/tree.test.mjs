@@ -1229,6 +1229,29 @@ test('§7.3 case 5 the active note vanishing is REPORTED, and activePath is kept
   m.tree.destroy()
 })
 
+test('§7.3 case 4 an open note that an in-app rename moved is not reported before the new tree is here', () => {
+  const m = mount(842)
+  m.tree.applySnapshot(buildBlob([dir('P', [file('a')]), dir('Q', [file('b')])]))
+  m.tree.setExpanded(['P', 'Q'])
+  m.tree.setActivePath('P/a.md')
+
+  // What the rename of P does, and in a drop of both folders the move of Q after
+  // it: the open note has its new path, and the tree is still the old one.
+  m.tree.setActivePath('New/a.md')
+  m.tree.setExpanded(['New', 'Q'])
+  m.tree.setExpanded(['New', 'New/Q'])
+  m.tree.revealPath('Q/b.md')
+  assert.deepEqual(m.calls.vanished, [], 'the old tree cannot say that the note is gone')
+
+  m.tree.applySnapshot(buildBlob([dir('New', [dir('Q', [file('b')]), file('a')])]))
+  assert.deepEqual(m.calls.vanished, [])
+  assert.equal(shownRows(m).find((r) => r.textContent === 'a').className, 'tr a')
+
+  m.tree.applySnapshot(buildBlob([dir('New')]))
+  assert.deepEqual(m.calls.vanished, ['New/a.md'], 'a note that is really gone is still reported')
+  m.tree.destroy()
+})
+
 test('§3.5 scrollTop is preserved across a snapshot and clamped to the new content', () => {
   const m = mount(842)
   m.tree.applySnapshot(buildBlob(flatVault(5000)))

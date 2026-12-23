@@ -465,10 +465,13 @@ function restore(): void {
   }
   if (cursorNode < 0) cursorPath = null        // vanished: drop the cursor
   if (anchorPath !== null && anchorNode < 0) anchorPath = null
-  if (activePath !== null && activeNode < 0)
-    host.onActiveVanished(activePath)        // owner 03; see below
 }
 ```
+
+After it, and only for a new snapshot: `if (activePath !== null && activeNode < 0)
+host.onActiveVanished(activePath)`. `setExpanded` and `revealPath` run the same pass over the tree
+that is already there, which cannot know: after an in-app rename or move the open note has its new
+path before the new tree arrives (CONTRACT §7.3 case 4).
 
 `host.onActiveVanished()` is the call that tells the shell the open path no longer resolves; the
 shell marks the editor's buffer detached. The behaviour behind it is CONTRACT §7.3 case 5's and
