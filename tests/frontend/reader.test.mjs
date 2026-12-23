@@ -423,6 +423,31 @@ const MARK = { chapter: 1, href: '', offset: 0.5, progress: 0.5 }
 const AT_MARK = 13.5
 const view = (scroller) => ({ concealed: scroller.classList.contains('ep-restoring'), top: scroller.scrollTop })
 
+test("open: a protected book's page says once that DRM is not supported, whichever way it is locked", async () => {
+  const encryption = `<?xml version="1.0"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+  <enc:EncryptedData><enc:CipherData><enc:CipherReference URI="OEBPS/ch1.xhtml"/></enc:CipherData></enc:EncryptedData>
+</encryption>`
+  const pages = {}
+  for (const [name, bytes] of Object.entries({
+    zip: fixture([{ name: 'OEBPS/secret.xhtml', data: 'ciphertext', store: true, flags: 0x0801 }]),
+    spine: fixture([{ name: 'META-INF/encryption.xml', data: encryption }]),
+    damaged: new ArrayBuffer(8),
+  })) {
+    const { pane, reader } = mount(async () => bytes)
+    assert.equal(await reader.open('Books/Test.epub', null), true)
+    await settle()
+    assert.equal(pane.querySelector('.ep-message').hidden, false, name + ': no error page')
+    pages[name] = [pane.querySelector('.ep-message-title').textContent, pane.querySelector('.ep-message-detail').textContent]
+    reader.destroy()
+  }
+  assert.deepEqual(pages, {
+    zip: ['This book is protected', 'This EPUB is encrypted at the ZIP level. DRM-protected books are not supported.'],
+    spine: ['This book is protected', 'This EPUB encrypts its reading content. DRM-protected books are not supported.'],
+    damaged: ['This EPUB could not be opened', 'This file is too small to be an EPUB.'],
+  })
+})
+
 test('resume: a reopened book paints no frame at its top: it waits unpainted and focused, and saves nothing, until it is at its bookmark', async () => {
   const { reader, scroller, progress } = mount()
   scroller.scrollTop = 0
