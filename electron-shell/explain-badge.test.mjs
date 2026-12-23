@@ -72,21 +72,12 @@ import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { decodePng } from '../tools/png.mjs'
 import { bundleCss } from './build-app.mjs'
+import { BIN } from './cdp-drive.mjs'
 import { NO_DISPLAY } from './have-display.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
 const FIX = join(ROOT, 'tests', 'fixtures', 'comart-badge')
-
-function electronBinary() {
-  const dist = join(ROOT, 'node_modules', 'electron', 'dist')
-  if (process.platform === 'darwin') {
-    return join(dist, 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  }
-  return join(dist, 'electron')
-}
-
-const BIN = electronBinary()
 
 /* Cairn's Lora: Cyreal's unchanged Original Version (explain-css.test.mjs pins
    the same hashes and the unicode-range). */

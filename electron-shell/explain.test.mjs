@@ -43,28 +43,18 @@
 
 import { strict as assert } from 'node:assert'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { NO_DISPLAY } from './have-display.mjs'
+import { BIN, SKIP } from './cdp-drive.mjs'
 import { CONTAINER, zip } from '../tests/frontend/_epub-fixture.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
-const BIN = process.platform === 'darwin'
-  ? join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  : join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
 const LIVE = process.env.CAIRN_EXPLAIN_LIVE === '1'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

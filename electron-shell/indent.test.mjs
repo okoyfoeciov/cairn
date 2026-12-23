@@ -147,33 +147,16 @@
 
 import { strict as assert } from 'node:assert'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { NO_DISPLAY } from './have-display.mjs'
+import { BIN, SKIP } from './cdp-drive.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
-
-function electronBinary() {
-  const dist = join(ROOT, 'node_modules', 'electron', 'dist')
-  if (process.platform === 'darwin') {
-    return join(dist, 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  }
-  return join(dist, 'electron')
-}
-
-const BIN = electronBinary()
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
 
 /**
  * One note carrying every shape the indent run has, and NOTHING ELSE — a

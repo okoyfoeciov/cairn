@@ -36,28 +36,10 @@ import process from 'node:process'
 import { test, after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { decodePng } from '../tools/png.mjs'
-import { launch as cdpLaunch } from './cdp-drive.mjs'
-import { NO_DISPLAY } from './have-display.mjs'
+import { BIN, launch as cdpLaunch, SKIP } from './cdp-drive.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
-
-function electronBinary() {
-  const dist = join(ROOT, 'node_modules', 'electron', 'dist')
-  if (process.platform === 'darwin') {
-    return join(dist, 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  }
-  return join(dist, 'electron')
-}
-
-const BIN = electronBinary()
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
 
 const dirs = []
 after(() => {

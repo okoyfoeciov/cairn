@@ -35,21 +35,11 @@ import process from 'node:process'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
-import { NO_DISPLAY } from './have-display.mjs'
+import { BIN, SKIP } from './cdp-drive.mjs'
 import { zip } from '../tests/frontend/_epub-fixture.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
-const BIN = process.platform === 'darwin'
-  ? join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
-  : join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
-const SKIP = !existsSync(BIN)
-  ? `electron not installed at ${BIN} -- run npm install`
-  : !existsSync(join(HERE, 'cairn.node'))
-    ? 'no cairn.node -- run node electron-shell/build-native.mjs'
-    : !existsSync(join(HERE, 'app', 'index.html'))
-      ? 'electron-shell/app not built -- run node electron-shell/build-app.mjs'
-      : NO_DISPLAY
 /* The trash crate takes the home trash from XDG_DATA_HOME on Linux only; on
  * macOS a delete lands in the user's own ~/.Trash, which a test must not fill. */
 const NO_OWN_TRASH = process.platform === 'linux'
