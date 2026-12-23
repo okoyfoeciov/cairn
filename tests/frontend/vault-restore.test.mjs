@@ -261,8 +261,12 @@ test('Copy file content copies the FILE NAME and body, and reads without claimin
   await actionsFrom(calls, 'fileRowMenu').copyContent()
 
   assert.deepEqual(calls.argsOf('readNote'), [['a/b/c.md', false]])
-  assert.deepEqual(calls.clipboard, ['c.md\n\n# body\n'],
+  // `clip.test.mjs` proves what `writeClipboard` does with these two.
+  const [[text, ipcWrite]] = calls.argsOf('writeClipboard')
+  assert.equal(text, 'c.md\n\n# body\n',
     'the clipboard did not receive the file name, a blank line, then the body')
+  ipcWrite('x')
+  assert.deepEqual(calls.argsOf('copyText'), [['x']], 'the fallback is command 23')
 })
 
 test('§0.16 E18 — the row menu hands a FILE only its entry actions, a FOLDER all seven', async () => {

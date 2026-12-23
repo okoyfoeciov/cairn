@@ -27,18 +27,10 @@
  * @codemirror/state 6.7.2, @codemirror/view 6.43.10, @codemirror/commands 6.11.0.
  *
  * ---------------------------------------------------------------------------
- * THE IPC SEAM, AND WHY IT IS AN INJECTION AND NOT AN IMPORT.
- * `src/ipc.ts` and `src/ipc.d.ts` are owner 02's and are TODO(impl) stubs
- * today: `readNote`, `writeNote`, `renameEntry` and every type in §1.5 do not
- * exist yet.  This module does not invent them, does not import
- * `@tauri-apps/api` (§1.1 keeps that in ipc.ts alone) and does not restate one
- * byte offset of §2's frame (§2.2 keeps that in note_frame.js alone).  It
- * declares the three calls it needs as a narrow structural interface and takes
- * them from `configureEditor()`.  When owner 02's wrappers land, the shell
- * passes them in and the `*Like` types below are replaced by
- * `import type { NoteRead, WriteReceipt, VaultError } from './ipc.d'` — the
- * field names here are already §1.1's camelCase, deliberately, so that swap is
- * a one-line change and not a rename.
+ * THE IPC SEAM IS AN INJECTION, NOT AN IMPORT.  This module declares the calls
+ * it needs as a narrow structural interface and takes them from
+ * `configureEditor()`, so a test hands it a transport of its own, and neither
+ * the shell (§1.1, ipc.ts) nor §2's frame (note_frame.js) is known here.
  * ------------------------------------------------------------------------- */
 
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from '@codemirror/state'
@@ -50,6 +42,7 @@ import { history, historyKeymap, standardKeymap } from '@codemirror/commands'
 import {
   blockIndex,
   endTitleEditing,
+  frontmatterEnd,
   linkClicks,
   livePreview,
   listHangingIndent,
@@ -62,6 +55,7 @@ import {
 import { tables } from './tables'
 import { totp } from './totp'
 import { findMatches } from './find'
+import { displayName, flashBad, parentOf, sanitizeNameInput, utf8Length } from './inline-edit'
 import { isSecretText, renderSecrets } from './secrets'
 /* §5.4.5.  It is TWO extensions behind one name — a `StateField` that replaces
    the frontmatter range with the Properties block, and a `transactionFilter`
@@ -84,6 +78,7 @@ import { clipMenu, imageMenu, openMenu } from './menu'
  * the whole point. */
 import { openModal } from './modal'
 import { createDraftSender } from './draft'
+import { probeClipboard, writeClipboard } from './clip'
 import type { DraftBody } from './draft'
 
 /* ===========================================================================
@@ -133,16 +128,12 @@ export interface EditorIpc {
   /**
    * §1.3 command 26, optional so older test transports keep working.
    * The note viewer's context menu probes this to decide whether the
-   * clipboard holds text (the Paste row); without it the probe falls back
-   * to `navigator.clipboard.readText()` and treats a refusal as empty.
+   * clipboard holds text (the Paste row).  See `clip.ts`.
    */
   readClipboardText?(): Promise<string>
   /**
    * §1.3 command 23, optional so older test transports keep working.
-   * Copy's fallback when `navigator.clipboard.writeText()` rejects — an
-   * unfocused window answers "Document is not focused", while the
-   * main-process clipboard has no focus requirement (but refuses more than
-   * 4096 characters, so the unbounded async clipboard stays the first try).
+   * Copy's fallback when the browser's clipboard refuses.  See `clip.ts`.
    */
   writeClipboardText?(text: string): Promise<void>
   /**
@@ -189,7 +180,6 @@ const IDLE_MS = 800     // §7.2 — quiet period after the last keystroke
 const MAX_MS = 5000     // §7.2 — ceiling, from the FIRST unsaved keystroke
 const SCROLL_QUIET_MS = 120   // §5.12.6 — how long after a scroll event a frame is "in flight"
 const CURSOR_LRU_MAX = 20     // spec-03 §9.6
-const BAD_FLASH_MS = 200      // §7.3 case 11
 
 interface OpenNote {
   path: string
@@ -241,33 +231,6 @@ const findListeners = new Set<() => void>()
 
 function fail(kind: string, message?: string): VaultErrorLike {
   return message === undefined ? { kind } : { kind, message }
-}
-
-/**
- * UTF-8 byte length, allocation-free.
- *
- * `text.length` is UTF-16 CODE UNITS, which equals the byte count only for
- * ASCII.  A CJK note is 3x, an emoji 4x — and `bytes` is what `OpenResult`
- * publishes and what §1.5's `tooLarge` message is rendered from, so counting it
- * in the wrong unit understates a Japanese note by two thirds.  This project
- * has already been bitten once by a CJK inflation claim; do not replace this
- * with `.length`, and do not replace it with `new TextEncoder().encode(text)
- * .length` either — that allocates a second copy of the whole document on every
- * flush, in an app whose premise is that megabytes are counted.
- */
-function utf8Len(s: string): number {
-  let n = 0
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i)
-    if (c < 0x80) n += 1
-    else if (c < 0x800) n += 2
-    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
-      const d = s.charCodeAt(i + 1)
-      // A well-formed pair is 4 bytes; a lone surrogate encodes as U+FFFD, 3.
-      if (d >= 0xdc00 && d <= 0xdfff) { n += 4; i++ } else n += 3
-    } else n += 3
-  }
-  return n
 }
 
 function asVaultError(e: unknown): VaultErrorLike {
@@ -327,7 +290,7 @@ function setNoteState(s: NoteState, err: VaultErrorLike | null): void {
  * about the DOM, so `.cm-content` keeps `contenteditable="true"` and Chromium
  * keeps blinking a caret in it.  With no note open that put a cursor in the
  * top-left of an empty pane, inviting the user to type into a document that
- * does not exist — reported as *"and the cursor!"*.
+ * does not exist.
  *
  * `EditorView.editable.of(false)` is the one that clears `contenteditable`, and
  * the caret goes with it because **Cairn draws no cursor of its own**: there is
@@ -376,17 +339,12 @@ const INDENT = '    '
  * cursor branch: Tab indents the LINES the selection touches, empty selection
  * included. Shift-Tab is `indentLess` by the same route.
  *
- * ── WHAT THIS REPLACED, AND WHY IT WAS DATA LOSS ───────────────────────────
- * The previous pair inserted at `range.from`..`range.to`, which for a NON-EMPTY
- * selection is a REPLACEMENT: select three paragraphs, press Tab, and they were
- * gone — four spaces where the text had been. Recoverable through `history`,
- * and destructive all the same. Shift-Tab had the other half of the same bug:
- * it dedented only the line holding `range.from`, so a multi-line selection
- * moved one line.
- *
- * spec-03 §7.1's own wording is where it came from — *"insert or strip four
- * spaces at each selection range"* — which is true of a cursor and wrong of a
- * selection. The spec sentence is the defect's origin and is struck with it.
+ * ── LINES, NEVER RANGES: THE OTHER WAY IS DATA LOSS ────────────────────────
+ * An insert at `range.from`..`range.to` REPLACES a non-empty selection: select
+ * three paragraphs, press Tab, and four spaces stand where the text was. And a
+ * Shift-Tab per range dedents only the line holding `range.from`. spec-03 §7.1
+ * says "at each selection range", which is true of a cursor and wrong of a
+ * selection; that sentence is struck.
  *
  * ── WHY IT IS STILL LOCAL ──────────────────────────────────────────────────
  * M23 is a SOURCE ban and it stands: `@codemirror/language` is not imported
@@ -518,7 +476,11 @@ function onUpdate(u: ViewUpdate): void {
  */
 function syncSecretMode(): void {
   if (!view || !secretsRoot) return
-  const next = open !== null && isSecretText(view.state.doc.toString())
+  // The frontmatter alone: this runs on every keystroke in a note that has
+  // one, and the whole text can be megabytes of pasted images.
+  const doc = view.state.doc
+  const end = frontmatterEnd(doc)
+  const next = open !== null && end >= 0 && isSecretText(doc.sliceString(0, end))
   if (next === secretMode) {
     if (next) renderSecrets(secretsRoot, view)
     return
@@ -857,7 +819,7 @@ const EXTENSIONS: Extension[] = [
     ...historyKeymap,
     ...standardKeymap,
     { key: 'Tab', run: insertIndent, shift: removeIndent, preventDefault: true },
-    // Must return true so WKWebView does not open its own save dialog.
+    // Must return true: that is what cancels the key's default action.
     { key: 'Mod-s', run: () => { void flushNow('manual').catch(() => {}); return true } },
   ]),
   EditorState.tabSize.of(4),
@@ -939,7 +901,7 @@ export function focusEditor(): void {
 let menuSeq = 0
 
 /**
- * THE NOTE VIEWER'S CONTEXT MENU (2026-10-03): Copy and/or Paste over
+ * THE NOTE VIEWER'S CONTEXT MENU: Copy and/or Paste over
  * `menu.ts`'s one primitive — or, over a pasted image, its Copy image
  * (§0.54 E107).
  *
@@ -974,14 +936,7 @@ function onEditorContextMenu(ev: MouseEvent): void {
   // themselves are read after the probe lands, against the live state.
   if (view.state.selection.main.empty && view.state.readOnly) return
   void (async () => {
-    let clip = ''
-    try {
-      clip = ipc?.readClipboardText
-        ? await ipc.readClipboardText()
-        : await navigator.clipboard.readText()
-    } catch {
-      clip = ''
-    }
+    const clip = await probeClipboard(ipc?.readClipboardText)
     const v = view
     // A later right-click supersedes this one while its probe was in flight:
     // its menu (an image's opens at once) must not be replaced by this one.
@@ -989,7 +944,6 @@ function onEditorContextMenu(ev: MouseEvent): void {
     const hasSelection = !v.state.selection.main.empty
     const canPaste = !v.state.readOnly && clip.length > 0
     if (!hasSelection && !canPaste) return
-    const clipText = clip
     openMenu(
       clipMenu({
         hasSelection,
@@ -998,36 +952,19 @@ function onEditorContextMenu(ev: MouseEvent): void {
           const vv = view
           const s = vv?.state.selection.main
           if (!vv || !s || s.empty) return
-          const text = vv.state.doc.sliceString(s.from, s.to)
-          // `navigator.clipboard` first: it has no length cap (command 23
-          // refuses more than 4096 characters).  `activate()` in menu.ts runs
-          // this synchronously inside the click task, preserving the
-          // transient activation the async clipboard is gated on.  When the
-          // window is unfocused the write rejects ("Document is not
-          // focused") and the IPC fallback — which has no focus requirement
-          // — takes over instead of failing silently.
-          const fallback = (): void => {
-            if (ipc?.writeClipboardText) {
-              void ipc.writeClipboardText(text).catch((e: unknown) => {
-                console.error('cairn[editor-copy]: ' + (e instanceof Error ? e.message : String(e)))
-              })
-            } else {
-              console.error('cairn[editor-copy]: clipboard write failed and no IPC fallback is configured')
-            }
-          }
-          try {
-            void navigator.clipboard.writeText(text).catch(() => fallback())
-          } catch {
-            fallback()
-          }
+          writeClipboard(vv.state.doc.sliceString(s.from, s.to), ipc?.writeClipboardText, (e) => {
+            const why = e === null ? 'clipboard write failed and no IPC fallback is configured'
+              : e instanceof Error ? e.message : String(e)
+            console.error('cairn[editor-copy]: ' + why)
+          })
         },
         paste: () => {
           const vv = view
           if (!vv || secretMode || open === null || vv.state.readOnly) return
-          if (!clipText) return
+          if (!clip) return
           const s = vv.state.selection.main
           vv.dispatch({
-            changes: { from: s.from, to: s.to, insert: clipText },
+            changes: { from: s.from, to: s.to, insert: clip },
             scrollIntoView: true,
             userEvent: 'input.paste',
           })
@@ -1095,23 +1032,18 @@ export function forgetCursor(path: string): void {
   cursors.delete(path)
 }
 
-function basenameNoMd(path: string): string {
-  const slash = path.lastIndexOf('/')
-  const name = slash < 0 ? path : path.slice(slash + 1)
-  return name.endsWith('.md') ? name.slice(0, -3) : name
-}
-
 function buildDoc(path: string, text: string): EditorState {
   // F42/F84: building the state can THROW (a decoration or widget over the
   // note's text). Callers build first and only assign `open` after success,
   // so a failed open leaves the previous note bound to its own path.
   // Set the title BEFORE the state exists so it is present on the very first
-  // layout: the first body line's box top is then 113.0656 from frame one
-  // (§5.4.2; was 113.8 before spike Q re-derived the ladder and the inset).
-  setInitialTitle(basenameNoMd(path))
+  // layout: the first body line's box top is then 116.0096 from frame one
+  // (§5.4.2).
+  setInitialTitle(displayName(path))
   return EditorState.create({ doc: text, extensions: EXTENSIONS })
 }
 
+/** Assign `open` first: whether the pane is a secrets viewer is read from it. */
 function applyDoc(v: EditorView, path: string, next: EditorState): void {
   v.setState(next)
   syncSecretMode()
@@ -1187,13 +1119,10 @@ export async function openNote(path: string): Promise<OpenResult> {
     path,
     baseMtimeMs: read.mtimeMs,
     flags: read.flags,
-    bytes: read.bytes ?? utf8Len(read.text),
+    bytes: read.bytes ?? utf8Length(read.text),
   }
   docGen++
   applyDoc(v, path, next)
-  // `applyDoc` synced secret mode against the previous `open`; re-sync now
-  // that `open` names the new note (matters when it was null — fresh boot).
-  syncSecretMode()
   setDirty(false)
   setNoteState('live', null)
   hooks.onPathChanged?.(path)
@@ -1216,10 +1145,9 @@ export function restoreDraft(d: DraftBody): boolean {
   } catch {
     return false
   }
-  open = { path: d.path, baseMtimeMs: d.baseMtimeMs, flags: d.flags, bytes: utf8Len(d.text) }
+  open = { path: d.path, baseMtimeMs: d.baseMtimeMs, flags: d.flags, bytes: utf8Length(d.text) }
   docGen++
   applyDoc(v, d.path, next)
-  syncSecretMode()
   setDirty(true)
   setNoteState(d.state, d.state === 'live' ? null : fail(
     d.state === 'conflict' ? 'conflict' : d.state === 'detached' ? 'notFound' : 'vaultLost',
@@ -1244,15 +1172,10 @@ export function fillEmptyNote(text: string): boolean {
 }
 
 /**
- * SEAM ADDED BY THE INTEGRATOR, and reported rather than designed here.
- *
- * `src/search.ts`'s `SearchDeps.openResult(rel, line, col, len)` is normative
- * (spec-05 §9): clicking a result opens the note and SELECTS the match.  This
- * module exported `openNote` and no way to place a selection, so the second
- * half of that dependency had nowhere to land — the panel could open a note but
- * never show the user which hit they clicked.  This is the smallest thing that
- * closes it, and it is the editor's to own because the CM6 `EditorView` is
- * module-private and there is exactly one of it for the process lifetime (M70).
+ * Clicking a search result opens the note and SELECTS the match (spec-05 §9,
+ * `SearchDeps.openResult(rel, line, col, len)`).  This is the second half, and
+ * it is here because the CM6 `EditorView` is module-private and there is
+ * exactly one of it for the process lifetime (M70).
  *
  * CLAMPED, deliberately.  `line`/`col`/`len` come from a scan that finished
  * before the click, and spec-05 §9 says so explicitly: the file may have been
@@ -1371,8 +1294,8 @@ export function showEmpty(): void {
   hooks.onEmpty?.()
 }
 
-/** §7.3 case 4: an in-app rename of the open note (or an ancestor of it). */
 /**
+ * §7.3 case 4: an in-app rename of the open note, or of a folder above it.
  * F35: adopt a finished rename/move — but only if the open note is still the
  * thing that was renamed. `oldPath` is re-read against `open.path` AT CALL
  * TIME, not captured before the await: a note switch during the IPC (which
@@ -1390,7 +1313,7 @@ export function adoptRenamedPath(oldPath: string, newPath: string): void {
   rekeyCursor(open.path, next)
   open.path = next
   touchDraft()
-  view?.dispatch({ effects: setTitle.of(basenameNoMd(next)) })
+  view?.dispatch({ effects: setTitle.of(displayName(next)) })
   hooks.onPathChanged?.(next)
 }
 
@@ -1439,7 +1362,7 @@ export async function noteExternalChange(path: string, mtimeMs?: number, size?: 
   }
   open.baseMtimeMs = read.mtimeMs
   open.flags = read.flags
-  open.bytes = read.bytes ?? utf8Len(read.text)
+  open.bytes = read.bytes ?? utf8Length(read.text)
   docGen++
   applyDoc(view, path, next)
   setDirty(false)
@@ -1566,19 +1489,13 @@ export function flushNow(reason: FlushReason): Promise<void> {
 /* ===========================================================================
  * 6a.  §7.3 case 3 — the dirty-delete guard (errata 3, Z5).
  *
- * ADDED UNDER A NARROW, DECLARED GRANT.  This module is owner 03's; the fix for
- * `docs/DATA-LOSS-VERIFICATION.md` finding F1 spans two owners and Z5's table
- * puts steps 1-4 HERE and steps 5-6 in `main.ts`.  Exactly four exports and
- * one widened union were added: `settleWrites`, `flushWouldSkip`, `DeleteGuard`,
- * `guardDeleteOfOpenNote`, `FlushReason |= 'delete'`, plus the `openModal`
- * import.
+ * `docs/DATA-LOSS-VERIFICATION.md` finding F1: steps 1-4 of Z5's table are
+ * here, steps 5-6 in `main.ts`.
  *
- * WHY THE DECISION LIVES HERE AND NOT IN THE CALLER.  `main.ts` used to make it
- * — or rather, it never made it at all: `deleteFlow()` showed a two-button
- * dialog that never read `isDirty()`, so deleting the open note with unsaved
- * edits trashed the PRE-EDIT file and dropped the buffer.  A caller that reads
- * `isDirty()` and then acts on it across two awaits is reading a value that can
- * change under it: the idle timer, the 5 s ceiling, a blur flush and a
+ * WHY THE DECISION LIVES HERE AND NOT IN THE CALLER.  A delete that misses
+ * unsaved edits trashes the PRE-EDIT file and drops the buffer.  A caller that
+ * reads `isDirty()` and then acts on it across two awaits is reading a value
+ * that can change under it: the idle timer, the 5 s ceiling, a blur flush and a
  * `visibilitychange` flush can all land in between.  The dirty flag, both
  * timers, the write chain and `flushNow` are all module state in here, so the
  * decision is made where it cannot go stale.
@@ -1750,7 +1667,7 @@ async function write(
     const receipt = await t.writeNote(note.path, text, note.flags, base, false)
     if (open === note) {
       note.baseMtimeMs = receipt.mtimeMs
-      note.bytes = utf8Len(text)
+      note.bytes = utf8Length(text)
       if (docGen === gen) setDirty(false)
       else {
         touchDraft()
@@ -1794,10 +1711,8 @@ async function snapshotLoserForKeepMine(): Promise<void> {
     return // gone or unreadable: nothing to preserve
   }
   if (disk.text === '') return // empty loser: no bytes worth a sidecar
-  const slash = note.path.lastIndexOf('/')
-  const parent = slash < 0 ? '' : note.path.slice(0, slash)
-  const base = slash < 0 ? note.path : note.path.slice(slash + 1)
-  const stem = base.endsWith('.md') ? base.slice(0, -3) : base
+  const parent = parentOf(note.path)
+  const stem = displayName(note.path)
   if (stem === '' || stem.startsWith('.') || stem.includes('/')) return
   const secs = Math.floor(Date.now() / 1000)
   for (let n = 0; n < 32; n++) {
@@ -1837,7 +1752,7 @@ export async function reloadFromDisk(): Promise<void> {
   }
   open.baseMtimeMs = read.mtimeMs
   open.flags = read.flags
-  open.bytes = read.bytes ?? utf8Len(read.text)
+  open.bytes = read.bytes ?? utf8Length(read.text)
   docGen++
   cursors.delete(path)
   applyDoc(view, path, next)
@@ -1865,8 +1780,8 @@ async function doSaveAs(newPath: string): Promise<void> {
   rekeyCursor(note.path, newPath)
   note.path = newPath
   note.baseMtimeMs = receipt.mtimeMs
-  note.bytes = utf8Len(text)
-  v.dispatch({ effects: setTitle.of(basenameNoMd(newPath)) })
+  note.bytes = utf8Length(text)
+  v.dispatch({ effects: setTitle.of(displayName(newPath)) })
   hooks.onPathChanged?.(newPath)
   setDirty(false)
   setNoteState('live', null)
@@ -1897,13 +1812,6 @@ export function saveAs(newPath: string): Promise<void> {
 }
 
 /**
- * §1.6's frontend half.  The shell listens for `nc://flush-and-close` and calls
- * this; `{ok:false}` means `confirm_close(false, kind)` and the modal — a flush
- * that REJECTS cancels the close.  Only a flush that has not returned at all
- * after 2,000 ms may fall through to Rust's watchdog, which is why this never
- * imposes a timeout of its own.
- */
-/**
  * F83: commit a Properties field being typed. The value/key editors hold
  * their text in widget DOM until Enter or blur; blurring commits it into the
  * CM6 document (and marks it dirty) through the editors' own blur handlers.
@@ -1922,6 +1830,13 @@ function commitFocusedWidgetEditor(): void {
   ae.blur()
 }
 
+/**
+ * §1.6's frontend half.  The shell listens for `nc://flush-and-close` and calls
+ * this; `{ok:false}` means `confirm_close(false, kind)` and the modal — a flush
+ * that REJECTS cancels the close.  Only a flush that has not returned at all
+ * after 2,000 ms may fall through to Rust's watchdog, which is why this never
+ * imposes a timeout of its own.
+ */
 export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kind: string }> {
   cancelTimers()
   // F83: a Properties value or key being typed lives only in widget DOM until
@@ -1946,28 +1861,20 @@ export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kin
  * 7.  The inline title's rename editor (§5.4.2, §7.3 case 11).
  * ========================================================================= */
 
-/** §7.3 case 11's character-level rules — the half a `beforeinput` can enforce:
- *  the nine reserved characters plus U+0000..U+001F.  The name-level rules run
- *  at commit, below, and Rust's `validate_name` is the authority for both. */
-const BAD_CHARS = /[\\/:*?"<>|\u0000-\u001F]/g
-
 const DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i
 
+/** §7.3 case 11's name-level rules, in the title's own words.  The character
+ *  rules are `inline-edit.ts`'s, shared with the tree, and Rust's
+ *  `validate_name` is the authority for both. */
 export function validateName(name: string): string | null {
   if (name.trim() === '') return 'Name cannot be empty'
-  BAD_CHARS.lastIndex = 0
-  if (BAD_CHARS.test(name)) { BAD_CHARS.lastIndex = 0; return 'Name contains an illegal character' }
+  if (sanitizeNameInput(name) !== name) return 'Name contains an illegal character'
   if (name === '.' || name === '..') return 'Name cannot be "." or ".."'
   if (name !== name.trim()) return 'Name cannot start or end with a space'
   if (name.endsWith('.')) return 'Name cannot end with a dot'
   if (DEVICE_RE.test(name)) return 'Name is reserved on Windows'
   if (new TextEncoder().encode(name).length > 255) return 'Name is too long'
   return null
-}
-
-function flashBad(input: HTMLInputElement): void {
-  input.classList.add('bad')
-  setTimeout(() => input.classList.remove('bad'), BAD_FLASH_MS)
 }
 
 /**
@@ -1978,7 +1885,10 @@ function flashBad(input: HTMLInputElement): void {
  */
 function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   const v = view
-  if (!v || !open) return
+  // Taken when the field OPENS: a note switch can be what blurs it, and `open`
+  // is then already the new note, which must not get this name.
+  const note = open
+  if (!v || !note) return
 
   const input = document.createElement('input')
   input.className = 'nc-title-edit'
@@ -2015,7 +1925,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   const restoreResting = (): void => {
     input.remove()
     msg.remove()
-    el.textContent = open ? basenameNoMd(open.path) : base
+    el.textContent = open ? displayName(open.path) : base
   }
 
   let closed = false
@@ -2026,7 +1936,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     restoreResting()
     // Still dispatched: when the name DID change this is what re-renders the
     // widget from state, and it is a no-op when it did not.
-    v.dispatch({ effects: setTitle.of(open ? basenameNoMd(open.path) : base) })
+    v.dispatch({ effects: setTitle.of(open ? displayName(open.path) : base) })
     v.focus()
   }
 
@@ -2034,8 +1944,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   input.addEventListener('beforeinput', (e) => {
     const data = (e as InputEvent).data
     if (data === null || data === undefined) return
-    BAD_CHARS.lastIndex = 0
-    const cleaned = data.replace(BAD_CHARS, '')
+    const cleaned = sanitizeNameInput(data)
     if (cleaned === data) return
     e.preventDefault()
     flashBad(input)
@@ -2047,25 +1956,38 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     }
   })
 
+  // The blur that follows an Enter must not send the rename a second time.
+  let busy = false
   const commit = async (): Promise<void> => {
+    if (closed || busy) return
     const name = input.value
+    const t = ipc
+    // Before `validateName`: a name nobody typed is neither sent nor refused.
+    if (!t || !open || name === base) {
+      // A blur arrives in the middle of the focus change, or of the CM6 update,
+      // that caused it.  Closing dispatches and takes the focus, so it waits.
+      await new Promise((r) => setTimeout(r))
+      if (open === note) close()
+      else closed = true   // the field went with its note: nothing to put back
+      return
+    }
     const bad = validateName(name)
     if (bad) { msg.textContent = bad; msg.hidden = false; flashBad(input); return }
-    const t = ipc
-    if (!t || !open) { close(); return }
+    busy = true
     try {
-      // Never a locally computed string: the new path comes from RenameResult.
-      // F35: the open note is read at commit time, and `adoptRenamedPath`
-      // re-checks it — a switch between the keystroke and the receipt must
-      // not relabel the note that is open now.
-      const before = open.path
-      const r = await t.renameEntry(before, name + '.md')
-      closed = true
-      endTitleEditing(v)
-      adoptRenamedPath(before, r.path)
-      // AFTER adoptRenamedPath, so the restored text is the new basename. A
-      // rename to a DIFFERENT name re-renders the widget on its own, but
-      // committing the name unchanged does not -- same leak as close().
+      // F35: on the write chain, so a rename never overlaps a write.
+      await enqueue(async () => {
+        // Read when the turn comes: the note can be moved during the wait.
+        const before = note.path
+        // Never a locally computed string: the new path comes from RenameResult.
+        const r = await t.renameEntry(before, name + '.md')
+        closed = true
+        if (open === note) endTitleEditing(v)
+        // F35: relabels the open note only if it is still the renamed one.
+        adoptRenamedPath(before, r.path)
+      })
+      if (open !== note) return
+      // AFTER adoptRenamedPath, so the restored text is the new basename.
       restoreResting()
       v.focus()
     } catch (e) {
@@ -2076,6 +1998,8 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
       msg.hidden = false
       flashBad(input)
       input.focus()
+    } finally {
+      busy = false
     }
   }
 
@@ -2085,7 +2009,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     if (e.key === 'Enter') { e.preventDefault(); void commit() }
     else if (e.key === 'Escape') { e.preventDefault(); close() }
   })
-  input.addEventListener('blur', () => { if (!closed) void commit() })
+  input.addEventListener('blur', () => { void commit() })
 }
 
 /* ===========================================================================

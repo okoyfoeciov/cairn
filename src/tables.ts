@@ -38,8 +38,8 @@ import { StateEffect, StateField } from '@codemirror/state'
 import type { EditorState, Text, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view'
 import type { DecorationSet } from '@codemirror/view'
-import { inlineConstructs } from './livepreview'
-import type { Construct, ConstructKind, Marker } from './livepreview'
+import { blockIndex, bodyBounds, bodyClass, frontmatterEnd, inlineConstructs, rangesTouch } from './livepreview'
+import type { Construct, Marker } from './livepreview'
 
 /* ===========================================================================
  * 1.  The model.  Obsidian's own regexes, transcribed from the `hypermd` mode
@@ -248,28 +248,6 @@ function blankAfter(doc: Text, pos: number): number {
  *     inline tokeniser rather than a second parser.
  * ========================================================================= */
 
-/** The body class for an inline construct, mirroring §4's `bodyDeco`. */
-function bodyClass(kind: ConstructKind): string | null {
-  switch (kind) {
-    case 'strong': return 'nc-strong'
-    case 'emphasis': return 'nc-em'
-    case 'strikethrough': return 'nc-strike'
-    case 'highlight': return 'nc-hl'
-    case 'inlineCode': return 'nc-code'
-    case 'link': return 'nc-link'
-    case 'autolink': return 'nc-link'
-    case 'wikilink': return 'nc-ilink'
-    case 'url': return 'nc-url'
-    default: return null
-  }
-}
-
-/** A body that stops at its markers — §4's `stops`, kept in step by hand
- *  because the two run over different shapes and neither can call the other. */
-function stopsAtMarkers(kind: ConstructKind): boolean {
-  return kind === 'link' || kind === 'wikilink' || kind === 'autolink'
-}
-
 /**
  * Render one cell's inline markdown into `host`.
  *
@@ -293,9 +271,7 @@ export function renderCell(text: string, host: HTMLElement): void {
     }
     const body = bodyClass(c.kind)
     if (body === null) return
-    const stops = stopsAtMarkers(c.kind)
-    const from = stops && marks.length > 0 ? (marks[0] as Marker).to : c.from
-    const to = stops && marks.length > 1 ? (marks[1] as Marker).from : c.to
+    const { from, to } = bodyBounds(c)
     for (let p = from; p < to && p < n; p++) {
       cls[p] = cls[p] === null ? body : cls[p] + ' ' + body
     }
@@ -430,6 +406,21 @@ export const editorFocused = StateField.define<boolean>({
   },
 })
 
+/** The field behind block widgets that reveal their source: `build` runs again
+ *  on everything that can change the answer — the text, the selection, and
+ *  whether the editor is focused. */
+export function blockWidgets(build: (state: EditorState) => DecorationSet): StateField<DecorationSet> {
+  return StateField.define<DecorationSet>({
+    create: (state) => build(state),
+    update(deco, tr) {
+      const refocused = tr.startState.field(editorFocused) !== tr.state.field(editorFocused)
+      if (!tr.docChanged && !tr.selection && !refocused) return deco
+      return build(tr.state)
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+}
+
 const focusReporter = EditorView.focusChangeEffect.of((_state, focusing) =>
   setTableFocus.of(focusing)
 )
@@ -468,16 +459,16 @@ export const tableIndex = StateField.define<TableIndex>({
 function decorate(state: EditorState): DecorationSet {
   const tables = state.field(tableIndex).tables
   if (tables.length === 0) return Decoration.none
+  // Nothing inside a code block or the frontmatter is markdown.  Tested here and
+  // not in `TableIndex`: an edit far from a table can open or close the fence
+  // around it, and the index rescans only near the edit.
+  const blocks = state.field(blockIndex, false)
+  const fmEnd = frontmatterEnd(state.doc)
   const focused = state.field(editorFocused)
   const ranges = []
   for (const t of tables) {
-    let touched = false
-    if (focused) {
-      for (const r of state.selection.ranges) {
-        if (r.to >= t.from && r.from <= t.to) { touched = true; break }
-      }
-    }
-    if (touched) continue
+    if (t.from < fmEnd || blocks?.blockAt(t.from)) continue
+    if (focused && rangesTouch(state.selection.ranges, t.from, t.to)) continue
     ranges.push(
       Decoration.replace({ block: true, widget: new TableWidget(t) }).range(t.from, t.to)
     )
@@ -487,15 +478,7 @@ function decorate(state: EditorState): DecorationSet {
 
 /** Exported for the tests: a field is the only way to read a block decoration
  *  set without an `EditorView`, and the reveal is the half worth pinning. */
-export const tableDecorations = StateField.define<DecorationSet>({
-  create: (state) => decorate(state),
-  update(deco, tr) {
-    const refocused = tr.startState.field(editorFocused) !== tr.state.field(editorFocused)
-    if (!tr.docChanged && !tr.selection && !refocused) return deco
-    return decorate(tr.state)
-  },
-  provide: (f) => EditorView.decorations.from(f),
-})
+export const tableDecorations = blockWidgets(decorate)
 
 /** What `editor.ts` adds.  The index must come first: the decoration field
  *  reads it through `state.field`, and CM6 initialises in declaration order. */

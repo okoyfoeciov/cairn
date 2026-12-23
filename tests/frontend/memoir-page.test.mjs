@@ -17,7 +17,7 @@
  * does, so a stale-base write conflicts instead of silently succeeding.
  */
 
-import { test, before } from 'node:test'
+import { test, before, beforeEach, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { importBundle } from './_bundle.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
@@ -25,7 +25,7 @@ import { installGlobals, AElement, ADocument } from './_minidom.mjs'
 /** @type {any} */ let MO
 
 before(async () => {
-  MO = await importBundle("export * from './src/memoir.ts'")
+  MO = await importBundle("export * from './src/memoir.ts'; export { closeMenu } from './src/menu.ts'")
 
   installGlobals()
   // Test-local alias: the page uses `appendChild`, `_minidom.mjs` (owner 05)
@@ -779,4 +779,133 @@ test('blank journal opens on the first line, non-blank at the end', async () => 
     )
     v.reset()
   }
+})
+
+/* The journal's context menu: which rows it offers, what they do, and where a
+ * failed clipboard reports.  `navigator.clipboard` answers first; the shell's
+ * commands are the probe's first choice and Copy's second. */
+describe('the journal menu', () => {
+  let clipboard
+  let rows
+  before(() => {
+    const doc = globalThis.document
+    doc.body ??= doc.createElement('body')
+    doc.body.clientWidth = 1000
+    doc.body.clientHeight = 800
+    doc.removeEventListener = (t, f) => {
+      doc.listeners.set(t, (doc.listeners.get(t) ?? []).filter((x) => x !== f))
+    }
+    globalThis.HTMLElement ??= AElement
+    // `openMenu` places itself; a plain object is all the style it needs.
+    const styles = new WeakMap()
+    Object.defineProperty(AElement.prototype, 'style', { configurable: true, get() {
+      if (!styles.has(this)) styles.set(this, {})
+      return styles.get(this)
+    } })
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { get clipboard() { return clipboard } } })
+    rows = () => doc.body.querySelectorAll('.ctx-item').map((r) => r.textContent)
+  })
+  beforeEach(() => { clipboard = undefined })
+
+  async function menuOver(value, [a, b], deps, readOnly = false) {
+    const t = makeTransport({ text: value, mtimeMs: 1000 })
+    const pane = globalThis.document.createElement('div')
+    const errors = []
+    const v = MO.mountMemoir(pane, {
+      path: 'Memoir.md', transport: t, onDirtyChanged() {}, onFirstCreate() {},
+      onError: (e, ctx) => { errors.push([ctx, e.message]) }, ...deps,
+    })
+    const editor = pane.descendants().find((e) => e.tagName === 'TEXTAREA')
+    globalThis.document.body.append(pane)
+    v.show()
+    await settle()
+    await settle()
+    editor.readOnly = readOnly
+    editor.selectionStart = a
+    editor.selectionEnd = b
+    editor.dispatchEvent = (e) => editor.dispatch(e.type, e)
+    editor.setRangeText = (text, from, to) => {
+      editor.value = editor.value.slice(0, from) + text + editor.value.slice(to)
+    }
+    let prevented = false
+    editor.dispatch('contextmenu', { clientX: 5, clientY: 6, preventDefault: () => { prevented = true } })
+    assert.equal(prevented, true, "the engine's own menu is always stopped")
+    await settle()
+    const pick = async (label) => {
+      const row = globalThis.document.body.querySelectorAll('.ctx-item').find((r) => r.textContent === label)
+      row.dispatch('click', { preventDefault() {}, stopPropagation() {} })
+      await settle()
+    }
+    const done = () => { MO.closeMenu(); v.reset(); pane.remove() }
+    return { v, editor, errors, pick, done }
+  }
+
+  test('Copy needs a selection, Paste needs text and an editable journal', async () => {
+    const text = { readClipboardText: async () => 'clip' }
+    const none = { readClipboardText: async () => '' }
+    for (const [range, deps, readOnly, want] of [
+      [[0, 3], text, false, ['Copy', 'Paste']],
+      [[0, 3], none, false, ['Copy']],
+      [[2, 2], text, false, ['Paste']],
+      [[2, 2], none, false, []],
+      [[0, 3], text, true, ['Copy']],
+      [[2, 2], text, true, []],
+      [[2, 2], { readClipboardText: async () => { throw new Error('refused') } }, false, []],
+    ]) {
+      const m = await menuOver('hello', range, deps, readOnly)
+      assert.deepEqual(rows(), want, JSON.stringify([range, readOnly]))
+      m.done()
+    }
+  })
+
+  test('without the shell the probe asks the browser, and a refusal is an empty clipboard', async () => {
+    clipboard = { readText: async () => 'from the browser' }
+    let m = await menuOver('hello', [2, 2], {})
+    assert.deepEqual(rows(), ['Paste'])
+    m.done()
+    clipboard = undefined
+    m = await menuOver('hello', [2, 2], {})
+    assert.deepEqual(rows(), [])
+    m.done()
+  })
+
+  test('Paste replaces the selection and marks the journal unsaved', async () => {
+    const m = await menuOver('hello', [0, 4], { readClipboardText: async () => 'J' })
+    await m.pick('Paste')
+    assert.equal(m.editor.value, 'Jo')
+    assert.equal(m.v.isDirty(), true)
+    m.done()
+  })
+
+  test('Copy writes through the browser, and the shell is not asked', async () => {
+    const wrote = []
+    clipboard = { writeText: async (t) => { wrote.push(t) } }
+    const m = await menuOver('hello', [1, 3], {
+      readClipboardText: async () => '', writeClipboardText: async (t) => { wrote.push('ipc ' + t) },
+    })
+    await m.pick('Copy')
+    assert.deepEqual(wrote, ['el'])
+    assert.deepEqual(m.errors, [])
+    m.done()
+  })
+
+  test('a refused Copy goes to the shell, and only its failure is reported', async () => {
+    const wrote = []
+    clipboard = { writeText: async () => { throw new Error('Document is not focused') } }
+    const readClipboardText = async () => ''
+    let m = await menuOver('hello', [1, 3], { readClipboardText, writeClipboardText: async (t) => { wrote.push(t) } })
+    await m.pick('Copy')
+    assert.deepEqual([wrote, m.errors], [['el'], []])
+    m.done()
+
+    m = await menuOver('hello', [1, 3], { readClipboardText, writeClipboardText: async () => { throw new Error('too long') } })
+    await m.pick('Copy')
+    assert.deepEqual(m.errors, [['memoir-copy', 'too long']])
+    m.done()
+
+    m = await menuOver('hello', [1, 3], { readClipboardText })
+    await m.pick('Copy')
+    assert.deepEqual(m.errors, [['memoir-copy', 'clipboard write failed']])
+    m.done()
+  })
 })

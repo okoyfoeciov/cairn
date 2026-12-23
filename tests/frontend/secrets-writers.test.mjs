@@ -286,6 +286,32 @@ test('Edit refuses a # or fence line with a message, and writes nothing', () => 
   }
 })
 
+/* One base32 character decodes to no bytes at all: it is spelled right and can
+ * never make a code, so the row it would write is dead from the start. */
+test('Add and Edit refuse a seed too short to make a code, and write nothing', () => {
+  host()
+  for (const [seed, message] of [['A', 'Secret is too short.'], ['not base32!', 'Not base32 (use A-Z and 2-7).']]) {
+    const { root, view } = mount(V1)
+    const add = addForm(root, 0)
+    add.open()
+    add.name.value = 'Mail'
+    add.body.value = seed
+    click(add.save)
+    assert.equal(view.state.doc.toString(), V1, 'Add wrote a row that cannot make a code')
+    assert.equal(add.msg.textContent, message)
+    assert.equal(add.form.hidden, false)
+
+    const r = row(root, 'GitHub')
+    click(r.querySelector('.nc-secrets-edit'))
+    const form = r.nextElementSibling
+    form.querySelector('.nc-secrets-seed').value = seed
+    click(form.querySelector('.nc-secrets-save'))
+    assert.equal(view.state.doc.toString(), V1, 'Edit replaced a working seed with a dead one')
+    assert.equal(form.querySelector('.nc-secrets-msg').textContent, message)
+    assert.equal(form.hidden, false)
+  }
+})
+
 test('every text Add accepts reads back as exactly that entry, beside its neighbour', () => {
   host()
   for (const s of ACCEPTED) {

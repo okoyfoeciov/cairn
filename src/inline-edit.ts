@@ -4,11 +4,14 @@
  * inline title's rename obeys the same rules), §5.1 (--text-error), §5.12.4.3
  * (no third scroller).
  *
- * THE SHARED rename/create inline editor.  Two mounts: the tree's row
- * (`openInlineRow`: new folder, new secret file, rename) and the small dialog of
- * `name-prompt.ts`.  A new note asks for no name.  The inline title (§5.4.2) does
- * NOT come through here: `editor.ts` carries its own filter and messages for it,
- * so a rule changed below must be changed there too.
+ * THE SHARED rename/create inline editor.  There is ONE filter and ONE flash in
+ * the app, not two that drift.  The editor has two mounts: the tree's row
+ * (`openInlineRow`: new folder, new secret file, rename), and the small dialog of
+ * `name-prompt.ts` (Save as…, and those three when the tree has no row for them).
+ * A new note asks for no name: its title opens instead.
+ * The inline title's click-to-rename (§5.4.2, `editor.ts`) shares the filter and
+ * the flash only: it keeps its own <input class="nc-title-edit"> for its H1
+ * metrics and its inline message, and its own `validateName` for the wording.
  *
  * THE RULE: keystrokes are filtered by a `beforeinput` handler so REJECTED
  * CHARACTERS NEVER LAND, and the field flashes `.bad` in --text-error for 200 ms.
@@ -64,12 +67,21 @@ export function sanitizeNameInput(data: string): string {
   return out
 }
 
-/** UTF-8 byte length, because path.rs measures `name.len()` in bytes. */
+/** UTF-8 byte length, because path.rs measures `name.len()` in bytes.  It also
+ *  runs over a whole note on every save (`editor.ts`), so it allocates nothing:
+ *  not `TextEncoder`, which copies the document, and never `.length`, which
+ *  counts UTF-16 units and understates a CJK note by two thirds. */
 export function utf8Length(s: string): number {
   let n = 0
-  for (const ch of s) {
-    const cp = ch.codePointAt(0) ?? 0
-    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1)
+      // A well-formed pair is 4 bytes; a lone surrogate encodes as U+FFFD, 3.
+      if (d >= 0xdc00 && d <= 0xdfff) { n += 4; i++ } else n += 3
+    } else n += 3
   }
   return n
 }
@@ -278,7 +290,7 @@ export interface NameEditorOptions {
   /** Escape, or a blur when `commitOnBlur` is false. */
   onCancel?(): void
   /** §5.4.2: "blur commits".  Default true.  The tree's new-row editor uses the
-   *  same default, so clicking away from a half-typed new note creates it rather
+   *  same default, so clicking away from a half-typed new folder creates it rather
    *  than discarding what was typed. */
   commitOnBlur?: boolean
 }

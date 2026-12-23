@@ -42,6 +42,7 @@
  * like the transport, `ipc.ts` itself is never imported here (§6.4). */
 import { clipMenu, openMenu } from './menu'
 import { createDraftSender } from './draft'
+import { probeClipboard, writeClipboard } from './clip'
 import type { DraftBody } from './draft'
 
 export const MEMOIR_API = 'http://127.0.0.1:8770/api/memoir'
@@ -76,14 +77,12 @@ export interface MemoirDeps {
   /**
    * §1.3 command 26, optional so older transports keep working. The journal's
    * context menu probes this to decide whether the clipboard holds text (the
-   * Paste row); without it the probe falls back to
-   * `navigator.clipboard.readText()` and treats a refusal as empty.
+   * Paste row).  See `clip.ts`.
    */
   readClipboardText?(): Promise<string>
   /**
    * §1.3 command 23, optional so older transports keep working. Copy's
-   * fallback when `navigator.clipboard.writeText()` rejects (see the note
-   * viewer's menu for why the async clipboard stays the first try).
+   * fallback when the browser's clipboard refuses.  See `clip.ts`.
    */
   writeClipboardText?(text: string): Promise<void>
 }
@@ -501,20 +500,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     const atOpen = selection()
     if (atOpen[1] <= atOpen[0] && editor.readOnly) return
     void (async () => {
-      let clip = ''
-      try {
-        clip = deps.readClipboardText
-          ? await deps.readClipboardText()
-          : await navigator.clipboard.readText()
-      } catch {
-        clip = ''
-      }
+      const clip = await probeClipboard(deps.readClipboardText)
       if (host.hidden) return
       const atProbe = selection(atOpen)
       const hasSelection = atProbe[1] > atProbe[0]
       const canPaste = !editor.readOnly && clip.length > 0
       if (!hasSelection && !canPaste) return
-      const clipText = clip
       openMenu(
         clipMenu({
           hasSelection,
@@ -522,27 +513,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
           copy: () => {
             const [a, b] = selection(atProbe)
             if (b <= a) return
-            const text = editor.value.slice(a, b)
-            // `navigator.clipboard` first, the IPC write as fallback (see
-            // the note viewer's menu for why the unbounded async clipboard
-            // stays the first try and command 23 the second).
-            const fallback = (): void => {
-              if (deps.writeClipboardText) {
-                void deps.writeClipboardText(text).catch((err: unknown) => {
-                  deps.onError(err, 'memoir-copy')
-                })
-              } else {
-                deps.onError(new Error('clipboard write failed'), 'memoir-copy')
-              }
-            }
-            try {
-              void navigator.clipboard.writeText(text).catch(() => fallback())
-            } catch (err) {
-              fallback()
-            }
+            writeClipboard(editor.value.slice(a, b), deps.writeClipboardText, (err) => {
+              deps.onError(err ?? new Error('clipboard write failed'), 'memoir-copy')
+            })
           },
           paste: () => {
-            if (editor.readOnly || !clipText) return
+            if (editor.readOnly || !clip) return
             try {
               editor.focus()
             } catch {
@@ -553,7 +529,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
             // `input` event is what marks the buffer dirty and re-arms the
             // autosave beat, exactly as a typed keystroke would.
             try {
-              editor.setRangeText(clipText, a, b, 'end')
+              editor.setRangeText(clip, a, b, 'end')
             } catch {
               return
             }

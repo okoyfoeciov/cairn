@@ -1,7 +1,7 @@
 /**
  * src/secrets.ts — the secret file: a note that renders as a credentials
  * manager instead of as free text.
- * Owner: 03.  Spec: user feature, 2026-09-16 (no contract section yet).
+ * Owner: 03.  A user feature, with no contract section yet.
  *
  * ===========================================================================
  * WHAT THIS IS
@@ -10,9 +10,9 @@
  * markdown at all.  The editor hides its CodeMirror view and mounts this
  * module's viewer in its place: two sections — TOTP codes and secret texts
  * (passwords, API keys, tokens) — each row a label with Show/Hide, Edit and
- * Delete, and the row itself the copy control (click it; user feature,
- * 2026-09-17), each section with an Add form.  On disk it is still a normal
- * `.md` file, so sync, backup and rename keep working unchanged.
+ * Delete, and the row itself the copy control, each section with an Add form.
+ * On disk it is still a normal `.md` file, so sync, backup and rename keep
+ * working unchanged.
  *
  * A note WITHOUT the marker renders exactly as before — including one that
  * holds ```totp fences (the user's `Misc.md` is the standing example).  The
@@ -46,8 +46,8 @@
  *
  *   Both fences accept `# comment: …` lines after the label: a free-form note
  *   ("for work"), one line per row of text, rendered beside the label and
- *   editable in place (user feature, 2026-09-16).  `parseCommentLine` in
- *   `totp.ts` is the one place that recognises them.
+ *   editable in place.  `parseCommentLine` in `totp.ts` is the one place that
+ *   recognises them.
  *
  * ===========================================================================
  * THE WRITE RULE (one line, never a re-serialisation)
@@ -55,8 +55,7 @@
  * Every mutation is a single CM6 transaction — one insert for Add, one range
  * removal for Delete, one range replacement for Edit — so the editor's whole
  * machinery (dirty tracking, the §7.2 autosave, conflict/detached/vault-lost
- * states) keeps working unchanged.  This is §0.24.6 E55's rule and E94's,
- * applied a fourth time, for
+ * states) keeps working unchanged.  This is §0.24.6 E55's rule and E94's, for
  * the same reason: a rewrite of a credentials file could drop what it did
  * not understand, and this file is the one where that is least acceptable.
  *
@@ -72,14 +71,13 @@
  */
 
 import type { EditorState } from '@codemirror/state'
-import { Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
-import { blockIndex } from './livepreview'
-import type { Block } from './livepreview'
+import { credentialForm } from './credential-form'
+import type { CredentialForm, FormClasses } from './credential-form'
 import { paintIcons } from './icons'
-import { base32Decode, formatTotpEntry, parseCommentLine, parseOtpauth, totpBlocks, totpCode } from './totp'
-import type { TotpBlock, TotpEntry, TotpHost } from './totp'
+import { fencedBlocks, formatTotpEntry, parseCommentLine, readSeed, totpBlocks, totpCode } from './totp'
+import type { FencedBlock, TotpBlock, TotpEntry, TotpHost } from './totp'
 
 /** The frontmatter line that makes a note a secret file. */
 export const SECRET_MARKER = 'cairn-type: secrets'
@@ -143,15 +141,7 @@ export interface SecretEntry {
   readonly to: number
 }
 
-export interface SecretBlock {
-  /** Start of the opening fence line. */
-  readonly from: number
-  /** End of the closing fence line (or the document end, when unclosed). */
-  readonly to: number
-  /** Where a new entry is appended. */
-  readonly insertAt: number
-  readonly entries: readonly SecretEntry[]
-}
+export type SecretBlock = FencedBlock<SecretEntry>
 
 /**
  * Serialise one `secret` entry — the single writer behind Add and Edit, so
@@ -194,6 +184,19 @@ export function secretTextProblem(secret: string): string | null {
     }
   }
   return null
+}
+
+/** What a form's text field says: the secret to write, or why there is none.
+ *  The secret is opaque: nothing inside it is trimmed, only blank lines off the
+ *  ends — leading and trailing spaces may BE the secret. */
+function readSecretText(field: string): { problem: string } | { secret: string } {
+  const lines = field.split('\n')
+  while (lines.length > 0 && /^\s*$/.test(lines[0] ?? '')) lines.shift()
+  while (lines.length > 0 && /^\s*$/.test(lines[lines.length - 1] ?? '')) lines.pop()
+  if (lines.length === 0) return { problem: 'Enter the secret text.' }
+  const secret = lines.join('\n')
+  const problem = secretTextProblem(secret)
+  return problem === null ? { secret } : { problem }
 }
 
 /**
@@ -294,33 +297,9 @@ export function parseSecretEntries(body: string, bodyFrom: number): SecretEntry[
   return out
 }
 
-/** The info string of a fenced block's opening line, lowercased and trimmed. */
-function infoOf(doc: Text, block: Block): string {
-  const line = doc.lineAt(block.from)
-  const text = doc.sliceString(line.from, Math.min(line.to, line.from + 64))
-  return text.replace(/^\s*(`{3,}|~{3,})/, '').trim().toLowerCase()
-}
-
-/** Every ```secret block in the document, parsed.  Mirrors `totpBlocks`. */
+/** Every ```secret block in the document, parsed. */
 export function secretBlocks(state: EditorState): SecretBlock[] {
-  const doc = state.doc
-  const out: SecretBlock[] = []
-  for (const b of state.field(blockIndex).blocks) {
-    if (infoOf(doc, b) !== 'secret') continue
-    const openLine = doc.lineAt(b.from)
-    const lastLine = doc.lineAt(Math.max(b.from, b.to))
-    const closed = lastLine.from > openLine.from && /^\s*(`{3,}|~{3,})\s*$/.test(lastLine.text)
-    const bodyFrom = Math.min(openLine.to + 1, doc.length)
-    const bodyTo = closed ? Math.max(bodyFrom - 1, lastLine.from - 1) : b.to
-    const body = bodyTo > bodyFrom ? doc.sliceString(bodyFrom, bodyTo) : ''
-    out.push({
-      from: b.from,
-      to: b.to,
-      insertAt: Math.max(openLine.to, bodyTo),
-      entries: parseSecretEntries(body, bodyFrom),
-    })
-  }
-  return out
+  return fencedBlocks(state, 'secret', parseSecretEntries)
 }
 
 export interface SecretFile {
@@ -330,8 +309,6 @@ export interface SecretFile {
 
 /** The whole secret file, both fence kinds, in document order per kind. */
 export function parseSecretFile(state: EditorState): SecretFile {
-  // `totpBlocks` reads the same incremental index — no second scanner, the
-  // same reason `totp.ts` gives for reading `blockIndex` rather than its own.
   return { totps: totpBlocks(state), secrets: secretBlocks(state) }
 }
 
@@ -342,8 +319,8 @@ export function parseSecretFile(state: EditorState): SecretFile {
 
 export interface SecretsHost extends TotpHost {
   /** The app's one modal, in §7.3 case 5/6's shape: true when the user
-   *  confirmed.  The Delete button sits one click from Copy and a misclick
-   *  destroys a credential, so every entry delete asks first. */
+   *  confirmed.  The Delete button sits on a row that copies when clicked and a
+   *  misclick destroys a credential, so every entry delete asks first. */
   confirmDelete(label: string): Promise<boolean>
 }
 
@@ -371,16 +348,14 @@ function el(tag: string, cls: string, text?: string): HTMLElement {
 }
 
 /**
- * CLICK-TO-COPY (user feature, 2026-09-17): the row IS the copy control, so
- * there is no Copy button.  Clicking anywhere on a healthy row except its
- * action buttons (Show/Edit/Delete) copies, and so do Enter/Space with the
- * row focused.
+ * CLICK-TO-COPY: the row IS the copy control, so there is no Copy button.
+ * Clicking anywhere on a healthy row except its action buttons
+ * (Show/Edit/Delete) copies, and so do Enter/Space with the row focused.
  *
  * The confirmation is a transient pill at the row's end — "Copied" in the
- * accent colour, on screen for COPIED_MS, the same timing the Copy button's
- * relabel used.  A credential that did not copy still fails LOUDLY ("Failed"
- * plus the app's error path) rather than leaving yesterday's clipboard text
- * in place for the user to paste.
+ * accent colour, on screen for COPIED_MS.  A credential that did not copy still
+ * fails LOUDLY ("Failed" plus the app's error path) rather than leaving
+ * yesterday's clipboard text in place for the user to paste.
  */
 function armRowCopy(
   row: HTMLElement,
@@ -408,7 +383,7 @@ function armRowCopy(
       timer = null
       // The text goes WITH the class: a hidden pill holding yesterday's
       // "Copied" is stale state in the DOM, and `innerText` in this engine
-      // reads through `display: none` (measured, 2026-09-17).
+      // reads through `display: none` (measured).
       pill.textContent = ''
       pill.classList.remove('is-on')
       busy = false
@@ -508,8 +483,8 @@ function labelMain(label: string, comment: string): HTMLElement {
   return main
 }
 
-/** Edit opens the row's inline form.  One click from Copy, like Delete — but
- *  unlike Delete it destroys nothing, so it asks nothing first. */
+/** Edit opens the row's inline form.  Unlike Delete it destroys nothing, so it
+ *  asks nothing first. */
 function editButton(open: () => void): HTMLButtonElement {
   const btn = document.createElement('button')
   btn.className = 'nc-secrets-edit'
@@ -525,9 +500,9 @@ function editButton(open: () => void): HTMLButtonElement {
 
 /**
  * THE EDIT RULE: one range replacement, never a re-serialisation — the write
- * rule in this file's header, applied a fourth time.  `from`/`to` are the
- * entry's own offsets, so the replacement covers exactly its lines (label,
- * comment and secret alike) and cannot touch the neighbouring entry.
+ * rule in this file's header.  `from`/`to` are the entry's own offsets, so the
+ * replacement covers exactly its lines (label, comment and secret alike) and
+ * cannot touch the neighbouring entry.
  */
 function replaceEntry(view: EditorView, from: number, to: number, entryText: string): void {
   view.dispatch({
@@ -536,45 +511,43 @@ function replaceEntry(view: EditorView, from: number, to: number, entryText: str
   })
 }
 
-function totpRow(view: EditorView, parent: HTMLElement, e: TotpEntry): void {
+/**
+ * What both kinds of row share: the name, Edit, Delete, and the edit form
+ * beneath the row.  `middle` stands between the name and the buttons.
+ *
+ * A BAD ENTRY FAILS VISIBLY AND ALONE — E94's one kept behaviour: one bad seed
+ * must not take the other accounts down with it.  It keeps Edit, so a typo is
+ * fixed rather than re-typed.
+ */
+function entryRow(
+  view: EditorView,
+  parent: HTMLElement,
+  e: TotpEntry | SecretEntry,
+  form: CredentialForm,
+  middle: readonly HTMLElement[] = [],
+): HTMLElement {
   const row = el('div', 'nc-secrets-row')
   row.appendChild(labelMain(e.label, e.comment))
   if (e.error !== null) {
-    // VISIBLE, per-entry failure — E94's one kept behaviour: one bad seed
-    // must not take the other accounts down with it.  Edit is offered here
-    // too, so a typo is fixed rather than re-typed.
     row.classList.add('is-bad')
     row.appendChild(el('span', 'nc-secrets-error', e.error))
-    const bad = totpEditForm(view, e)
-    row.appendChild(editButton(() => { bad.form.hidden ? bad.open() : bad.form.hidden = true }))
-    row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
-    parent.appendChild(row)
-    parent.appendChild(bad.form)
-    return
+  } else {
+    row.append(...middle)
   }
-  const form = totpEditForm(view, e)
-  row.appendChild(editButton(() => { form.form.hidden ? form.open() : form.form.hidden = true }))
+  row.appendChild(editButton(() => { form.el.hidden ? form.open() : form.close() }))
   row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
   parent.appendChild(row)
-  parent.appendChild(form.form)
-  armRowCopy(row, 'Click to copy a fresh code', () => totpCode(e))
+  parent.appendChild(form.el)
+  return row
+}
+
+function totpRow(view: EditorView, parent: HTMLElement, e: TotpEntry): void {
+  const row = entryRow(view, parent, e, totpEditForm(view, e))
+  if (e.error === null) armRowCopy(row, 'Click to copy a fresh code', () => totpCode(e))
 }
 
 function secretRow(view: EditorView, parent: HTMLElement, e: SecretEntry): void {
-  const row = el('div', 'nc-secrets-row')
-  row.appendChild(labelMain(e.label, e.comment))
-  if (e.error !== null) {
-    row.classList.add('is-bad')
-    row.appendChild(el('span', 'nc-secrets-error', e.error))
-    const bad = secretEditForm(view, e)
-    row.appendChild(editButton(() => { bad.form.hidden ? bad.open() : bad.form.hidden = true }))
-    row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
-    parent.appendChild(row)
-    parent.appendChild(bad.form)
-    return
-  }
   const value = el('span', 'nc-secrets-value', MASK)
-  row.appendChild(value)
   const show = document.createElement('button')
   show.className = 'nc-secrets-show'
   show.type = 'button'
@@ -588,378 +561,118 @@ function secretRow(view: EditorView, parent: HTMLElement, e: SecretEntry): void 
     show.textContent = showing ? 'Hide' : 'Show'
     show.title = showing ? 'Hide the secret' : 'Show the secret'
   })
-  row.appendChild(show)
-  const form = secretEditForm(view, e)
-  row.appendChild(editButton(() => { form.form.hidden ? form.open() : form.form.hidden = true }))
-  row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
-  parent.appendChild(row)
-  parent.appendChild(form.form)
-  armRowCopy(row, 'Click to copy the secret', () => Promise.resolve(e.secret))
+  const row = entryRow(view, parent, e, secretEditForm(view, e), [value, show])
+  if (e.error === null) armRowCopy(row, 'Click to copy the secret', () => Promise.resolve(e.secret))
 }
+
+const FORM_CLASSES = {
+  form: 'nc-secrets-form',
+  row: 'nc-secrets-formrow',
+  label: 'nc-secrets-input',
+  comment: 'nc-secrets-input',
+  save: 'nc-secrets-save',
+  cancel: 'nc-secrets-cancel',
+  msg: 'nc-secrets-msg',
+}
+const SEED_ADD: FormClasses = { ...FORM_CLASSES, secret: 'nc-secrets-input nc-secrets-seed' }
+const TEXT_ADD: FormClasses = { ...FORM_CLASSES, secret: 'nc-secrets-input nc-secrets-area' }
+// `nc-secrets-editform` marks the per-row forms apart from the section's Add
+// form: a bare `.nc-secrets-form` query would land on the first hidden edit
+// form instead of the Add form it wants.
+const SEED_EDIT: FormClasses = { ...SEED_ADD, form: 'nc-secrets-form nc-secrets-editform' }
+const TEXT_EDIT: FormClasses = { ...TEXT_ADD, form: 'nc-secrets-form nc-secrets-editform' }
 
 /**
  * `+ Add TOTP secret`.  IT REFUSES AN UNUSABLE SECRET RATHER THAN WRITING
  * IT — E94's rule, and the validation is the REAL decoder, not a regex.
  */
-function totpAddForm(view: EditorView, blocks: readonly TotpBlock[], addBtn: HTMLElement): FormHandle {
-  const form = el('div', 'nc-secrets-form')
-  form.hidden = true
-  const name = document.createElement('input')
-  name.className = 'nc-secrets-input'
-  name.type = 'text'
-  name.placeholder = 'Label (e.g. GitHub)'
-  const note = document.createElement('input')
-  note.className = 'nc-secrets-input'
-  note.type = 'text'
-  note.placeholder = 'Comment (optional, e.g. for work)'
-  note.autocomplete = 'off'
-  note.spellcheck = false
-  const seed = document.createElement('input')
-  seed.className = 'nc-secrets-input nc-secrets-seed'
-  seed.type = 'text'
-  seed.placeholder = 'Base32 secret, or otpauth://totp/… URI'
-  seed.autocomplete = 'off'
-  seed.spellcheck = false
-  const msg = el('span', 'nc-secrets-msg')
-  const save = el('button', 'nc-secrets-save', 'Add') as HTMLButtonElement
-  save.type = 'button'
-  const cancel = el('button', 'nc-secrets-cancel', 'Cancel') as HTMLButtonElement
-  cancel.type = 'button'
-  const bar = el('div', 'nc-secrets-formrow')
-  bar.append(name, note, seed, save, cancel)
-  form.append(bar, msg)
-
-  const close = (): void => {
-    form.hidden = true
-    addBtn.hidden = false
-    msg.textContent = ''
-    name.value = ''
-    note.value = ''
-    seed.value = ''
-  }
-  const commit = (): void => {
-    const raw = seed.value.trim()
-    if (!raw) {
-      msg.textContent = 'Enter a secret.'
-      return
-    }
-    let label = name.value.trim()
-    const comment = note.value.trim()
-    let line = raw
-    if (/^otpauth:/i.test(raw)) {
-      const parsed = parseOtpauth(raw)
-      if (!parsed || parsed.error !== null) {
-        msg.textContent = parsed?.error ?? 'Not a valid otpauth URI.'
-        return
-      }
-      // The URI is written VERBATIM: it carries digits/period/algorithm that
-      // a bare seed line cannot, and re-encoding it could lose a parameter.
-      if (!label) label = parsed.label
-    } else {
-      try {
-        base32Decode(raw)
-      } catch (err) {
-        const m = err instanceof Error ? err.message : 'invalid secret'
-        msg.textContent = m.charAt(0).toUpperCase() + m.slice(1) + '.'
-        return
-      }
-      line = raw.replace(/\s+/g, '')
-    }
-    if (!label) {
-      msg.textContent = 'Enter a label.'
-      return
-    }
-    appendEntry(view, blocks, 'totp', formatTotpEntry(label, comment, line))
-    close()
-  }
-  save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
-  cancel.addEventListener('click', (ev) => { ev.preventDefault(); close() })
-  for (const input of [name, note, seed]) {
-    input.addEventListener('keydown', (ev) => {
-      // F79: the Return or Escape that ends an IME composition belongs to the IME.
-      if (ev.isComposing || ev.keyCode === 229) return
-      if (ev.key === 'Enter') { ev.preventDefault(); commit() }
-      else if (ev.key === 'Escape') { ev.preventDefault(); close() }
-    })
-  }
-  return { form, open: (): void => {
-    form.hidden = false
-    addBtn.hidden = true
-    msg.textContent = ''
-    name.value = ''
-    note.value = ''
-    seed.value = ''
-    name.focus()
-  } }
+function totpAddForm(view: EditorView, blocks: readonly TotpBlock[], addBtn: HTMLElement): CredentialForm {
+  return credentialForm({
+    classes: SEED_ADD,
+    hint: 'GitHub',
+    field: 'seed',
+    addBtn,
+    submit: ({ label, comment, secret }) => {
+      // The seed before the label: a URI may bring the label.
+      const read = readSeed(secret)
+      if ('problem' in read) return read.problem
+      const name = label || read.uriLabel
+      if (!name) return 'Enter a label.'
+      appendEntry(view, blocks, 'totp', formatTotpEntry(name, comment, read.line))
+      return null
+    },
+  })
 }
 
-function secretAddForm(view: EditorView, blocks: readonly SecretBlock[], addBtn: HTMLElement): FormHandle {
-  const form = el('div', 'nc-secrets-form')
-  form.hidden = true
-  const name = document.createElement('input')
-  name.className = 'nc-secrets-input'
-  name.type = 'text'
-  name.placeholder = 'Label (e.g. Stripe API key)'
-  const note = document.createElement('input')
-  note.className = 'nc-secrets-input'
-  note.type = 'text'
-  note.placeholder = 'Comment (optional, e.g. for work)'
-  note.autocomplete = 'off'
-  note.spellcheck = false
-  const body = document.createElement('textarea')
-  body.className = 'nc-secrets-input nc-secrets-area'
-  body.placeholder = 'Secret text — one line or many'
-  body.rows = 3
-  body.spellcheck = false
-  body.autocomplete = 'off'
-  const msg = el('span', 'nc-secrets-msg')
-  const save = el('button', 'nc-secrets-save', 'Add') as HTMLButtonElement
-  save.type = 'button'
-  const cancel = el('button', 'nc-secrets-cancel', 'Cancel') as HTMLButtonElement
-  cancel.type = 'button'
-  const bar = el('div', 'nc-secrets-formrow')
-  bar.append(name, note, body, save, cancel)
-  form.append(bar, msg)
-
-  const close = (): void => {
-    form.hidden = true
-    addBtn.hidden = false
-    msg.textContent = ''
-    name.value = ''
-    note.value = ''
-    body.value = ''
-  }
-  const commit = (): void => {
-    const label = name.value.trim()
-    if (!label) {
-      msg.textContent = 'Enter a label.'
-      return
-    }
-    // The secret is opaque: no trimming inside, only blank lines off the
-    // ends — leading/trailing spaces may BE the secret.
-    const lines = body.value.split('\n')
-    while (lines.length > 0 && /^\s*$/.test(lines[0] ?? '')) lines.shift()
-    while (lines.length > 0 && /^\s*$/.test(lines[lines.length - 1] ?? '')) lines.pop()
-    if (lines.length === 0) {
-      msg.textContent = 'Enter the secret text.'
-      return
-    }
-    const secret = lines.join('\n')
-    const problem = secretTextProblem(secret)
-    if (problem !== null) {
-      msg.textContent = problem
-      return
-    }
-    appendEntry(view, blocks, 'secret', formatSecretEntry(label, note.value.trim(), secret))
-    close()
-  }
-  save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
-  cancel.addEventListener('click', (ev) => { ev.preventDefault(); close() })
-  body.addEventListener('keydown', (ev) => {
-    // F79: the Return or Escape that ends an IME composition belongs to the IME.
-    if (ev.isComposing || ev.keyCode === 229) return
-    // Enter stays a newline inside the secret; Cmd/Ctrl+Enter commits.
-    if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); commit() }
-    else if (ev.key === 'Escape') { ev.preventDefault(); close() }
+function secretAddForm(view: EditorView, blocks: readonly SecretBlock[], addBtn: HTMLElement): CredentialForm {
+  return credentialForm({
+    classes: TEXT_ADD,
+    hint: 'Stripe API key',
+    field: 'text',
+    addBtn,
+    submit: ({ label, comment, secret }) => {
+      if (!label) return 'Enter a label.'
+      const read = readSecretText(secret)
+      if ('problem' in read) return read.problem
+      appendEntry(view, blocks, 'secret', formatSecretEntry(label, comment, read.secret))
+      return null
+    },
   })
-  for (const input of [name, note]) {
-    input.addEventListener('keydown', (ev) => {
-      // F79: the Return or Escape that ends an IME composition belongs to the IME.
-      if (ev.isComposing || ev.keyCode === 229) return
-      if (ev.key === 'Enter') { ev.preventDefault(); commit() }
-      else if (ev.key === 'Escape') { ev.preventDefault(); close() }
-    })
-  }
-  return { form, open: (): void => {
-    form.hidden = false
-    addBtn.hidden = true
-    msg.textContent = ''
-    name.value = ''
-    note.value = ''
-    body.value = ''
-    name.focus()
-  } }
 }
 
 /**
- * The per-row Edit form.  Prefilled from the entry; Save validates exactly
- * like Add and then REPLACES the entry's own lines (`replaceEntry`), so the
- * neighbouring entries cannot move and nothing is re-serialised.
+ * The per-row Edit form.  Prefilled from the entry; Save validates like Add and
+ * then REPLACES the entry's own lines (`replaceEntry`), so the neighbouring
+ * entries cannot move and nothing is re-serialised.
  */
-function totpEditForm(view: EditorView, e: TotpEntry): FormHandle {
-  // `nc-secrets-editform` marks the per-row forms apart from the section's
-  // Add form: a bare `.nc-secrets-form` query would land on the first hidden
-  // edit form instead of the Add form it wants.
-  const form = el('div', 'nc-secrets-form nc-secrets-editform')
-  form.hidden = true
-  const name = document.createElement('input')
-  name.className = 'nc-secrets-input'
-  name.type = 'text'
-  name.placeholder = 'Label (e.g. GitHub)'
-  const note = document.createElement('input')
-  note.className = 'nc-secrets-input'
-  note.type = 'text'
-  note.placeholder = 'Comment (optional, e.g. for work)'
-  note.autocomplete = 'off'
-  note.spellcheck = false
-  const seed = document.createElement('input')
-  seed.className = 'nc-secrets-input nc-secrets-seed'
-  seed.type = 'text'
-  seed.placeholder = 'Base32 secret, or otpauth://totp/… URI'
-  seed.autocomplete = 'off'
-  seed.spellcheck = false
-  const msg = el('span', 'nc-secrets-msg')
-  const save = el('button', 'nc-secrets-save', 'Save') as HTMLButtonElement
-  save.type = 'button'
-  const cancel = el('button', 'nc-secrets-cancel', 'Cancel') as HTMLButtonElement
-  cancel.type = 'button'
-  const bar = el('div', 'nc-secrets-formrow')
-  bar.append(name, note, seed, save, cancel)
-  form.append(bar, msg)
-
-  const open = (): void => {
-    // Read the document NOW, not from the render-time entry: an otpauth URI
-    // line is kept verbatim (the parsed entry holds only its seed, and
-    // re-encoding it could lose digits/period/algorithm), and a trailing
-    // `# note` on a bare seed migrates into the comment field rather than
-    // being dropped by the save.
-    const slice = view.state.doc.sliceString(e.from, e.to)
-    const lines = slice.split('\n')
-    const last = (lines[lines.length - 1] ?? '').trim()
-    name.value = e.label
-    seed.value = /^otpauth:/i.test(last) ? last : e.secret
-    let comment = e.comment
-    if (!comment && e.secret && !/^otpauth:/i.test(last)) {
-      const i = last.indexOf('#')
-      if (i >= 0) comment = last.slice(i + 1).trim()
-    }
-    note.value = comment
-    msg.textContent = ''
-    form.hidden = false
-    name.focus()
-  }
-  const commit = (): void => {
-    const raw = seed.value.trim()
-    if (!raw) {
-      msg.textContent = 'Enter a secret.'
-      return
-    }
-    const label = name.value.trim()
-    if (!label) {
-      msg.textContent = 'Enter a label.'
-      return
-    }
-    const comment = note.value.trim()
-    let line = raw
-    if (/^otpauth:/i.test(raw)) {
-      const parsed = parseOtpauth(raw)
-      if (!parsed || parsed.error !== null) {
-        msg.textContent = parsed?.error ?? 'Not a valid otpauth URI.'
-        return
+function totpEditForm(view: EditorView, e: TotpEntry): CredentialForm {
+  return credentialForm({
+    classes: SEED_EDIT,
+    hint: 'GitHub',
+    field: 'seed',
+    prefill: () => {
+      // Read the document NOW, not from the render-time entry: an otpauth URI
+      // line is kept verbatim (the parsed entry holds only its seed, and
+      // re-encoding it could lose digits/period/algorithm), and a trailing
+      // `# note` on a bare seed migrates into the comment field rather than
+      // being dropped by the save.
+      const lines = view.state.doc.sliceString(e.from, e.to).split('\n')
+      const last = (lines[lines.length - 1] ?? '').trim()
+      if (/^otpauth:/i.test(last)) return { label: e.label, comment: e.comment, secret: last }
+      let comment = e.comment
+      if (!comment && e.secret) {
+        const i = last.indexOf('#')
+        if (i >= 0) comment = last.slice(i + 1).trim()
       }
+      return { label: e.label, comment, secret: e.secret }
+    },
+    submit: ({ label, comment, secret }) => {
+      // An empty seed is said first, and any other fault in it after the label.
+      if (!label && secret.trim()) return 'Enter a label.'
+      const read = readSeed(secret)
+      if ('problem' in read) return read.problem
       // The label travels on its own `#` line: the parser attaches a pending
       // label to a URI instead of erroring, so this round-trips to one row.
-    } else {
-      try {
-        base32Decode(raw)
-      } catch (err) {
-        const m = err instanceof Error ? err.message : 'invalid secret'
-        msg.textContent = m.charAt(0).toUpperCase() + m.slice(1) + '.'
-        return
-      }
-      line = raw.replace(/\s+/g, '')
-    }
-    replaceEntry(view, e.from, e.to, formatTotpEntry(label, comment, line))
-    form.hidden = true
-  }
-  save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
-  cancel.addEventListener('click', (ev) => { ev.preventDefault(); form.hidden = true })
-  for (const input of [name, note, seed]) {
-    input.addEventListener('keydown', (ev) => {
-      // F79: the Return or Escape that ends an IME composition belongs to the IME.
-      if (ev.isComposing || ev.keyCode === 229) return
-      if (ev.key === 'Enter') { ev.preventDefault(); commit() }
-      else if (ev.key === 'Escape') { ev.preventDefault(); form.hidden = true }
-    })
-  }
-  return { form, open }
+      replaceEntry(view, e.from, e.to, formatTotpEntry(label, comment, read.line))
+      return null
+    },
+  })
 }
 
-function secretEditForm(view: EditorView, e: SecretEntry): FormHandle {
-  // See `totpEditForm`: this class is what separates edit forms from Add.
-  const form = el('div', 'nc-secrets-form nc-secrets-editform')
-  form.hidden = true
-  const name = document.createElement('input')
-  name.className = 'nc-secrets-input'
-  name.type = 'text'
-  name.placeholder = 'Label (e.g. Stripe API key)'
-  const note = document.createElement('input')
-  note.className = 'nc-secrets-input'
-  note.type = 'text'
-  note.placeholder = 'Comment (optional, e.g. for work)'
-  note.autocomplete = 'off'
-  note.spellcheck = false
-  const body = document.createElement('textarea')
-  body.className = 'nc-secrets-input nc-secrets-area'
-  body.rows = 3
-  body.spellcheck = false
-  body.autocomplete = 'off'
-  const msg = el('span', 'nc-secrets-msg')
-  const save = el('button', 'nc-secrets-save', 'Save') as HTMLButtonElement
-  save.type = 'button'
-  const cancel = el('button', 'nc-secrets-cancel', 'Cancel') as HTMLButtonElement
-  cancel.type = 'button'
-  const bar = el('div', 'nc-secrets-formrow')
-  bar.append(name, note, body, save, cancel)
-  form.append(bar, msg)
-
-  const open = (): void => {
-    name.value = e.label
-    note.value = e.comment
-    body.value = e.secret
-    msg.textContent = ''
-    form.hidden = false
-    name.focus()
-  }
-  const commit = (): void => {
-    const label = name.value.trim()
-    if (!label) {
-      msg.textContent = 'Enter a label.'
-      return
-    }
-    const lines = body.value.split('\n')
-    while (lines.length > 0 && /^\s*$/.test(lines[0] ?? '')) lines.shift()
-    while (lines.length > 0 && /^\s*$/.test(lines[lines.length - 1] ?? '')) lines.pop()
-    if (lines.length === 0) {
-      msg.textContent = 'Enter the secret text.'
-      return
-    }
-    const secret = lines.join('\n')
-    const problem = secretTextProblem(secret)
-    if (problem !== null) {
-      msg.textContent = problem
-      return
-    }
-    replaceEntry(view, e.from, e.to, formatSecretEntry(label, note.value.trim(), secret))
-    form.hidden = true
-  }
-  save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
-  cancel.addEventListener('click', (ev) => { ev.preventDefault(); form.hidden = true })
-  body.addEventListener('keydown', (ev) => {
-    // F79: the Return or Escape that ends an IME composition belongs to the IME.
-    if (ev.isComposing || ev.keyCode === 229) return
-    if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); commit() }
-    else if (ev.key === 'Escape') { ev.preventDefault(); form.hidden = true }
+function secretEditForm(view: EditorView, e: SecretEntry): CredentialForm {
+  return credentialForm({
+    classes: TEXT_EDIT,
+    hint: 'Stripe API key',
+    field: 'text',
+    prefill: () => ({ label: e.label, comment: e.comment, secret: e.secret }),
+    submit: ({ label, comment, secret }) => {
+      if (!label) return 'Enter a label.'
+      const read = readSecretText(secret)
+      if ('problem' in read) return read.problem
+      replaceEntry(view, e.from, e.to, formatSecretEntry(label, comment, read.secret))
+      return null
+    },
   })
-  for (const input of [name, note]) {
-    input.addEventListener('keydown', (ev) => {
-      // F79: the Return or Escape that ends an IME composition belongs to the IME.
-      if (ev.isComposing || ev.keyCode === 229) return
-      if (ev.key === 'Enter') { ev.preventDefault(); commit() }
-      else if (ev.key === 'Escape') { ev.preventDefault(); form.hidden = true }
-    })
-  }
-  return { form, open }
 }
 
 /**
@@ -992,16 +705,11 @@ function appendEntry(
   })
 }
 
-interface FormHandle {
-  form: HTMLElement
-  open(): void
-}
-
 function section(
   title: string,
   count: number,
   addLabel: string,
-  makeForm: (addBtn: HTMLElement) => FormHandle,
+  makeForm: (addBtn: HTMLElement) => CredentialForm,
   fill: (rows: HTMLElement) => void,
 ): HTMLElement {
   const wrap = el('div', 'nc-secrets-section')
@@ -1019,11 +727,11 @@ function section(
   const rows = el('div', 'nc-secrets-rows')
   wrap.appendChild(rows)
   fill(rows)
-  const handle = makeForm(add)
-  wrap.appendChild(handle.form)
+  const form = makeForm(add)
+  wrap.appendChild(form.el)
   add.addEventListener('click', (ev) => {
     ev.preventDefault()
-    handle.open()
+    form.open()
   })
   return wrap
 }

@@ -39,8 +39,8 @@
  *      understand, and null means "render it raw".
  *   2. THE PANEL IS NOT A DECORATION IN OBSIDIAN. Its `metadata-container` is a
  *      plain div prepended into `.cm-sizer` next to the inline title, because it
- *      is a live editor bound to the metadata cache. Cairn's is read-only and
- *      derived from the same range, so ONE `Decoration.replace({block:true,
+ *      is a live editor bound to the metadata cache. Cairn's is derived from the
+ *      same range it hides, so ONE `Decoration.replace({block:true,
  *      widget})` does both jobs and lands the panel in the same place — after
  *      the title (a block widget at 0 with `side: -1`) and before the content.
  *   3. THE TYPE ICONS ARE OBSIDIAN'S OWN MAP, not a guess. app.js:33112 is
@@ -1017,15 +1017,6 @@ class PropertiesWidget extends WidgetType {
 /** The whole run marked invalid, so a broken frontmatter reads as broken. */
 const INVALID = Decoration.mark({ class: 'nc-fm-invalid' })
 
-/**
- * `Decoration.replace({ block: true, widget })` — and `block: true` is exactly
- * why this is a `StateField` and not a `ViewPlugin`: CM6 refuses block
- * decorations from a plugin.  It is also why the field cannot be viewport-
- * bounded, which is fine and is not seam rule 5's case: the range is `[0, end]`
- * and `end` is found by reading line 1 and, only when it is `---`, walking
- * forward to the closing line.  A note without frontmatter costs one
- * `doc.line(1)`.
- */
 /* ===========================================================================
  * 5b.  THE FOLD STATE, KNOWN-ISSUES PR-2.
  *
@@ -1060,6 +1051,15 @@ const collapsedField = StateField.define<boolean>({
   },
 })
 
+/**
+ * `Decoration.replace({ block: true, widget })` — and `block: true` is exactly
+ * why this is a `StateField` and not a `ViewPlugin`: CM6 refuses block
+ * decorations from a plugin.  It is also why the field cannot be viewport-
+ * bounded, which is fine and is not seam rule 5's case: the range is `[0, end]`
+ * and `end` is found by reading line 1 and, only when it is `---`, walking
+ * forward to the closing line.  A note without frontmatter costs one
+ * `doc.line(1)`.
+ */
 export const frontmatterField = StateField.define<DecorationSet>({
   create: (state) => decorate(modelOf(state.doc)),
   update(deco, tr) {
@@ -1085,13 +1085,12 @@ function decorate(m: Model): DecorationSet {
 }
 
 /**
- * Obsidian's companion `transactionFilter`, reduced to the half a read-only
- * block needs: keep the SELECTION out of the hidden run.  Obsidian's also
- * cancels edits inside it; here there is nothing to edit into — the range is
- * replaced by a widget that ignores its own events — but a selection can still
- * be moved there by ⌘A, by a click above the first visible line, or by
- * `EditorSelection` restored from `state.json`, and a caret inside a block
- * replacement is invisible.
+ * Obsidian's companion `transactionFilter`, reduced to the half this block
+ * needs: keep the SELECTION out of the hidden run.  Obsidian's also cancels
+ * edits inside it; here the only edits there are the ones the block's own fields
+ * make.  A selection can still be moved in by ⌘A, by a click above the first
+ * visible line, or by the caret `editor.ts` puts back on a note switch, and a
+ * caret inside a block replacement is invisible.
  */
 const selectionGuard: Extension = EditorState.transactionFilter.of((tr) => {
   if (!tr.selection) return tr

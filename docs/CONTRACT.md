@@ -2851,11 +2851,11 @@ fetches the clip for it (§0.63 E116, user ruling 2026-12-07).
 - **What E114 stops that the app used:**
   - **The spellchecker's dictionary.** On a fresh profile Chromium downloads it; under E114 the
     download fails at once and is not retried (measured by review on Debian: `dict-fail en-US`
-    22 ms after `dict-begin`, nothing on stderr or the console). Every editable element at boot has
-    `spellcheck=false`, but three inputs keep Chromium's default: the note-title rename
-    (`src/editor.ts` `beginTitleRename`), the name prompt (`src/name-prompt.ts` `promptForName`) and the
-    TOTP label (`src/totp.ts`). On a profile with no dictionary they get no squiggles. A profile that
-    already has one keeps it; macOS uses the system spellchecker (not measured).
+    22 ms after `dict-begin`, nothing on stderr or the console). One field keeps Chromium's
+    default: the label in the secrets viewer's forms (`src/credential-form.ts`), which gets no
+    squiggles on a profile with no dictionary. Everything else has `spellcheck=false`; the note-title
+    rename and a totp block's label inherit it from the editor around them (measured). A profile that
+    already has a dictionary keeps it; macOS uses the system spellchecker (not measured).
 - **The pronunciation clip: user ruling (2026-12-07), §0.63 E116.** ai-service names each clip
   as `https://media.merriam-webster.com/audio/prons/…mp3`. The page's own request to that URL is
   still cancelled here (U8 pins the URL; C22 measures `net::ERR_BLOCKED_BY_CLIENT`), and the badge
@@ -4889,8 +4889,10 @@ src/properties.ts        03  the Properties block (§5.4.5)
 src/tables.ts            03  the table widget
 src/totp.ts              03  the totp block (§0.46)
 src/secrets.ts           03  secret notes
+src/credential-form.ts   03  the form that writes one credential, for the totp block and secret notes
 src/memoir.ts            03  the Memoir tab
 src/draft.ts             03  E117: sends the unsaved text to main, spaced by what a send costs
+src/clip.ts              03  the clipboard's text: Copy tries the browser, then command 23; Paste asks command 26
 src/epub.ts              02  the EPUB container, OPF/spine/TOC and image headers
 src/reader.ts            03  the EPUB reader surface: open and close, the bookmark, pictures, find's scrolling, keys
 src/reader-render.ts     03  the EPUB reader's sanitising renderer: the allow-list, ids and pictures

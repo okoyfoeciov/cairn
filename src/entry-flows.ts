@@ -14,6 +14,7 @@
  */
 
 import { forgetBookmarks, rekeyBookmarks } from './bookmarks'
+import { writeClipboard } from './clip'
 import {
   adoptRenamedPath,
   currentPath,
@@ -621,11 +622,9 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
    * `open_note`, or the watcher would stop reporting external changes to the note
    * the editor actually holds.
    *
-   * THE WRITE TRIES THE ASYNC CLIPBOARD FIRST and command 23 second:
-   * `navigator.clipboard` has no length cap, while `copy_text` refuses more than
-   * 4,096 characters.  This handler has already awaited the file read, so unlike
-   * `copyAbsolutePath` it can lose the click or the focus, and then the command
-   * carries it.
+   * This handler has already awaited the file read, so unlike `copyAbsolutePath`
+   * it can lose the click or the focus, and then `writeClipboard`'s fallback to
+   * command 23 carries it.
    */
   async function copyFileContent(path: string): Promise<void> {
     let text: string
@@ -636,14 +635,7 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
       reportError(err, 'copy-content')
       return
     }
-    const fallback = (): void => {
-      void copyText(text).catch((err: unknown) => reportError(err, 'copy-content'))
-    }
-    try {
-      void navigator.clipboard.writeText(text).catch(() => fallback())
-    } catch (err) {
-      fallback()
-    }
+    writeClipboard(text, copyText, (err) => reportError(err, 'copy-content'))
   }
 
   /**

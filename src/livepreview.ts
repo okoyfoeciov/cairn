@@ -112,8 +112,7 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view'
  * 1.  The markdown model (spec-03 §4).  ATX only, column 0 only, no setext.
  *
  *     This is v1's PARSER, and everything in this section is private to §3's
- *     source.  §4 does not import one symbol from here.  When §3 is swapped for
- *     a `@lezer/markdown` walk, this section goes with it.
+ *     source.  §4 does not import one symbol from here.
  * ========================================================================= */
 
 /** Applied to at most the first 8 characters of a line, never the whole line. */
@@ -436,24 +435,16 @@ export interface ConstructSource {
  * 3.  THE SOURCE: a line scanner with an inline tokeniser.
  *
  * ── WHY THIS IS NOT A `@lezer/markdown` TREE WALK ──────────────────────────
- * CONTRACT §5.4.3 predicted that v2 would swap this object for a
- * `@lezer/markdown` walk, priced that at +34,303 B, and concluded that the
- * 360,000 B gate would have to be re-derived at ≥ 382,000 B to let v2 land.
- * That whole paragraph rests on an assumption about Obsidian that was never
- * checked against Obsidian.  It is wrong, and §0.17's method is what shows it:
+ * Obsidian does not walk one either, whatever CONTRACT §5.4.3 predicted: its
+ * `app.js` holds no `@lezer/markdown` at all, and its live preview is a
+ * CodeMirror **5** stream mode —
  *
- *     $ node -e '…extract obsidian.asar…'            # 1.12.7, Debian
- *     $ grep -c '@lezer/markdown' app.js
- *     0
- *     app.js:  Z$ = StreamLanguage.define(CodeMirror.getMode({}, {name:"hypermd"}))
+ *     Z$ = StreamLanguage.define(CodeMirror.getMode({}, {name:"hypermd"}))
  *
- * Obsidian's live preview runs on a CodeMirror **5** stream mode — the stock
- * `markdown` mode with `highlightFormatting`, `taskLists`, `strikethrough` and
- * Obsidian's own `highlight`, wrapped by `@codemirror/language`'s
- * `StreamLanguage` and read back through `tokenClassNodeProp`.  The only
- * `lezer` string in the whole 3.7 MB bundle is the plugin API's module map.
- * A line-at-a-time tokeniser IS Obsidian's answer, so this file's own shape was
- * already the right one and the seam's v2 cost is **0 B of dependency**.
+ * — the stock `markdown` mode with `highlightFormatting`, `taskLists`,
+ * `strikethrough` and Obsidian's own `highlight`, wrapped by
+ * `@codemirror/language`'s `StreamLanguage` and read back through
+ * `tokenClassNodeProp`.  So a line-at-a-time tokeniser matches it.
  *
  * ── WHAT WAS PORTED, AND FROM WHERE ────────────────────────────────────────
  * The emphasis flanking test, the code-span run rule, the `~~`/`==` rules and
@@ -1555,17 +1546,18 @@ export const SHOW_MARK = Decoration.mark({ class: 'nc-md-marker' })
  */
 export const SHOW_PLAIN = Decoration.mark({ class: 'nc-md-marker-plain' })
 
-/* Inline bodies.  Obsidian's `getType` puts the construct's own class on the
- * formatting tokens too, so these cover the markers — except `link`, whose
- * `cm-underline` lands on the text alone (`E10 -> J2` in its decorator). */
-const STRONG = Decoration.mark({ class: 'nc-strong' })
-const EM = Decoration.mark({ class: 'nc-em' })
-const STRIKE = Decoration.mark({ class: 'nc-strike' })
-const HIGHLIGHT = Decoration.mark({ class: 'nc-hl' })
-const INLINE_CODE = Decoration.mark({ class: 'nc-code' })
-const LINK_TEXT = Decoration.mark({ class: 'nc-link' })
-/* §0.36 E83.  TWO CLASSES, NOT ONE, because Obsidian has two rules and they
- * differ in more than a colour token that happens to hold the same value:
+/**
+ * The class over an inline construct's body, for the note and for a table cell
+ * (`tables.ts`) alike.  A kind that is not here has no body of its own.
+ *
+ * §0.39 E86 — `autolink` shares `link`'s class because Obsidian gives it the
+ * same rule: CM5 tags the inside of an autolink `link` with no `url` and no
+ * `formatting`, which is its decorator's `E`, which is `cm-underline` over
+ * `.cm-link` — the treatment `[text](url)`'s text gets.
+ *
+ * §0.36 E83 — `url` and `wikilink` are TWO CLASSES, NOT ONE, because Obsidian
+ * has two rules and they differ in more than a colour token that happens to
+ * hold the same value:
  *
  *   `.cm-s-obsidian span.cm-url`            (app.css:13447)  the BARE url
  *   `.markdown-source-view.mod-cm6 .cm-hmd-internal-link .cm-underline`
@@ -1578,8 +1570,39 @@ const LINK_TEXT = Decoration.mark({ class: 'nc-link' })
  * outside the `S` that adds it), and its own click handler refuses a plain
  * click on one for exactly the same reason.
  */
-const URL_TEXT = Decoration.mark({ class: 'nc-url' })
-const WIKILINK_TEXT = Decoration.mark({ class: 'nc-ilink' })
+const BODY_CLASS: Partial<Record<ConstructKind, string>> = {
+  strong: 'nc-strong',
+  emphasis: 'nc-em',
+  strikethrough: 'nc-strike',
+  highlight: 'nc-hl',
+  inlineCode: 'nc-code',
+  link: 'nc-link',
+  autolink: 'nc-link',
+  wikilink: 'nc-ilink',
+  url: 'nc-url',
+}
+
+export function bodyClass(kind: ConstructKind): string | null {
+  return BODY_CLASS[kind] ?? null
+}
+
+const BODY_DECO = new Map(
+  Object.values(BODY_CLASS).map((cls) => [cls, Decoration.mark({ class: cls })])
+)
+
+/** Where a construct's body starts and ends.  Obsidian's `getType` puts the
+ *  construct's own class on the formatting tokens too, so a body covers its
+ *  markers — except a link's, whose `cm-underline` lands on the text alone
+ *  (`E10 -> J2` in its decorator): the underline must not run under the
+ *  brackets.  A bare url has no markers, so the question never comes up. */
+export function bodyBounds(c: Construct): { from: number; to: number } {
+  const marks = c.markers
+  const stops = c.kind === 'link' || c.kind === 'wikilink' || c.kind === 'autolink'
+  return {
+    from: stops && marks.length > 0 ? (marks[0] as Marker).to : c.from,
+    to: stops && marks.length > 1 ? (marks[1] as Marker).from : c.to,
+  }
+}
 
 /* Markers that are re-drawn rather than removed. */
 const BULLET = Decoration.mark({ class: 'nc-bullet' })
@@ -1778,9 +1801,10 @@ function revealScope(kind: ConstructKind): RevealScope {
  * Obsidian's `FA`/`NA`: `e.from <= n && e.to >= t` over EVERY range, not just
  * the primary one, and touching a boundary counts.  Transcribed rather than
  * re-derived, because the inclusive/exclusive choice at the boundary is exactly
- * the kind of thing that gets guessed wrong.
+ * the kind of thing that gets guessed wrong.  The block widgets of `tables.ts`
+ * and `totp.ts` reveal their source by the same rule.
  */
-function rangesTouch(ranges: readonly { from: number; to: number }[], from: number, to: number): boolean {
+export function rangesTouch(ranges: readonly { from: number; to: number }[], from: number, to: number): boolean {
   for (let i = 0; i < ranges.length; i++) {
     const r = ranges[i] as { from: number; to: number }
     if (r.from <= to && r.to >= from) return true
@@ -1822,24 +1846,10 @@ function lineDeco(c: Construct, line: Line): Decoration | null {
   }
 }
 
-/** The mark decoration over an inline construct's body, and how far it reaches. */
+/** The mark decoration over an inline construct's body. */
 function bodyDeco(kind: ConstructKind): Decoration | null {
-  switch (kind) {
-    case 'strong': return STRONG
-    case 'emphasis': return EM
-    case 'strikethrough': return STRIKE
-    case 'highlight': return HIGHLIGHT
-    case 'inlineCode': return INLINE_CODE
-    case 'link': return LINK_TEXT
-    // §0.39 E86 — the SAME class, because Obsidian gives it the same rule:
-    // CM5 tags the inside of an autolink `link` with no `url` and no
-    // `formatting`, which is its decorator's `E`, which is `cm-underline` over
-    // `.cm-link` — the treatment `[text](url)`'s text gets.
-    case 'autolink': return LINK_TEXT
-    case 'wikilink': return WIKILINK_TEXT
-    case 'url': return URL_TEXT
-    default: return null
-  }
+  const cls = bodyClass(kind)
+  return cls === null ? null : BODY_DECO.get(cls) ?? null
 }
 
 /**
@@ -1992,13 +2002,7 @@ export function buildDecorations(
 
     const body = c.span === 'inline' ? bodyDeco(c.kind) : null
     if (body !== null) {
-      const marks = c.markers
-      // A link's underline is the one body that stops at its markers — true of
-      // `[text](url)` and of `[[wikilink]]`, and vacuous for a bare url, which
-      // has no markers at all.
-      const stops = c.kind === 'link' || c.kind === 'wikilink' || c.kind === 'autolink'
-      const from = stops && marks.length > 0 ? (marks[0] as Marker).to : c.from
-      const to = stops && marks.length > 1 ? (marks[1] as Marker).from : c.to
+      const { from, to } = bodyBounds(c)
       const f = from < lo ? lo : from
       const t = to > hi ? hi : to
       if (f < t) add(f, t, body)
@@ -2325,21 +2329,13 @@ export function listPrefix(text: string): string | null {
 }
 
 class HangingIndent {
-  /** line number -> the px offset last written, so an unchanged line is not
-   *  re-written on every scroll. Obsidian keeps the same cache for the same
-   *  reason (`indentCache`). */
-  private readonly cache = new Map<number, number>()
-
   constructor(view: EditorView) { this.schedule(view) }
 
   update(u: ViewUpdate): void {
     // `geometryChanged` is the one that is easy to leave out and the one that
     // matters most: a sidebar drag re-wraps every line without touching the
     // document, and a stale indent would then be measured against the old width.
-    if (u.docChanged || u.viewportChanged || u.geometryChanged) {
-      if (u.docChanged) this.cache.clear()
-      this.schedule(u.view)
-    }
+    if (u.docChanged || u.viewportChanged || u.geometryChanged) this.schedule(u.view)
   }
 
   private schedule(view: EditorView): void {
@@ -2394,14 +2390,6 @@ class HangingIndent {
         k = Math.floor(Math.abs(back.right - left))
       }
       if (!k) continue
-      if (this.cache.get(line.number) === k) {
-        // Unchanged — but the reset above has already cleared the style, so it
-        // still has to be written back. The cache saves the MEASUREMENT, not
-        // the write.
-        out.set(el, k)
-        continue
-      }
-      this.cache.set(line.number, k)
       out.set(el, k)
     }
     return out
@@ -2553,7 +2541,7 @@ export const setTitle = StateEffect.define<string | null>()
  * The basename WITHOUT `.md` the next `EditorState.create` should start with.
  * A vault or note switch is `view.setState(...)`, which builds a fresh state —
  * setting this first means the title is present on the very first layout, so
- * the first body line's box top is 113.0656 from frame one rather than after a
+ * the first body line's box top is 116.0096 from frame one rather than after a
  * follow-up transaction.
  */
 let initialTitle: string | null = null
