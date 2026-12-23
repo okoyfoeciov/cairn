@@ -15,8 +15,8 @@
  * kind, its own `CAIRN_STATE_DIR`, `CAIRN_HEADLESS=1`) and driven over the
  * DevTools protocol, like `explain.test.mjs`: `Input.dispatch*Event` is
  * TRUSTED input.  `XDG_DATA_HOME` points into the work dir, so the one delete
- * here goes to a trash this suite owns (the trash crate resolves the home
- * trash from it, and the vault is on the same mount) and never to the user's.
+ * here goes to a trash this suite owns (the core takes the home trash
+ * from it, and the vault is on the same mount) and never to the user's.
  * `CAIRN_AI_BASE` is a dead loopback port: nothing here may reach ai-service.
  *
  * The tests run IN ORDER against one app, each from the state the previous
@@ -40,7 +40,7 @@ import { zip } from '../tests/frontend/_epub-fixture.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
-/* The trash crate takes the home trash from XDG_DATA_HOME on Linux only; on
+/* The core takes the home trash from XDG_DATA_HOME on Linux only; on
  * macOS a delete lands in the user's own ~/.Trash, which a test must not fill. */
 const NO_OWN_TRASH = process.platform === 'linux'
   ? false
