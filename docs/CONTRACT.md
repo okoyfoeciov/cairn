@@ -4925,7 +4925,7 @@ electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, fra
 electron-shell/harness/*.mjs   07  the test probes, loaded only when a CAIRN_* harness variable asks; index.mjs is the table
 electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; the loopback rule and the ai-service origins; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
 electron-shell/commands.mjs   07  the shell's own commands that hold a rule (1, 2's gate, 22) and the cairn:invoke handler; no electron import
-electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text and the crash-loop count; no electron import
+electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text, the crash-loop count and its dialog; no electron import
 electron-shell/window-args.mjs 07  the window's size and the values main hands the preload; no electron import
 electron-shell/preload.cjs    07  the page bridge
 electron-shell/native.mjs     07  the addon loader and the value envelope

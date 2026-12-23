@@ -116,3 +116,33 @@ export function createCrashLoop({ limit = 3, windowMs = 60_000 } = {}) {
     reset() { times = [] },
   }
 }
+
+/** The page has died three times in a minute, so reloading it again would only
+ *  spin. The user decides, and can take the unsaved text along. */
+export async function askAfterCrashLoop({ held, ask, copy }) {
+  let copied = false
+  for (;;) {
+    const drafts = held()
+    const buttons = drafts.length > 0 ? ['Try again', 'Copy unsaved text', 'Quit'] : ['Try again', 'Quit']
+    const { response } = await ask({
+      type: 'error',
+      message: 'Cairn keeps crashing.',
+      detail: drafts.length === 0
+        ? 'There is no unsaved text to recover.'
+        : copied
+          ? 'Copied. Paste it somewhere safe before you quit: the copy can disappear with Cairn.'
+          : 'Your unsaved text is still held in memory. Copy it before you quit: quitting discards it.',
+      buttons,
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    })
+    const pick = buttons[response]
+    if (pick === 'Copy unsaved text') {
+      copy(drafts.map((d) => d.text).join('\n\n'))
+      copied = true
+      continue
+    }
+    return pick === 'Quit' ? 'quit' : 'retry'
+  }
+}

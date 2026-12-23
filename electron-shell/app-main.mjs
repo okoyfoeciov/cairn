@@ -27,7 +27,7 @@ import {
   aiOrigins, aiPatterns, appHandler, clipFetcher, clipHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules,
   egressProxy, refuseFile, withClips, withCors, withFeaturesOff,
 } from './confine.mjs'
-import { createCrashLoop, createDraftStore } from './drafts.mjs'
+import { askAfterCrashLoop, createCrashLoop, createDraftStore } from './drafts.mjs'
 import { pageArguments, savedSizes, windowSize } from './window-args.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -380,36 +380,6 @@ COMMANDS.write_note = (args) => drafts.track(args, () => writeNoteNative(args))
 let pageDown = false
 /** How long a reload waits for a save the dead page had under way. */
 const SAVE_WAIT_MS = 2_000
-
-/** The page has died three times in a minute, so reloading it again would only
- *  spin. The user decides, and can take the unsaved text along. */
-async function askAfterCrashLoop() {
-  let copied = false
-  for (;;) {
-    const held = drafts.all()
-    const buttons = held.length > 0 ? ['Try again', 'Copy unsaved text', 'Quit'] : ['Try again', 'Quit']
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'error',
-      message: 'Cairn keeps crashing.',
-      detail: held.length === 0
-        ? 'There is no unsaved text to recover.'
-        : copied
-          ? 'Copied. Paste it somewhere safe before you quit: the copy can disappear with Cairn.'
-          : 'Your unsaved text is still held in memory. Copy it before you quit: quitting discards it.',
-      buttons,
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    })
-    const pick = buttons[response]
-    if (pick === 'Copy unsaved text') {
-      clipboard.writeText(held.map((d) => d.text).join('\n\n'))
-      copied = true
-      continue
-    }
-    return pick === 'Quit' ? 'quit' : 'retry'
-  }
-}
 
 /**
  * §0.5 E7's three window controls, the Electron half. `lib.rs:353-367` is the
@@ -839,7 +809,11 @@ app.whenReady().then(async () => {
     }
     console.error('cairn: the page keeps crashing; not reloading it by itself')
     if (HEADLESS) return
-    void askAfterCrashLoop().then((pick) => {
+    void askAfterCrashLoop({
+      held: () => drafts.all(),
+      ask: (options) => dialog.showMessageBox(win, options),
+      copy: (text) => clipboard.writeText(text),
+    }).then((pick) => {
       if (pick === 'quit') return addon.confirmClose(true, null)
       crashLoop.reset()
       reload()
