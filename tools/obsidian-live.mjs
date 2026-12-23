@@ -12,17 +12,18 @@
  * answers for the DOM you gave it, and the question is usually whether that is
  * the DOM Obsidian builds.
  *
- * `tools/run-g10.sh` already drives the live Obsidian — on macOS, for pixels.
- * This is the Debian counterpart, for MEASUREMENTS: it starts Obsidian on an
- * isolated profile, opens a note, evaluates an expression in its renderer and
- * prints the result.
+ * It starts Obsidian on an isolated profile, opens a note, evaluates an
+ * expression in its renderer and prints the result.
  *
  *   node tools/obsidian-live.mjs --vault DIR [--open NAME] --eval 'JS'
  *   node tools/obsidian-live.mjs --vault DIR --open ground_truth \
  *        --eval "getComputedStyle(document.querySelector('.metadata-container')).marginBottom"
  *
  * `--eval` may be an async expression; its value is printed. `--keep` leaves the
- * instance running and prints the debugging port, for a session of questions.
+ * instance running and prints the debugging port, its pid and its profile, for a
+ * session of questions.  When anything fails, it is ended all the same.
+ *
+ * Exit codes: 0; 1 a failure; 2 wrong arguments; 3 no Obsidian; 4 no note matches.
  *
  * ── `--config-from` AND `--sidebar` ARE NOT CONVENIENCES ───────────────────
  * A fresh profile is Obsidian's DEFAULTS, and the defaults are not what anyone
@@ -65,6 +66,7 @@ import { spawn } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { newestAsar } from './newest-asar.mjs'
 
 const BIN = '/opt/Obsidian/obsidian'
 const CONFIG = join(homedir(), '.config', 'obsidian')
@@ -113,18 +115,6 @@ if (!existsSync(BIN)) {
   process.exit(3)
 }
 
-/** The newest `obsidian-<version>.asar` the user's own Obsidian has downloaded. */
-function newestAsar() {
-  let best = null
-  for (const f of readdirSync(CONFIG)) {
-    const m = /^obsidian-(\d+)\.(\d+)\.(\d+)\.asar$/.exec(f)
-    if (!m) continue
-    const v = [Number(m[1]), Number(m[2]), Number(m[3])]
-    if (best === null || v > best.v) best = { f, v }
-  }
-  return best
-}
-
 /* The vault's OWN settings, or the answer is about Obsidian's defaults. The
  * vault itself passed the containment check above. */
 if (CONFIG_FROM) {
@@ -139,8 +129,8 @@ if (CONFIG_FROM) {
 const work = mkdtempSync(join(tmpdir(), 'cairn-obslive-'))
 const data = join(work, 'data')
 mkdirSync(data, { recursive: true })
-const asar = newestAsar()
-if (asar) copyFileSync(join(CONFIG, asar.f), join(data, asar.f))
+const asar = newestAsar(readdirSync(CONFIG))
+if (asar) copyFileSync(join(CONFIG, asar), join(data, asar))
 writeFileSync(join(data, 'obsidian.json'), JSON.stringify({
   vaults: { aaaaaaaaaaaaaaaa: { path: VAULT, ts: Date.now(), open: true } },
   disableGpu: true,
@@ -154,8 +144,18 @@ const child = spawn(BIN, [
 ], { stdio: ['ignore', 'pipe', 'pipe'], detached: false })
 child.stdout.on('data', () => {})
 child.stderr.on('data', () => {})
+const exited = new Promise((r) => child.once('exit', r))
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+let ws = null
+
+/** Ends the Obsidian that this run started, waits for it, and removes its profile. */
+async function stop() {
+  try { ws?.close() } catch { /* already closed */ }
+  child.kill('SIGTERM')
+  await Promise.race([exited, sleep(4000).then(() => child.kill('SIGKILL'))])
+  try { rmSync(work, { recursive: true, force: true }) } catch { /* best effort */ }
+}
 
 async function pageTarget() {
   for (let i = 0; i < 60; i++) {
@@ -166,99 +166,68 @@ async function pageTarget() {
     } catch { /* not listening yet */ }
     await sleep(500)
   }
-  throw new Error('obsidian-live: no page target after 30s')
+  throw new Error('no page target after 30s')
 }
 
-let page
-try {
-  page = await pageTarget()
-} catch (e) {
-  console.error('obsidian-live: ' + (e?.message ?? e))
-  try { child.kill('SIGTERM') } catch { /* ignore */ }
-  await new Promise((done) => {
-    let s = false
-    const f = () => { if (!s) { s = true; done() } }
-    child.once('exit', f)
-    setTimeout(() => { try { child.kill('SIGKILL') } catch { /* gone */ } f() }, 4000)
-  })
-  try { rmSync(work, { recursive: true, force: true }) } catch { /* best effort */ }
-  process.exit(1)
-}
-const ws = new WebSocket(page.webSocketDebuggerUrl)
 let id = 0
 const pending = new Map()
-ws.addEventListener('message', (e) => {
-  const m = JSON.parse(e.data)
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id) }
-})
-// Bounded open: a wedged target must fail loudly, not hang with no output.
-await Promise.race([
-  new Promise((r, rej) => {
-    ws.addEventListener('open', r)
-    ws.addEventListener('error', (e) => rej(new Error('obsidian-live: websocket error: ' + (e?.message ?? e))))
-  }),
-  new Promise((_, rej) => setTimeout(() => rej(new Error('obsidian-live: websocket open timed out after 15s')), 15_000)),
-])
+
+async function connect(url) {
+  ws = new WebSocket(url)
+  ws.addEventListener('message', (e) => {
+    const m = JSON.parse(e.data)
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id) }
+  })
+  // Bounded open: a wedged target must fail loudly, not hang with no output.
+  await Promise.race([
+    new Promise((r, rej) => {
+      ws.addEventListener('open', r)
+      ws.addEventListener('error', (e) => rej(new Error('websocket error: ' + (e?.message ?? e))))
+    }),
+    sleep(15_000).then(() => { throw new Error('websocket open timed out after 15s') }),
+  ])
+}
 
 const CDP_TIMEOUT_MS = 30_000
 const send = (method, params = {}) => new Promise((res, rej) => {
   const n = ++id
   const timer = setTimeout(() => {
-    if (pending.delete(n)) rej(new Error(`obsidian-live: CDP ${method} timed out after ${CDP_TIMEOUT_MS} ms`))
+    if (pending.delete(n)) rej(new Error(`CDP ${method} timed out after ${CDP_TIMEOUT_MS} ms`))
   }, CDP_TIMEOUT_MS)
-  if (typeof timer.unref === 'function') timer.unref()
   pending.set(n, (m) => {
     clearTimeout(timer)
     if (m.error) rej(new Error(JSON.stringify(m.error)))
     else res(m.result)
   })
-  try {
-    ws.send(JSON.stringify({ id: n, method, params }))
-  } catch (e) {
-    clearTimeout(timer)
-    pending.delete(n)
-    rej(e)
-  }
+  ws.send(JSON.stringify({ id: n, method, params }))
 })
 
 async function evaluate(expression) {
   const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
   if (r.exceptionDetails) {
-    throw new Error('obsidian-live eval: ' + (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text))
+    throw new Error('eval: ' + (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text))
   }
   return r.result.value
 }
 
-await send('Runtime.enable')
-// The vault has to finish loading before `app.vault` answers anything.
-for (let i = 0; i < 40; i++) {
-  // Optional chaining throughout: `app` can exist for a moment with no
-  // `workspace`, and a THROW out of the readiness probe aborts the whole run
-  // with `Cannot read properties of undefined (reading 'layoutReady')` —
-  // which reads like a broken query and is really "ask again in 500ms".
-  const ready = await evaluate(
-    "(() => { try { return typeof app !== 'undefined' && !!app?.vault && !!app?.workspace?.layoutReady }" +
-    " catch (e) { return false } })()"
-  )
-  if (ready) break
-  await sleep(500)
+/** The vault has to finish loading before `app.vault` answers anything. */
+async function vaultReady() {
+  for (let i = 0; i < 40; i++) {
+    // Optional chaining throughout: `app` can exist for a moment with no
+    // `workspace`, and a THROW out of the readiness probe aborts the whole run
+    // with `Cannot read properties of undefined (reading 'layoutReady')` —
+    // which reads like a broken query and is really "ask again in 500ms".
+    const ready = await evaluate(
+      "(() => { try { return typeof app !== 'undefined' && !!app?.vault && !!app?.workspace?.layoutReady }" +
+      " catch (e) { return false } })()"
+    )
+    if (ready) return
+    await sleep(500)
+  }
 }
 
-// §0.26.4 — maximized, always, before anything is measured.
-await evaluate(
-  "(() => { try { const { getCurrentWindow } = require('@electron/remote'); getCurrentWindow().maximize(); return 1 }" +
-  " catch (e) { try { require('electron').remote.getCurrentWindow().maximize(); return 2 } catch (e2) { return 0 } } })()"
-)
-await sleep(900)
-
-// §0.26.4 — an identical sidebar width, or the content columns differ and every
-// wrap below them differs with it.
-if (SIDEBAR) {
-  await evaluate('app.workspace.leftSplit.setSize(' + Number(SIDEBAR) + ')')
-  await sleep(1200)
-}
-
-if (OPEN) {
+/** Opens the first file whose path contains `name`. False when there is none. */
+async function openFile(name) {
   const opened = await evaluate(
     // The pieces are joined with NEWLINES, not nothing: without them
     // `… >= 0)` runs straight into `if (…)` and the page answers
@@ -266,7 +235,7 @@ if (OPEN) {
     // anything about Obsidian.
     [
       '(async () => {',
-      '  const f = app.vault.getFiles().find((x) => x.path.indexOf(' + JSON.stringify(OPEN) + ') >= 0)',
+      '  const f = app.vault.getFiles().find((x) => x.path.indexOf(' + JSON.stringify(name) + ') >= 0)',
       '  if (!f) return null',
       '  await app.workspace.getLeaf().openFile(f)',
       '  await new Promise((r) => setTimeout(r, 2000))',
@@ -275,53 +244,51 @@ if (OPEN) {
     ].join('\n')
   )
   if (opened === null) {
-    console.error('obsidian-live: no file matching ' + JSON.stringify(OPEN) + ' in ' + VAULT)
-    try { ws.close() } catch { /* ignore */ }
-    try { child.kill('SIGTERM') } catch { /* ignore */ }
-    await new Promise((done) => {
-      let s = false
-      const f = () => { if (!s) { s = true; done() } }
-      child.once('exit', f)
-      setTimeout(() => { try { child.kill('SIGKILL') } catch { /* gone */ } f() }, 4000)
-    })
-    try { rmSync(work, { recursive: true, force: true }) } catch { /* best effort */ }
-    process.exit(4)
+    console.error('obsidian-live: no file matching ' + JSON.stringify(name) + ' in ' + VAULT)
+    return false
   }
   console.error('obsidian-live: opened ' + opened)
+  return true
 }
 
-let _exitCode = 0
-let _keep = false
-async function killObsidian() {
-  // CLAUDE.md §3: kill every process you spawn, including on the error path —
-  // AND WAIT FOR IT.
-  try { ws.close() } catch { /* already closed */ }
-  await new Promise((done) => {
-    let settled = false
-    const finish = () => { if (!settled) { settled = true; done() } }
-    child.once('exit', finish)
-    try { child.kill('SIGTERM') } catch { finish() }
-    setTimeout(() => { try { child.kill('SIGKILL') } catch { /* already gone */ } finish() }, 4000)
-  })
-  if (!_keep) {
-    try { rmSync(work, { recursive: true, force: true }) } catch { /* best effort */ }
+/** The exit code. */
+async function ask() {
+  const page = await pageTarget()
+  await connect(page.webSocketDebuggerUrl)
+  await send('Runtime.enable')
+  await vaultReady()
+
+  // §0.26.4 — maximized, always, before anything is measured.
+  await evaluate(
+    "(() => { try { const { getCurrentWindow } = require('@electron/remote'); getCurrentWindow().maximize(); return 1 }" +
+    " catch (e) { try { require('electron').remote.getCurrentWindow().maximize(); return 2 } catch (e2) { return 0 } } })()"
+  )
+  await sleep(900)
+
+  // §0.26.4 — an identical sidebar width, or the content columns differ and every
+  // wrap below them differs with it.
+  if (SIDEBAR) {
+    await evaluate('app.workspace.leftSplit.setSize(' + Number(SIDEBAR) + ')')
+    await sleep(1200)
   }
-}
-try {
+
+  if (OPEN && !(await openFile(OPEN))) return 4
   if (EVAL) console.log(await evaluate(EVAL))
+  return 0
+}
 
-  if (KEEP) {
-    _keep = true
-    console.error('obsidian-live: left running on port ' + PORT + ' (profile ' + data + ')')
-    console.error('obsidian-live: kill it with  pkill -f "user-data-dir=' + data + '"')
-    try { ws.close() } catch { /* ignore */ }
-    child.unref()
-    process.exit(0)
-  }
+// No `process.exit` before `stop()` has run: it would leave Obsidian behind.
+let code = 1
+try {
+  code = await ask()
 } catch (e) {
-  _exitCode = 1
   console.error('obsidian-live: ' + (e?.message ?? e))
 } finally {
-  if (!_keep) await killObsidian()
+  if (code === 0 && KEEP) {
+    console.error('obsidian-live: left running on port ' + PORT + ' (profile ' + work + ')')
+    console.error('obsidian-live: end it with  kill ' + child.pid + '  and then delete the profile')
+  } else {
+    await stop()
+  }
 }
-if (_exitCode !== 0) process.exit(_exitCode)
+process.exit(code)
