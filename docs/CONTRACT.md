@@ -4962,7 +4962,7 @@ is involved. Wall-clock timings move **up to ±17% run to run**.
 
 | # | Gate | Threshold |
 |---|---|---|
-| G3 | Cold walk of the fixture | ≤ 50 ms (**measured 20 ms**, node and Electron's node; `core-ts/tests/scan.test.ts`) |
+| G3 | Cold walk of the fixture | ≤ 50 ms (**measured 20 ms**, node and Electron's node; `core-ts/tests/scan.test.ts`). On a CI runner, whose speed nobody knows, the test refuses only 500 ms |
 | G4 | Full-text scan, 4 threads, 10 MB corpus | ≤ 65 ms (**slowest query measured: 26 ms in node, 34 ms in Electron's node**); the gate corpus is the 10 MB one, the 25 MB one is informational. `core-ts/tests/search.test.ts`, only when `CAIRN_VAULT_10MB` names a vault made by `tools/gen-vault.sh` |
 | G8 | The vault holds only what the user put there: a whole session — create, write, rename, delete, a `state.json` flush, an external edit under a live watcher — leaves exactly the user's notes and folders; command 9 writes notes only; the preview writes nothing | 0 stray files and 0 temps, `state.json` outside the vault (§7.3 case 1; `dataloss.test.ts` "a whole session leaves exactly the user's notes"); command 9 refuses a non-note on both branches (`core.test.ts` "a file that is no note is neither read nor written as one", `native.test.mjs` command 30); the preview writes nothing (`electron-shell/preview.test.mjs` "the preview wrote nothing into the vault") |
 | G9 | `./tools/run-g9-electron.sh` → `report.ok` | **0 failures, 0 skips**, both folded into `ok` (§5.11); evaluated only on a plain `--pixeltest` run at 1920 × 964, and quote it with its dpr |
