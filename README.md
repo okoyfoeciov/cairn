@@ -44,10 +44,10 @@ node tools/scroll-bench.mjs --self-test     67 passed, 0 failed
 ```
 
 A skipped test names what it needs: a disk that ignores case (macOS), a large corpus, `syncthing`, a
-live ai-service, or a window that can lose the focus. `npm test` uses **globs** (`core-ts/tests/*.test.ts`, `tests/frontend/*.test.mjs`),
-not directories — the directory form dies on node 24 and is a CLI failure wearing a test failure's
-clothes. `test:engine` needs a display and takes a few minutes; two of its suites and G9 open a real
-window.
+live ai-service, or a window that can lose the focus. `npm test` uses **globs**
+(`core-ts/tests/*.test.ts`, `tests/frontend/*.test.mjs`), not directories — the directory form dies
+on node 24 and is a CLI failure wearing a test failure's clothes. `test:engine` needs a display and
+takes a few minutes; two of its suites and G9 open a real window.
 
 **`npm run electron:app` is the dev command.** `npm run package:deb` and `npm run package:mac`
 ship the 1.0.0 release (`.github/workflows/release.yml`, rebuilt on every push to `main` once its
