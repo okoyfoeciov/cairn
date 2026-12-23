@@ -242,7 +242,7 @@ test('every probe a suite asks for is in the table, its file exists, and its sui
     assert.ok(readFileSync(join(ROOT, reader), 'utf8').includes(env), `${reader} no longer sets ${env}`)
     assert.ok(HARNESS_VARIABLE.test(env), `app-main.mjs does not load the harness for ${env}`)
   }
-  // The packaged app is driven with these, and has no such probe to load.
+  // These only set a run up, often with no probe at all (cdp-drive.mjs).
   for (const env of ['CAIRN_PIXELTEST_NOTE', 'CAIRN_PIXELTEST_EXPANDED', 'CAIRN_VAULT', 'CAIRN_HEADLESS']) {
     assert.ok(!HARNESS_VARIABLE.test(env), `${env} loads the harness`)
   }

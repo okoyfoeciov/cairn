@@ -4,9 +4,10 @@
  * are in its suite.
  *
  * app-main.mjs loads this file only when a harness variable is set, and this
- * file loads only the probes asked for.  The package ships the ones a packaged
- * run needs (shell-files.mjs), so the installed app carries no script that
- * types into a note or reads the clipboard.
+ * file loads only the probes asked for.  The package ships the two that a
+ * packaged run needs (shell-files.mjs): the boot probe, which types into a note
+ * when CAIRN_TYPE_PROBE is set as well, and gate G9's.  The probes that read the
+ * clipboard, secrets or codes stay out.
  *
  * A probe module exports the moments it needs: beforeOpenVault(win),
  * onEmit(event, payload), beforeLoad(ctx), afterLoad(ctx).

@@ -568,8 +568,8 @@ app.whenReady().then(async () => {
     /* What a fixture run shows first, in the state of its own folder.  It goes in
        after the open, because the core keeps `expanded` per vault.  Gate G9 needs
        it: a vault opens with every folder closed, a row that is not drawn is
-       SKIPPED, and one skip fails the run (§5.11).  Not in harness/: the packaged
-       app is driven with these too (cdp-drive.mjs), and ships no such probe. */
+       SKIPPED, and one skip fails the run (§5.11).  Not in harness/: a run
+       may set these and no probe (cdp-drive.mjs), and then loads no harness. */
     if (process.env.CAIRN_PIXELTEST_EXPANDED !== undefined) {
       addon.saveUiState({
         expanded: process.env.CAIRN_PIXELTEST_EXPANDED.split(',').filter(Boolean),
