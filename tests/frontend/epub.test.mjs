@@ -41,10 +41,10 @@ test('openEpub: metadata, spine order and EPUB3 nav', async () => {
 test('openEpub: chapter text is visible text only, across chapters', async () => {
   const book = await E.openEpub(fixture())
   assert.equal(book.chapters.length, 2)
-  assert.ok(book.chapters[0].text.includes('needle'))
-  assert.ok(book.chapters[1].text.includes('needle'))
-  assert.equal(book.chapters[0].text.includes('do_not_index_me'), false, 'a <script> body is not book text')
-  assert.equal(book.chapters[0].text.includes('<'), false, 'markup never leaks into searchable text')
+  assert.ok(E.elementText(book.chapters[0].body).includes('needle'))
+  assert.ok(E.elementText(book.chapters[1].body).includes('needle'))
+  assert.equal(E.elementText(book.chapters[0].body).includes('do_not_index_me'), false, 'a <script> body is not book text')
+  assert.equal(E.elementText(book.chapters[0].body).includes('<'), false, 'markup never leaks into searchable text')
   book.destroy()
 })
 

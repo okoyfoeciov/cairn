@@ -4,10 +4,9 @@
  * reader.  No dependency, no iframe, no network.
  *
  * WHAT THIS FILE OWNS, AND WHAT IT DOES NOT.  It owns the ZIP container, the
- * OPF package, the spine, the TOC, each chapter's collapsed visible text and
- * raster image headers.  It does NOT create reader chrome or touch the app's
- * DOM: `src/reader.ts` owns that, and it consumes `EpubChapter.body` through
- * its own allow-list renderer.
+ * OPF package, the spine, the TOC and raster image headers.  It does NOT create
+ * reader chrome or touch the app's DOM: `src/reader.ts` owns that, and it
+ * consumes `EpubChapter.body` through its own allow-list renderer.
  *
  * WHY A HAND-WRITTEN XML PARSER.  The app has no `DOMParser` in its test
  * environment, and the whole point of the E108 decision is a reader that ships
@@ -315,7 +314,7 @@ const BLOCK_TEXT = new Set([
 ])
 
 /** Markup whose text is never part of the book: scripts, styles and the SVG
- *  title.  The renderer drops these too, so the searchable text must agree. */
+ *  title.  The renderer drops these too. */
 const NON_TEXT = new Set(['head', 'math', 'noscript', 'script', 'style', 'svg', 'template'])
 
 function collectText(node: XmlNode, out: string[]): void {
@@ -331,7 +330,7 @@ function collectText(node: XmlNode, out: string[]): void {
   if (block) out.push(' ')
 }
 
-/** Visible text with runs collapsed; what the reader flattens for Mod-F. */
+/** Visible text with runs collapsed: titles, TOC labels and metadata. */
 export function elementText(node: XmlNode): string {
   const out: string[] = []
   collectText(node, out)
@@ -761,8 +760,6 @@ export interface EpubChapter {
   href: string
   title: string
   body: XmlElement
-  /** Collapsed visible text.  The reader flattens it for Mod-F search. */
-  text: string
   /** Inherited writing direction/language from <html>/<body>, if any. */
   dir: string
   lang: string
@@ -961,13 +958,11 @@ export async function openEpub(buffer: ArrayBuffer): Promise<EpubBook> {
       attr(body, 'xml:lang') ||
       (html ? attr(html, 'lang') || attr(html, 'xml:lang') : '')
     const index = chapterList.length
-    const plain = elementText(body)
     chapterList.push({
       index,
       href: item.href,
       title: uniqueTitle(deriveTitle(body, item.href), usedTitles, index),
       body,
-      text: plain,
       dir: dir === 'ltr' || dir === 'rtl' || dir === 'auto' ? dir : '',
       lang,
     })
