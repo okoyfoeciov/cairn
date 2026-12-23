@@ -48,7 +48,7 @@ import type { DraftBody } from './draft'
 export const MEMOIR_API = 'http://127.0.0.1:8770/api/memoir'
 
 /** Client-side mirror of the server's cap (ai-service enforces it). */
-export const MEMOIR_CHECK_MAX = 12000
+const MEMOIR_CHECK_MAX = 12000
 
 /** Structural transport — `main.ts` hands down `ipc.ts`'s own functions. */
 export interface MemoirTransport {

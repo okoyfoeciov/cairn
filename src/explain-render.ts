@@ -27,15 +27,15 @@ import type { ExplainItem } from './explain-types'
 
 /** comart's word: letters/digits with inner apostrophes and hyphens, so
  *  "state-of-the-art", "don't" and "co-op" stay one word. */
-export const WORD_RE = /[\p{L}\p{N}](?:[\p{L}\p{N}'’\-]*[\p{L}\p{N}])?/gu
-export const PRON_BRACKET_RE = /\[\[PRON\b([^\]]*?)\]\]/g
+const WORD_RE = /[\p{L}\p{N}](?:[\p{L}\p{N}'’\-]*[\p{L}\p{N}])?/gu
+const PRON_BRACKET_RE = /\[\[PRON\b([^\]]*?)\]\]/g
 const ATTR_WORD = /\bword\s*=\s*"([^"]*)"/i
 const ATTR_POS = /\bpos\s*=\s*"([^"]*)"/i
 const ATTR_IPA = /\bipa\s*=\s*"([^"]*)"/i
 /** `[[SENSE p="N"]]`: the model's odds for one reading, a whole percent. */
-export const SENSE_BRACKET_RE = /\[\[SENSE\b([^\]]*?)\]\]/g
+const SENSE_BRACKET_RE = /\[\[SENSE\b([^\]]*?)\]\]/g
 const ATTR_P = /\bp\s*=\s*"\s*(\d{1,3})\s*%?"/i
-export const TAG_OPENERS: readonly string[] = ['[[PRON', '[[SENSE']
+const TAG_OPENERS: readonly string[] = ['[[PRON', '[[SENSE']
 
 /* A Map, not comart's object literal: `posAbbrev("constructor")` must not
  * find Object.prototype. */
@@ -319,7 +319,7 @@ export interface RealBadgeSpec {
 }
 
 /** A real Merriam-Webster badge: plays `data-mp3` (explain.ts wires it). */
-export function realBadge(b: RealBadgeSpec): HTMLButtonElement {
+function realBadge(b: RealBadgeSpec): HTMLButtonElement {
   const title = `${b.hword} (${b.pos || b.fallbackPos || ''})`.trim().replace(/\s*\(\)$/, '')
   const btn = el('button')
   btn.setAttribute('type', 'button')
@@ -335,7 +335,7 @@ export function realBadge(b: RealBadgeSpec): HTMLButtonElement {
 
 /** The violet "≈ … AI" badge: MW has no pronunciation (404) but the model
  *  gave a respelling — shown, and marked unmistakably as generated. */
-export function aiBadge({ word, ipa, pos }: PronAttrs, st: PronState): HTMLButtonElement {
+function aiBadge({ word, ipa, pos }: PronAttrs, st: PronState): HTMLButtonElement {
   const labelPos = pos || st.posByWord.get(word.toLowerCase()) || ''
   const label = posAbbrev(labelPos)
   const title = `Approximate pronunciation for "${word}"` +
@@ -360,7 +360,7 @@ export function aiBadge({ word, ipa, pos }: PronAttrs, st: PronState): HTMLButto
 /** The explicit failure badge: red "pron unavailable" (could not reach MW)
  *  or amber "no pron" (MW answered and has none, and the model gave no ipa).
  *  Never the bare word, which would read like a real result. */
-export function failedBadge(word: string, pos: string, reason: PronFailure['reason']): HTMLButtonElement {
+function failedBadge(word: string, pos: string, reason: PronFailure['reason']): HTMLButtonElement {
   const unreachable = reason !== 'notfound'
   const title = unreachable
     ? `Couldn't reach Merriam-Webster for "${word}" — pronunciation unavailable, try again later`
@@ -473,7 +473,7 @@ export function pronOnlyBlock(items: readonly ExplainItem[], st: PronState): HTM
 
 /** The sense chip: neutral, never a button — a chip that looked clickable
  *  next to a badge that is would read as a broken badge. */
-export function senseOdds(pct: number): HTMLSpanElement {
+function senseOdds(pct: number): HTMLSpanElement {
   const title = `About ${pct} readers in 100 would read the passage this way` +
     ' — the model\'s own estimate, not a dictionary fact'
   const chip = el('span', pct >= 50 ? 'sense-odds lead' : 'sense-odds', `${pct}%`)

@@ -37,9 +37,9 @@ import type { FileRead } from './ipc'
 export const HEAD_BYTES = 1024 * 1024
 /** The core's cap for one `read_file` (MAX_FILE_BYTES); a bigger file gets the
  *  too-large banner rather than a refusal. */
-export const MAX_PREVIEW_BYTES = 256 * 1024 * 1024
+const MAX_PREVIEW_BYTES = 256 * 1024 * 1024
 /** Rows a ZIP listing draws before "… and N more". */
-export const ZIP_ROW_CAP = 1000
+const ZIP_ROW_CAP = 1000
 /** git's window for the NUL test (`FIRST_FEW_BYTES`). */
 const NUL_WINDOW = 8192
 
@@ -104,7 +104,7 @@ export function previewKind(name: string, head: Uint8Array): { kind: PreviewKind
 
 /** Drop a UTF-8 sequence the read cut in half (at most 3 bytes): a head that
  *  ends mid-character is a truncated prefix, not invalid text. */
-export function trimSplitUtf8(b: Uint8Array): Uint8Array {
+function trimSplitUtf8(b: Uint8Array): Uint8Array {
   const n = b.length
   let i = n - 1
   let back = 0

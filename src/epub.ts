@@ -71,7 +71,7 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 }
 
 /** Decode the entities an EPUB actually contains, numeric forms included. */
-export function decodeEntities(input: string): string {
+function decodeEntities(input: string): string {
   if (!input.includes('&')) return input
   return input.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/g, (whole, body: string) => {
     if (body.startsWith('#')) {
@@ -277,7 +277,7 @@ export function findElement(node: XmlNode, local: string): XmlElement | null {
 }
 
 /** Every descendant with this local name, in document order. */
-export function findElements(node: XmlNode, local: string, out: XmlElement[] = []): XmlElement[] {
+function findElements(node: XmlNode, local: string, out: XmlElement[] = []): XmlElement[] {
   if (node.kind === 'text') return out
   const want = local.toLowerCase()
   if (localName(node.name) === want) out.push(node)
