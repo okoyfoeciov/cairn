@@ -688,9 +688,7 @@
               ink starts at 443 -- one pixel of `u` left side bearing.  The same
               file warns about exactly this trap for the tree and then commits
               it in its Editor section (VISUAL-MEASUREMENTS.md:47).
-     CONSEQUENCE, FLAGGED: the line box widens 1432 -> 1434.  The 1432 marked
-     [M] "the measured code box" is ink-to-ink across a 1434px box, measured off
-     a 2.png that no longer exists; 1434 is the box.  See spike Q §1.4. */
+     The code box is therefore 1508 pane - 12 gutter - 2 x 32 = 1432 (§5.3). */
   --editor-inset-x: 32px;         /* [M] §5.3 — .cm-scroller padding-left/right */
   --editor-inset-y: 32px;         /* [M] §5.3 — .cm-scroller padding-top        */
   --tab-w:         200px;         /* [M] active tab sx 431..630                 */
