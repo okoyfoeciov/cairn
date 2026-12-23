@@ -557,7 +557,7 @@ Lifecycle:
 
 On a rejected commit the editor **stays open** with `.bad` applied and a one-line message under it —
 no toast, no modal, because the user is already looking at the field. When there is no row to host
-the editor (a collapsed or off-screen parent, a path not in the tree at all) `main.ts` falls back to
+the editor (a collapsed or off-screen parent, a path not in the tree at all) `entry-flows.ts` falls back to
 a centred name prompt; that fallback is never the first choice.
 
 ### 8.2 New note / new folder / new secret file

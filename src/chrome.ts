@@ -627,7 +627,7 @@ export interface ChromeDeps {
   /** Mod-F.  In-note find (src/find.ts, KNOWN-ISSUES.md X-13): the overlay bar
    *  in the NOTE viewer.  Show-or-focus, never a close — a second Mod-F with
    *  the bar open hands the focus back to the field.  Never the Memoir page —
-   *  that is a plain textarea outside the editor and `main.ts` refuses the
+   *  that is a plain textarea outside the editor and `note-tab.ts` refuses the
    *  toggle while it is visible. */
   toggleFind(): void
   /** Mod-Shift-O, and the vault bar's recents popover.  §0.6 E8 deleted the

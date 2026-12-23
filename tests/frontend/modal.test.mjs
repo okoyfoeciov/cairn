@@ -43,6 +43,7 @@ import { join } from 'node:path'
 import { ROOT, buildBundle } from './_bundle.mjs'
 import { installSafariNavigator, viewShim } from './_editor-shim.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
+import { functionSource } from './_source.mjs'
 
 const read = (p) => readFileSync(join(ROOT, p), 'utf8')
 /** Source with comments removed.  Every grep-shaped row below runs on this:
@@ -707,14 +708,17 @@ test('F3 — the guard does not return while a write is IN FLIGHT (settleWrites)
   assert.equal(ipc.files['Misc.md'], 'before\nedited')
 })
 
-test('§7.3 case 3 — the guard is the ONLY caller of the unsaved-changes prompt, and main.ts calls it', () => {
+test('§7.3 case 3 — the guard is the ONLY caller of the unsaved-changes prompt, and the delete flow calls it', () => {
   // A tripwire in the shape of `dl_06`.  F1 was exactly this: a delete path
   // that never asked.  If `deleteFlow` ever stops calling the guard, or a
   // second copy of the prompt grows somewhere else, this row fails.
-  const mainTs = read('src/main.ts')
+  const flow = functionSource(read('src/entry-flows.ts'), 'deleteFlow', 'entry-flows.ts')
   const editorTs = read('src/editor.ts')
-  assert.match(mainTs, /guardDeleteOfOpenNote\(/, 'main.ts stopped calling the delete guard')
-  assert.match(mainTs, /if\s*\(guard === 'abort'\) return/, "main.ts stopped honouring 'abort'")
+  const asked = flow.search(/await guardDeleteOfOpenNote\(/)
+  const heeded = flow.search(/if\s*\(guard === 'abort'\) return/)
+  assert.ok(asked >= 0, 'the delete flow stopped calling the guard')
+  assert.ok(heeded > asked, "the delete flow stopped honouring 'abort'")
+  assert.ok(flow.indexOf('await deleteEntry(') > heeded, 'the entry is deleted before the guard has answered')
 
   const src = readFileSync(join(ROOT, 'src', 'editor.ts'), 'utf8')
   const promptSites = [...src.matchAll(/has unsaved changes\./g)]

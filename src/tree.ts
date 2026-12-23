@@ -80,7 +80,7 @@ const TYPEAHEAD_MS = 500
 
 /**
  * THE FIXED MEMOIR NOTE (user feature, 2026-09-15).  Vault-root `Memoir.md` is
- * shown ONLY in the tab strip's fixed second tab (src/tabstrip.ts, src/main.ts)
+ * shown ONLY in the tab strip's fixed second tab (src/tabstrip.ts, src/note-tab.ts)
  * and NEVER as a sidebar row: it is a place, not a file to browse.  Hidden
  * from the TREE ONLY — search still finds it (user ruling), and a `[[Memoir]]`
  * wikilink still resolves to it and opens in the Memoir tab.  Only the ROOT
@@ -334,7 +334,7 @@ export interface TreeController {
   cursorPath(): string | null
   /**
    * The shift-selection, in blob order.  Empty until the first shift-click;
-   * main.ts's delete subject is its only consumer.
+   * entry-flows.ts's `deleteSubject` is its only consumer.
    */
   getSelection(): { path: string; isDir: boolean }[]
   /** The secret files' rels, from command 25.  Path-keyed like the
@@ -2557,7 +2557,7 @@ export function createTree(host: TreeHost): TreeController {
 
     /**
      * The shift-selection, in blob order: `{path, isDir}` per selected row.
-     * Empty until the first shift-click.  main.ts's delete subject reads this;
+     * Empty until the first shift-click.  entry-flows.ts's `deleteSubject` reads this;
      * NOTHING else does, and nothing here deletes anything.
      */
     getSelection: selectionEntries,

@@ -2074,9 +2074,9 @@ test('§0.12 E14 — Copy absolute path writes the clipboard INSIDE the click, a
 
   // 3. …and §1.3 command 20 is NOT orphaned by that: the delete-failure dialog
   //    is now its only caller, which is the sentence §1.3 had to be amended to.
-  const mainTs = read('src/main.ts')
-  assert.match(mainTs, /label: 'Show in Finder'/)
-  assert.match(mainTs, /await revealInOs\(path\)/)
+  const report = functionSource(flows, 'reportDeleteFailure', 'entry-flows.ts')
+  assert.match(report, /label: 'Show in Finder'/)
+  assert.match(report, /await revealInOs\(path\)/)
 })
 
 test('§0.12 E14 — ChromeDeps lost exactly the four members the nav slots owned', () => {

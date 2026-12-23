@@ -330,6 +330,44 @@ test('a drag-move runs on the write chain, one entry at a time', async () => {
   assert.deepEqual(calls.argsOf('adoptRenamedPath'), [['a.md', 'Dest/a.md'], ['Dir', 'Dest/Dir']])
 })
 
+test('a rename or a move that lands after a vault switch touches nothing of the open vault', async () => {
+  for (const gesture of ['rename', 'move']) {
+    let land
+    const slow = () => new Promise((r) => { land = () => r({ path: 'Dest/a.md', epoch: 2 }) })
+    const { calls, got, apply } = await bootMain({
+      './editor:runOnWriteChain': (a) => a[0](),
+      './ipc:renameEntry': slow,
+      './ipc:moveEntry': slow,
+      'tree:beginRename': () => ({ closed: false }),
+      'tree:expanded': () => ['a.md'],
+    })
+    await apply(vaultInfo({ root: '/tmp/A' }))
+    if (gesture === 'move') got.treeHost.onMoveRequest([{ path: 'a.md', isDir: true }], 'Dest')
+    else {
+      got.treeHost.onRenameRequest('a.md', true)
+      void calls.argsOf('beginRename')[0][1].onCommit('b.md')
+    }
+    await drain()
+    assert.equal(typeof land, 'function', `fixture: the ${gesture} never reached the core`)
+    await apply(vaultInfo({ root: '/tmp/B', name: 'B', bookmarks: { 'a.md/x.epub': { chapter: 1 } } }))
+    calls.clear()
+    land()
+    await drain()
+    assert.deepEqual(['adoptRenamedPath', 'setExpanded', 'patchUi'].map(calls.countOf), [0, 0, 0],
+      `the ${gesture} was applied to the vault opened meanwhile`)
+    // The control: with no switch it is applied.
+    if (gesture === 'move') got.treeHost.onMoveRequest([{ path: 'a.md', isDir: true }], 'Dest')
+    else {
+      got.treeHost.onRenameRequest('a.md', true)
+      void calls.argsOf('beginRename')[0][1].onCommit('b.md')
+    }
+    await drain()
+    land()
+    await drain()
+    assert.deepEqual(['adoptRenamedPath', 'setExpanded'].map(calls.countOf), [1, 1], gesture)
+  }
+})
+
 /* ═══ a delete confirmed after the vault changed deletes nothing ══════════ */
 
 test('a Delete confirmed after a vault switch under the dialog deletes nothing', async () => {
@@ -1066,6 +1104,19 @@ test('the same note opened again while its delete runs: kept if the delete fails
     assert.equal(calls.countOf('showEmpty'), dropped, leg)
     assert.equal(st.cur, dropped ? null : 'X.md', leg)
   }
+})
+
+test('a delete the guard stops deletes nothing, keeps the note on screen and ends the sequence', async () => {
+  const { calls, got } = await bootWithNote({
+    './modal:openModal': () => Promise.resolve('delete'),
+    './editor:guardDeleteOfOpenNote': () => Promise.resolve('abort'),
+    'tree:getSelection': () => [{ path: 'a.md', isDir: false }, { path: 'b.md', isDir: false }],
+  })
+  got.treeHost.onDeleteRequest('a.md', false)
+  await drain()
+  assert.equal(calls.countOf('guardDeleteOfOpenNote'), 1, 'fixture: the open note was never guarded')
+  assert.deepEqual(['deleteEntry', 'showEmpty', 'forgetCursor'].map(calls.countOf), [0, 0, 0])
+  assert.equal(calls.countOf('openModal'), 1, 'the next file was asked about after a stop')
 })
 
 test('a vault switch while a delete runs ends the sequence and leaves the new vault alone', async () => {

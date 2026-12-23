@@ -802,7 +802,7 @@ output. `tests/frontend/shell-syntax.test.mjs` runs `node --check` over every `.
 **E59 — "Reveal in Finder" is macOS-only, permanently.** `fsops::reveal_in_os` keeps its macOS
 `/usr/bin/open -R` path and answers a §1.5 `io` everywhere else; the D-Bus arm
 (`org.freedesktop.FileManager1.ShowItems` with an `xdg-open` fallback) is **cancelled, not
-deferred**. `main.ts`'s delete-failure dialog still offers `Show in Finder`, and pressing it on
+deferred**. `entry-flows.ts`'s delete-failure dialog still offers `Show in Finder`, and pressing it on
 Debian produces an error toast — the user was told the behaviour and chose it.
 
 **E60 — iCloud is out of scope.** §7.3 case 9's evicted-placeholder path was never measured and the
@@ -3384,7 +3384,7 @@ second argument; only command 22 reads it.
 **Command 20 is the restored "Reveal in Finder" affordance (X11).** It resolves the path through
 the arena exactly as `read_note` does (so §7.3 case 13's traversal guarantee is unchanged) and
 spawns `/usr/bin/open -R`; a non-existent path is `notFound` before anything is spawned. Its only
-caller is **§7.3 case 3's delete-failure dialog** — `main.ts`'s `[ Show in Finder ]` — which is the
+caller is **§7.3 case 3's delete-failure dialog** — `entry-flows.ts`'s `[ Show in Finder ]` — which is the
 one moment the affordance is worth having.
 
 **Command 24 is Obsidian's file-explorer drop, transcribed** (user feature): a drop
@@ -5098,7 +5098,7 @@ already running. One residual, stated rather than solved: if a blur flush lands 
 open and the user picks *Delete without saving*, the Trash copy holds the **post-edit** content —
 a labelling imprecision that errs toward keeping the user's text. Owners: the modal is **01**
 (`src/modal.ts`); steps 1–4 are **03** (`src/editor.ts`, one exported async function); steps 5–6 are
-**01** (`src/main.ts`'s `deleteFlow()`, which performs no delete on `'abort'`).
+**01** (`src/entry-flows.ts`'s `deleteFlow()`, which performs no delete on `'abort'`).
 
 **4 — The open note is renamed (in-app).**
 *Invariant:* external-change detection keeps working, and the editor's `baseMtimeMs` stays valid.

@@ -465,7 +465,7 @@ needs a ruling.
 ### X-6 · "Reveal in Finder" errors on Debian, and the button is still there — by ruling
 
 `fsops::reveal_in_os` has a macOS arm and nothing else, so on Debian command 20 answers a §1.5 `io`.
-`main.ts:671`'s delete-failure dialog still offers `Show in Finder`, so **the button is reachable and
+`entry-flows.ts`'s delete-failure dialog still offers `Show in Finder`, so **the button is reachable and
 pressing it produces an error toast** — the shape §9 E4 forbids, standing here because the user ruled
 it: *"Fuck this feature. Just show an error, for all. Don't over engineer this app"* (CONTRACT §0.25.1
 E59, 2026-09-10). The label still says *Finder* on a machine that has none.

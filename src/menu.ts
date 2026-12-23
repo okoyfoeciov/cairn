@@ -46,7 +46,7 @@
  * "Reveal in Finder" IS GONE FROM THESE MENUS (§0.12 E14, a user decision), and
  * `Copy absolute path` takes its place.  X11 restored the row in errata 1 and
  * these menus were its only caller; §1.3 command 20 `reveal_in_os` is NOT
- * orphaned by the removal, because main.ts's delete-failure dialog still offers
+ * orphaned by the removal, because entry-flows.ts's delete-failure dialog still offers
  * `Show in Finder` and is now its only caller.  That sentence in §1.3 — "the
  * tree context-menu row … is the only caller" — is amended by E14, not silently
  * falsified.
@@ -671,7 +671,7 @@ export function folderRowMenu(a: FolderActions): MenuEntry[] {
  *  vault root as its subject.  The 2026-09-14 ruling removed it because there
  *  is no entry under the cursor; that is exactly why the root is the one
  *  honest target — the scroller's empty space belongs to the vault, not to a
- *  row.  `main.ts` passes `''`, which `absolutePath` resolves to the root
+ *  row.  `entry-flows.ts` passes `''`, which `absolutePath` resolves to the root
  *  without a trailing slash.  File and folder rows keep their own path. */
 export function emptySpaceMenu(
   a: Pick<RowMenuActions, 'newNote' | 'newFolder' | 'newSecret' | 'importEpub' | 'copyPath'>,
