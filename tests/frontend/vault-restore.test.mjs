@@ -18,12 +18,9 @@
 // present, and Z2 is exactly the class of bug where the characters looked fine
 // (`setExpanded` WAS called; it was called with `[]`).
 //
-// So this file RUNS THE REAL FUNCTION.  main.ts is bundled by the same esbuild
-// the app ships with, with every one of its sibling modules replaced by a
-// recording stub (`stubFor` below, generated from main.ts's own import list, so
-// a new import cannot silently slip past this harness — it fails to bundle).
-// The bundle's `boot()` then hands our stub `onVaultOpened` the real
-// `applyVaultInfo` closure, and the tests drive it.
+// So this file RUNS THE REAL FUNCTION, on `_main-harness.mjs`: `boot()` hands
+// the stubbed `onVaultOpened` the real `applyVaultInfo` closure, and the tests
+// drive it.
 //
 // What is stubbed is every module BUT main.ts, which is the file under test.
 // The assertions are about call ORDER and ARGUMENTS — never about a pixel, a
@@ -33,104 +30,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import * as esbuild from 'esbuild'
+import { drainTurns, importMain, makeCalls, vaultInfo } from './_main-harness.mjs'
 import { functionSource } from './_source.mjs'
 
 const ROOT = new URL('../../', import.meta.url).pathname
 const read = (p) => readFileSync(ROOT + p, 'utf8')
+const MAIN = read('src/main.ts')
 
 /* ═══ the harness ═════════════════════════════════════════════════════════ */
 
-/**
- * Every module `src/main.ts` imports, and the named values it imports from
- * each — parsed out of main.ts itself rather than hardcoded, so that adding an
- * import to main.ts cannot leave this harness quietly stubbing the wrong set.
- * `import type` lines and `type X` members are skipped: esbuild erases them.
- */
-function importsOf(src) {
-  const mods = new Map()
-  const re = /import\s+(type\s+)?(?:\{([^}]*)\}|(\w+))\s+from\s+'([^']+)'/g
-  for (const m of src.matchAll(re)) {
-    const [, typeOnly, braced, dflt, spec] = m
-    if (typeOnly) continue
-    const names = mods.get(spec) ?? new Set()
-    if (dflt) names.add('default')
-    for (const raw of (braced ?? '').split(',')) {
-      const part = raw.trim()
-      if (part === '' || part.startsWith('type ')) continue
-      // `onFlushAndClose as editorFlushAndClose` -> the EXPORTED name.
-      names.add(part.split(/\s+as\s+/)[0].trim())
-    }
-    mods.set(spec, names)
-  }
-  return mods
-}
-
-const MAIN = read('src/main.ts')
-const MODS = importsOf(MAIN)
-
-/** The recorder every stub funnels through. */
-function makeCalls() {
-  const log = []
-  return {
-    log,
-    /** Names of the calls that matter to this file, in order. */
-    order: (...names) => log.filter((c) => names.includes(c.name)).map((c) => c.name),
-    argsOf: (name) => log.filter((c) => c.name === name).map((c) => c.args),
-    countOf: (name) => log.filter((c) => c.name === name).length,
-    clear: () => { log.length = 0 },
-  }
-}
-
-function stubFor(spec, names) {
-  const key = JSON.stringify(spec)
-  const lines = [`const M = globalThis.__CAIRN_HARNESS__; const K = ${key};`]
-  for (const n of names) {
-    lines.push(
-      `export const ${n === 'default' ? '__d' : n} = (...a) => M.call(K, ${JSON.stringify(n)}, a);`,
-    )
-    if (n === 'default') lines.push('export default __d;')
-  }
-  return lines.join('\n')
-}
-
-const stubPlugin = {
-  name: 'cairn-stub-siblings',
-  setup(build) {
-    build.onResolve({ filter: /.*/ }, (args) => {
-      if (args.kind === 'entry-point') return null
-      const names = MODS.get(args.path)
-      assert.ok(
-        names,
-        `main.ts imports '${args.path}', which this harness does not stub — add it or the ` +
-          'test is running against a module it cannot see',
-      )
-      return { path: args.path, namespace: 'stub' }
-    })
-    build.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
-      contents: stubFor(args.path, MODS.get(args.path)),
-      loader: 'js',
-    }))
-  },
-}
-
-const BUNDLE = (
-  await esbuild.build({
-    entryPoints: [ROOT + 'src/main.ts'],
-    bundle: true,
-    format: 'esm',
-    write: false,
-    plugins: [stubPlugin],
-    logLevel: 'silent',
-  })
-).outputFiles[0].text
-
-/**
- * Boot the real main.ts against recording stubs and hand back the harness.
- * Returns `{ calls, applyVaultInfo }`, where `applyVaultInfo` is the genuine
- * closure main.ts registered on `nc://vault-opened` (§1.4) — the ONE place a
- * vault is applied, per main.ts's own ordering note 2.
- */
 /**
  * §0.12 E14's `Copy absolute path` sink.  node has no `navigator.clipboard` and
  * the minidom deliberately refuses to invent browser APIs, so this file stubs
@@ -148,167 +56,59 @@ Object.defineProperty(globalThis, 'navigator', {
   configurable: true,
 })
 
-let bootSeq = 0
+/**
+ * Boot the real main.ts against recording stubs.  `apply` is the genuine closure
+ * main.ts registered on `nc://vault-opened` (§1.4) — the ONE place a vault is
+ * applied, per main.ts's own ordering note 2.
+ */
 async function bootMain(extraReturns = {}) {
-  const calls = makeCalls()
-  let onVaultOpenedCb = null
-
-  // The handful of values main.ts's stubbed collaborators must actually
-  // RETURN rather than merely record.  Everything else may return undefined.
-  const returns = {
-    './ipc:onVaultOpened': (a) => { onVaultOpenedCb = a[0]; return Promise.resolve() },
-    './ipc:onTreeChanged': () => Promise.resolve(),
-    './ipc:onVaultLost': () => Promise.resolve(),
-    './ipc:onWatchDegraded': () => Promise.resolve(),
-    './ipc:onNoteExternalChange': () => Promise.resolve(),
-    './ipc:onFlushAndClose': () => Promise.resolve(),
-    './ipc:onFlushForReload': () => Promise.resolve(),
-    // §7.5 / M65: 'none' so boot() applies NO vault — every application in this
-    // file goes through the event, which is the only path the app uses.
-    './ipc:crashDrafts': () => [],
-    './ipc:currentVault': () => Promise.resolve({ state: 'none' }),
-    // §0.12 E14.  A SENTINEL, not the real join: `absolutePath` is a pure
-    // function with its own unit test in chrome-ui.test.mjs, and what this file
-    // has to prove is the WIRING — that main.ts hands it (root, rel) in that
-    // order and hands its RESULT to the clipboard.  Returning a string that
-    // encodes both arguments makes an argument swap or a dropped result visible
-    // in the assertion instead of invisible behind a plausible-looking path.
-    './inline-edit:absolutePath': (a) => `ABS(${a[0]}|${a[1]})`,
-    './ipc:treeSnapshot': () => Promise.resolve(new ArrayBuffer(64)),
-    './ipc:showMainWindow': () => Promise.resolve(),
-    './ipc:saveUiState': () => Promise.resolve(),
-    './editor:currentPath': () => null,
-    './editor:isDirty': () => false,
-    // F35: renames run on the editor's write chain — pass through, or no
-    // rename under test ever reaches its IPC.
-    './editor:runOnWriteChain': (a) => a[0](),
-    // The five FACTORIES: main.ts keeps their return values in module-level
-    // bindings and calls methods on them all through the flow, so each one has
-    // to be an object that records rather than an empty literal.
-    './chrome:wireChrome': () => recorder('chrome'),
-    './tree:createTree': () => recorder('tree'),
-    './search:mountSearch': () => recorder('search'),
-    './tabstrip:createTabStrip': () => recorder('tabs'),
-    './vaultbar:createVaultBar': () => recorder('bar'),
-    ...extraReturns,
-  }
-
-  /**
-   * An object whose every method logs its own name and returns undefined —
-   * unless `returns` names it, keyed `'<tag>:<method>'` exactly as the module
-   * stubs are keyed.  A few of main.ts's flows BRANCH on what a factory handed
-   * back (`tree.beginRename` returning null is "no row to host the field, use
-   * the dialog"), and a recorder that can only return undefined would drive
-   * every one of them down its fallback arm.
-   */
-  const recorder = (tag) =>
-    new Proxy(
-      {},
-      {
-        get: (_t, prop) =>
-          typeof prop === 'string'
-            ? (...a) => {
-                calls.log.push({ mod: tag, name: prop, args: a })
-                const r = returns[tag + ':' + prop]
-                return r ? r(a) : undefined
-              }
-            : undefined,
-      },
-    )
+  // CLIPBOARD is installed once, at module scope, and is NOT restored: the
+  // row-menu actions are invoked by the tests AFTER `bootMain()` has returned,
+  // so a restored stub would already be gone — `navigator.clipboard` would be
+  // undefined, `copyAbsolutePath`'s own try/catch would swallow the TypeError,
+  // and the assertion would fail with an empty array for the wrong reason.
+  CLIPBOARD.length = 0
 
   const el = () => ({ addEventListener() {}, appendChild() {}, style: {}, classList: { add() {}, remove() {} } })
-  const g = globalThis
-  const saved = {
-    document: g.document,
-    requestAnimationFrame: g.requestAnimationFrame,
-    __CAIRN_HARNESS__: g.__CAIRN_HARNESS__,
-  }
-  // §0.12 E14.  CLIPBOARD is installed once, at module scope, and is NOT in
-  // `saved`: the row-menu actions are invoked by the tests AFTER `bootMain()`
-  // has returned, so a stub restored in the `finally` below would already be
-  // gone — `navigator.clipboard` would be undefined, `copyAbsolutePath`'s own
-  // try/catch would swallow the TypeError, and the assertion would fail with an
-  // empty array for the wrong reason.  (It did, while this was being written.)
-  CLIPBOARD.length = 0
-  calls.clipboard = CLIPBOARD
-  g.__CAIRN_HARNESS__ = {
-    call(mod, name, args) {
-      calls.log.push({ mod, name, args })
-      const r = returns[mod + ':' + name]
-      return r ? r(args) : undefined
+  const { calls, got } = await importMain({
+    returns: {
+      // §0.12 E14.  A SENTINEL, not the real join: `absolutePath` is a pure
+      // function with its own unit test in chrome-ui.test.mjs, and what this file
+      // has to prove is the WIRING — that main.ts hands it (root, rel) in that
+      // order and hands its RESULT to the clipboard.  Returning a string that
+      // encodes both arguments makes an argument swap or a dropped result visible
+      // in the assertion instead of invisible behind a plausible-looking path.
+      './inline-edit:absolutePath': (a) => `ABS(${a[0]}|${a[1]})`,
+      './ipc:saveUiState': () => Promise.resolve(),
+      './editor:currentPath': () => null,
+      // F35: renames run on the editor's write chain — pass through, or no
+      // rename under test ever reaches its IPC.
+      './editor:runOnWriteChain': (a) => a[0](),
+      ...extraReturns,
     },
-  }
-  g.document = {
-    readyState: 'complete',
-    addEventListener() {},
-    getElementById: () => el(),
-    querySelector: () => el(),
-  }
-  // Inert: §6.1's show-on-first-frame is not what this file is testing, and
-  // running it would put an unawaited promise in every test's tail.
-  g.requestAnimationFrame = () => 0
-
-  try {
-    // A UNIQUE module URL per boot: ESM caches by specifier, and a second
-    // `bootMain()` over the same bytes would silently reuse the first boot's
-    // module — and its first boot's subscriptions.
-    const src = BUNDLE + `\n//# boot=${bootSeq += 1}\n`
-    await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'))
-  } finally {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete g[k]
-      else g[k] = v
-    }
-  }
-
-  // `currentVault()` resolves on a microtask; let boot()'s tail run.
-  await Promise.resolve()
-  await Promise.resolve()
-  assert.ok(onVaultOpenedCb, 'main.ts did not subscribe to nc://vault-opened')
-  // §0.12 E14: captured BEFORE the clear below, because `createTree` is called
-  // once, in `boot()`.  `host.onContextMenu` is main.ts's real `rowMenu`.
-  const treeHost = calls.argsOf('createTree')[0]?.[0]
-  // A SNAPSHOT OF BOOT, taken before the clear below.  Everything `boot()`
-  // itself did is erased by `calls.clear()`, which exists so the vault tests
-  // see only what the EVENT did.  Both are wanted, so both are returned.
-  const bootLog = calls.log.slice()
-  const bootCalls = {
-    countOf: (n) => bootLog.filter((c) => c.name === n).length,
-    argsOf: (n) => bootLog.filter((c) => c.name === n).map((c) => c.args),
-  }
+    document: {
+      readyState: 'complete',
+      addEventListener() {},
+      getElementById: () => el(),
+      querySelector: () => el(),
+    },
+  })
+  calls.clipboard = CLIPBOARD
+  // A SNAPSHOT OF BOOT, taken before the clear below, which exists so the vault
+  // tests see only what the EVENT did.  Both are wanted, so both are returned.
+  const bootCalls = makeCalls(calls.log.slice())
   calls.clear()
-  // §1.4's handler is `(info) => { void applyVaultInfo(info) }` — it returns
-  // UNDEFINED, deliberately, because an event listener has nobody to await it.
-  // So `apply` drains the microtask queue instead of awaiting a promise it was
-  // never given; `applyVaultInfo` suspends once, on `treeSnapshot()`.
   return {
     calls,
     bootCalls,
-    treeHost,
+    // `treeHost.onContextMenu` is main.ts's real `rowMenu`.
+    treeHost: got.treeHost,
     apply: async (info) => {
-      onVaultOpenedCb(info)
-      for (let i = 0; i < 8; i += 1) await new Promise((r) => setImmediate(r))
+      got.applyVault(info)
+      await drainTurns(8)
     },
   }
 }
-
-/** §1.5's `VaultInfo`, including the per-vault bookmark map. */
-const vaultInfo = (over = {}) => ({
-  root: '/tmp/A',
-  name: 'A',
-  nNotes: 3,
-  nDirs: 2,
-  sort: 0,
-  epoch: 1,
-  lastNote: null,
-  expanded: [],
-  scrollTop: 0,
-  watching: true,
-  truncated: false,
-  truncatedDepth: false,
-  bookmarks: {},
-  ...over,
-})
 
 /* ═══ the tests ═══════════════════════════════════════════════════════════ */
 

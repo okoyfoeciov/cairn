@@ -1,9 +1,7 @@
 // `node --test tests/frontend/*.test.mjs`.
 //
-// src/main.ts's half of five repairs, run for real: main.ts is bundled with
-// every sibling module replaced by a recording stub (the harness shape of
-// vault-restore.test.mjs, generated from main.ts's own import list), and the
-// closures `boot()` hands to those stubs are driven directly.
+// src/main.ts's half of five repairs, run for real on `_main-harness.mjs`: the
+// closures `boot()` hands to its stubbed siblings are driven directly.
 //
 //   - the quit prompt, refused because another dialog is up, keeps the window;
 //   - a refused open puts the tree's active row back on the note actually
@@ -17,138 +15,33 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import * as esbuild from 'esbuild'
+import { drainTurns, importMain, vaultInfo } from './_main-harness.mjs'
 import { AElement, ADocument } from './_minidom.mjs'
-
-const ROOT = new URL('../../', import.meta.url).pathname
-const MAIN = readFileSync(ROOT + 'src/main.ts', 'utf8')
 
 /* ═══ the harness ═════════════════════════════════════════════════════════ */
 
-function importsOf(src) {
-  const mods = new Map()
-  const re = /import\s+(type\s+)?(?:\{([^}]*)\}|(\w+))\s+from\s+'([^']+)'/g
-  for (const m of src.matchAll(re)) {
-    const [, typeOnly, braced, dflt, spec] = m
-    if (typeOnly) continue
-    const names = mods.get(spec) ?? new Set()
-    if (dflt) names.add('default')
-    for (const raw of (braced ?? '').split(',')) {
-      const part = raw.trim()
-      if (part === '' || part.startsWith('type ')) continue
-      names.add(part.split(/\s+as\s+/)[0].trim())
-    }
-    mods.set(spec, names)
-  }
-  return mods
-}
-const MODS = importsOf(MAIN)
+const drain = () => drainTurns(10)
 
-function stubFor(spec, names) {
-  const lines = [`const M = globalThis.__CAIRN_HARNESS__; const K = ${JSON.stringify(spec)};`]
-  for (const n of names) {
-    lines.push(`export const ${n === 'default' ? '__d' : n} = (...a) => M.call(K, ${JSON.stringify(n)}, a);`)
-    if (n === 'default') lines.push('export default __d;')
-  }
-  return lines.join('\n')
-}
-
-const BUNDLE = (
-  await esbuild.build({
-    entryPoints: [ROOT + 'src/main.ts'],
-    bundle: true, format: 'esm', write: false, logLevel: 'silent',
-    plugins: [{
-      name: 'stub-siblings',
-      setup(build) {
-        build.onResolve({ filter: /.*/ }, (args) => {
-          if (args.kind === 'entry-point') return null
-          assert.ok(MODS.get(args.path), `main.ts imports '${args.path}', which this harness does not stub`)
-          return { path: args.path, namespace: 'stub' }
-        })
-        build.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
-          contents: stubFor(args.path, MODS.get(args.path)), loader: 'js',
-        }))
-      },
-    }],
-  })
-).outputFiles[0].text
-
-const drain = async () => { for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r)) }
-
-let bootSeq = 0
 async function bootMain(extra = {}, { pane = false } = {}) {
-  const log = []
-  const calls = {
-    log,
-    argsOf: (n) => log.filter((c) => c.name === n).map((c) => c.args),
-    countOf: (n) => log.filter((c) => c.name === n).length,
-    order: (...ns) => log.filter((c) => ns.includes(c.name)).map((c) => c.name),
-    clear: () => { log.length = 0 },
-  }
-  const got = {}
-  const returns = {
-    './ipc:onVaultOpened': (a) => { got.applyVault = a[0]; return Promise.resolve() },
-    './ipc:onFlushAndClose': (a) => { got.flushAndClose = a[0]; return Promise.resolve() },
-    './ipc:onFlushForReload': () => Promise.resolve(),
-    './ipc:onTreeChanged': () => Promise.resolve(),
-    './ipc:onVaultLost': () => Promise.resolve(),
-    './ipc:onWatchDegraded': () => Promise.resolve(),
-    './ipc:onNoteExternalChange': () => Promise.resolve(),
-    './ipc:crashDrafts': () => [],
-    './ipc:currentVault': () => Promise.resolve({ state: 'none' }),
-    './ipc:treeSnapshot': () => Promise.resolve(new ArrayBuffer(64)),
-    './ipc:showMainWindow': () => Promise.resolve(),
-    './ipc:confirmClose': () => Promise.resolve(),
-    './editor:currentPath': () => null,
-    './editor:isDirty': () => false,
-    './chrome:wireChrome': (a) => { got.chromeDeps = a[0]; return recorder('chrome') },
-    './tree:createTree': (a) => { got.treeHost = a[0]; return recorder('tree') },
-    './search:mountSearch': () => recorder('search'),
-    './tabstrip:createTabStrip': () => recorder('tabs'),
-    './vaultbar:createVaultBar': () => recorder('bar'),
-    './editor:setEditorHooks': (a) => { got.hooks = a[0] },
-    ...extra,
-  }
-  const recorder = (tag) => new Proxy({}, {
-    get: (_t, prop) => typeof prop === 'string'
-      ? (...a) => { log.push({ mod: tag, name: prop, args: a }); const r = returns[tag + ':' + prop]; return r ? r(a) : undefined }
-      : undefined,
-  })
-  const g = globalThis
   const el = () => ({ addEventListener() {}, appendChild() {}, style: {}, classList: { add() {}, remove() {} } })
   // `pane`: `#ed` gets a parent, so boot mounts the Memoir page and the reader
   // beside it; the caller stubs both (`./memoir:mountMemoir`, `./reader:mountReader`).
   const host = pane ? el() : null
-  const saved = { document: g.document, requestAnimationFrame: g.requestAnimationFrame }
-  g.__CAIRN_HARNESS__ = {
-    call(mod, name, args) {
-      log.push({ mod, name, args })
-      const r = returns[mod + ':' + name]
-      return r ? r(args) : undefined
+  const { calls, got } = await importMain({
+    returns: {
+      './ipc:confirmClose': () => Promise.resolve(),
+      './editor:currentPath': () => null,
+      ...extra,
     },
-  }
-  g.document = { readyState: 'complete', addEventListener() {}, getElementById: () => (host ? { ...el(), parentElement: host } : el()), querySelector: () => el() }
-  g.requestAnimationFrame = () => 0
-  try {
-    const src = BUNDLE + `\n//# boot=${bootSeq += 1}\n`
-    await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'))
-  } finally {
-    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete g[k]; else g[k] = v }
-  }
+    document: { readyState: 'complete', addEventListener() {}, getElementById: () => (host ? { ...el(), parentElement: host } : el()), querySelector: () => el() },
+  })
   await drain()
-  assert.ok(got.applyVault && got.treeHost && got.chromeDeps && got.hooks, 'boot() did not wire everything')
   calls.clear()
   return {
     calls, got,
     apply: async (info) => { got.applyVault(info); await drain() },
   }
 }
-
-const vaultInfo = (over = {}) => ({
-  root: '/tmp/A', name: 'A', nNotes: 3, nDirs: 2, sort: 0, epoch: 1, lastNote: null,
-  expanded: [], scrollTop: 0, watching: true, truncated: false, truncatedDepth: false, ...over,
-})
 
 /** Silence main.ts's `reportError` (console.error) for the length of `fn`. */
 async function quietly(fn) {
