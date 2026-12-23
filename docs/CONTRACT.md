@@ -2162,7 +2162,7 @@ modes"; that is STRUCK by §0.57 E110, which ports them.
   types only); `src/reader.ts` (03, mounts it and orders Esc); `src/main.ts` (01, binds
   `mountExplain` to the base, the height and `open_external`); `src/styles/explain.css` and
   `src/styles/fonts/Lora{,-Italic}[wght].ttf` (03); `core-ts/src/prefs.ts` (02, `explain_h`);
-  `src/state.ts`, `src/ipc.d.ts` and `src/globals.d.ts` (`explainH` and the two page globals);
+  `src/state.ts`, `src/ipc-types.ts` and `src/globals.d.ts` (`explainH` and the two page globals);
   `electron-shell/app-main.mjs`, `preload.cjs` and `build-app.mjs` (07). There is no new IPC
   command, no new npm dependency, and no vault write (G8).
 - **Tests.** `tests/frontend/explain-render.test.mjs` (34), `explain-panel.test.mjs` (30 for E109;
@@ -3439,7 +3439,7 @@ page to the shell, and none is a command. `geometry-report` exists under a harne
 
 Search never uses the global event bus; it uses the per-call subscription (§1.3 command 14).
 
-### 1.5 Shared types — `src/ipc.d.ts` (normative, owner 02, must match the core exactly)
+### 1.5 Shared types — `src/ipc-types.ts` (normative, owner 02, must match the core exactly)
 
 ```ts
 /** Vault-relative, '/'-separated, no leading slash. "" is the vault root. Notes keep ".md". */
@@ -3575,7 +3575,7 @@ export type VaultError =
   | { kind: 'cancelled' };
 ```
 
-The core's half is `VaultErrorWire` in **`core-ts/src/error.ts`**. A file-system error is never
+The core makes them in **`core-ts/src/error.ts`**. A file-system error is never
 returned raw: ENOENT is `notFound`, EEXIST is `alreadyExists`, and anything else is `io` with its
 errno in `code`. **The frontend switches on `kind` and MUST NOT parse `message`**, which is
 OS-localised. The core never raises `noVault` or `cancelled` (with no vault open a command that needs
@@ -4782,13 +4782,15 @@ the dev binary logs Electron's "Insecure Content-Security-Policy" warning once p
 ### 6.2 `Cargo.toml` and `[profile.release]`
 
 **The core has no manifest and no dependency of its own.** `core-ts/src/` imports Node's own modules
-and nothing else (the wire types come from `src/ipc.d.ts`, types only). `core-ts/tsconfig.json` is
-its type check: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, and
+and nothing else (the wire types come from `src/ipc-types.ts`, types only). `core-ts/tsconfig.json`
+is its type check: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, and
 `erasableSyntaxOnly`, so node runs the sources and the tests as they stand, with no build.
 
 **`electron-shell/build-core.mjs`** bundles it with esbuild into `electron-shell/core/` (git-ignored):
 `client.mjs` for the main process, `worker.mjs` for the core's thread and `search-worker.mjs` for a
-search thread — one file per thread, because each thread starts from its own file.
+search thread — one file per thread, because each thread starts from its own file. New files are
+renamed into place, so a Cairn that runs from the checkout never finds one missing or half written
+(`core-rebuild.test.mjs`).
 
 `[profile.release]`: `opt-level = "s"` (decided by G4, the search budget, not by memory; `memchr` is
 pinned at 3), `lto = "fat"`, `codegen-units = 1`, **`panic = "unwind"` (NOT `abort`)**, `strip =
@@ -4904,7 +4906,6 @@ electron-shell/app-chrome.css 07  the drag region (§5.7)
 electron-shell/run-probe.mjs  07  one launch of the app for a suite that reads a probe
 electron-shell/cdp-drive.mjs  07  one launch for a suite that drives the page over DevTools
 electron-shell/have-display.mjs 07 the display predicate (§0.22.2)
-electron-shell/replace-file.mjs 07 publishes a built file by rename, never in place
 electron-shell/*.test.mjs     07  the real-engine suites; `ls electron-shell/*.test.mjs` is the
                                   list, so this table cannot fall behind it
 tools/verify-geometry.js      01  the G9 probe (§5.11)
@@ -5400,7 +5401,7 @@ on the boot path, and a second chance for the two answers to disagree.
   `lastNote` does.
 - `core-ts/src/prefs.ts`: one reader, `PrefsStore.viewState(root)`, which gives an empty list and 0 for
   an unknown vault, already sanitised.
-- `src/ipc.d.ts` and `src/main.ts`: the fields, and `applyVault()` passes them to
+- `src/ipc-types.ts` and `src/main.ts`: the fields, and `applyVault()` passes them to
   `setExpanded` / `setScrollTop` instead of the empty defaults.
 
 **The key must be one spelling.** `viewState`'s `root` is the same string as `VaultInfo.root` and
