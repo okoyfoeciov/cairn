@@ -62,11 +62,10 @@
  *   * **iCloud's evicted-placeholder path.**  CONTRACT §5.12's "an iCloud
  *     'evicted' placeholder reads as a 0-byte file" is a property of
  *     `bird`/CloudDocs, not of sync clients in general, and Syncthing has no
- *     equivalent -- it either has the file or does not.  That half of G-d
- *     stays open, and this machine cannot close it: it is not signed in to
- *     iCloud (`~/Library/Mobile Documents` does not exist), so there is no
- *     iCloud Drive here to drive.
- *   * Dropbox's or OneDrive's rename semantics, which differ from both.
+ *     equivalent -- it either has the file or does not.  iCloud Drive is out of
+ *     scope by user ruling (CONTRACT §0.25.2 E60).
+ *   * Dropbox's or OneDrive's rename semantics, which differ from both (gap G-d
+ *     in the data-loss map).
  *
  * Run: node --test electron-shell/sync-client.test.mjs
  * Needs: `syncthing` on PATH and `electron-shell/core` built.
