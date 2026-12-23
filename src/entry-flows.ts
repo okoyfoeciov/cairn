@@ -555,14 +555,14 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
       await deleteEntry(path, false)
     } catch (err) {
       reportError(err, 'delete')
-      // STEP 6 RUNS EVEN WHEN STEP 5 FAILS: a `'proceed'` from the guard means
-      // step 4 already cleared the editor's open note, so the pane shows text it
-      // can no longer save.  Nothing is lost by closing it — the buffer was
-      // written to disk, or the user said to drop it — and text left on screen
-      // would LOOK recoverable and not be.
+      // STEP 6 RUNS EVEN WHEN STEP 5 FAILS: a `'proceed'` from the guard may have
+      // cleared the editor's open note.  If nothing holds the tab, it has, and the
+      // pane shows text it can no longer save.  Nothing is lost by closing it — the
+      // buffer was written to disk, or the user said to drop it — and text left on
+      // screen would LOOK recoverable and not be.
       //
-      // Only while nothing else holds the tab.  The file is still there, so a
-      // book needs no closing, and neither does the note if it was opened again.
+      // Whatever does hold the tab stays: another document, or the same note opened
+      // again, whose file is still there.
       if (hitsEditor && same() && noteTabPath() === null) {
         showEmpty()
         hideFind()
