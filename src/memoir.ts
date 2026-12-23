@@ -174,7 +174,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   const editor = document.createElement('textarea')
   editor.id = 'mm-editor'
   editor.spellcheck = false
-  ;(editor as HTMLTextAreaElement).autocapitalize = 'sentences'
+  editor.autocapitalize = 'sentences'
   editor.autocomplete = 'off'
   editor.readOnly = true
   editor.setAttribute('aria-label', 'Journal entry')
@@ -184,36 +184,29 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   backdrop.id = 'mm-backdrop'
   backdrop.setAttribute('aria-hidden', 'true')
 
-  function drawer(id: string, label: string, title: string): { aside: HTMLElement; list: HTMLElement; close: HTMLButtonElement } {
-    const aside = el('div', '')
-    aside.id = id
-    aside.setAttribute('aria-hidden', 'true')
-    aside.setAttribute('aria-label', label)
-    const head = el('div', 'mm-panel-head')
-    const h2 = document.createElement('h2')
-    h2.textContent = title
-    const close = document.createElement('button')
-    close.type = 'button'
-    close.className = 'mm-close'
-    close.textContent = '×'
-    close.setAttribute('aria-label', 'Close panel')
-    head.appendChild(h2)
-    head.appendChild(close)
-    const scroll = el('div', 'mm-scroll')
-    const list = el('div', 'mm-list')
-    scroll.appendChild(list)
-    aside.appendChild(head)
-    aside.appendChild(scroll)
-    return { aside, list, close }
-  }
-
-  const check = drawer('mm-checkPanel', 'Writing check', 'Writing check')
+  const drawer = el('div', '')
+  drawer.id = 'mm-checkPanel'
+  drawer.setAttribute('aria-hidden', 'true')
+  drawer.setAttribute('aria-label', 'Writing check')
+  const drawerHead = el('div', 'mm-panel-head')
+  const drawerClose = document.createElement('button')
+  drawerClose.type = 'button'
+  drawerClose.className = 'mm-close'
+  drawerClose.textContent = '×'
+  drawerClose.setAttribute('aria-label', 'Close panel')
+  drawerHead.appendChild(el('h2', '', 'Writing check'))
+  drawerHead.appendChild(drawerClose)
+  const drawerScroll = el('div', 'mm-scroll')
+  const drawerList = el('div', 'mm-list')
+  drawerScroll.appendChild(drawerList)
+  drawer.appendChild(drawerHead)
+  drawer.appendChild(drawerScroll)
 
   host.appendChild(bar)
   host.appendChild(statusEl)
   host.appendChild(frame)
   host.appendChild(backdrop)
-  host.appendChild(check.aside)
+  host.appendChild(drawer)
   pane.appendChild(host)
 
   /* state */
@@ -461,7 +454,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   editor.addEventListener('drop', refuseForeignDrag)
   editor.addEventListener('blur', () => {
     if (dirty) scheduleSave(0)
-  });
+  })
   // Right-clicking selected text must not collapse it: Chromium moves the
   // caret on a right mousedown as its default action, so by `contextmenu`
   // time the selection the user right-clicked is already gone and Copy could
@@ -473,7 +466,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     if (e.button !== 2) return
     const [from, to] = selection()
     if (to > from) e.preventDefault()
-  });
+  })
   // THE JOURNAL'S CONTEXT MENU (Copy/Paste, 2026-10-03): the same two rows
   // as the note viewer, built by the same `clipMenu` primitive so the two
   // cannot drift. `preventDefault()` replaces the engine's own menu (the
@@ -481,7 +474,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   // opens after it lands, at the event's own point.
   editor.addEventListener('contextmenu', (ev) => {
     onContextMenu(ev as MouseEvent)
-  });
+  })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && dirty) scheduleSave(0)
   })
@@ -579,25 +572,30 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   /* drawer */
 
+  function fillDrawer(...cards: HTMLElement[]): void {
+    drawerList.textContent = ''
+    for (const card of cards) drawerList.appendChild(card)
+  }
+
   function openPanel(): void {
     host.classList.add('mm-check-open')
-    check.aside.setAttribute('aria-hidden', 'false')
+    drawer.setAttribute('aria-hidden', 'false')
     backdrop.setAttribute('aria-hidden', 'false')
   }
 
-  function closePanels(): void {
+  function closePanel(): void {
     // F48: leaving the UI cancels the request behind it.
     abortLlm()
     host.classList.remove('mm-check-open')
-    check.aside.setAttribute('aria-hidden', 'true')
+    drawer.setAttribute('aria-hidden', 'true')
     backdrop.setAttribute('aria-hidden', 'true')
   }
 
-  check.close.addEventListener('click', closePanels)
-  backdrop.addEventListener('click', closePanels)
+  drawerClose.addEventListener('click', closePanel)
+  backdrop.addEventListener('click', closePanel)
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && host.contains(document.activeElement)) {
-      if (host.classList.contains('mm-check-open')) closePanels()
+      if (host.classList.contains('mm-check-open')) closePanel()
     }
   })
 
@@ -609,16 +607,11 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     void runCheck()
   })
 
-  function emptyState(html: string): HTMLElement {
-    // Static two-part messages only; all model/user text uses textContent.
+  function emptyState(...lines: string[]): HTMLElement {
     const d = el('div', 'mm-empty')
-    const parts = html.split('<br>')
-    parts.forEach((p, i) => {
+    lines.forEach((line, i) => {
       if (i > 0) d.appendChild(document.createElement('br'))
-      if (p) {
-        const node = el('span', '', p)
-        d.appendChild(node)
-      }
+      d.appendChild(el('span', '', line))
     })
     return d
   }
@@ -651,25 +644,20 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   function renderCheck(result: CheckResult): void {
     const issues = Array.isArray(result.issues) ? (result.issues as CheckIssue[]) : []
-    check.list.textContent = ''
     if (issues.length === 0) {
       if (!editor.value.trim()) {
-        check.list.appendChild(emptyState('Your entry is empty.<br>Write something first.'))
+        fillDrawer(emptyState('Your entry is empty.', 'Write something first.'))
       } else if (typeof result.warning === 'string' && result.warning) {
         const card = el('div', 'mm-issue')
-        const body = el('div', 'mm-issue-body', typeof result.corrected === 'string' ? result.corrected : '')
-        const reason = el('div', 'mm-issue-reason', result.warning)
-        card.appendChild(body)
-        card.appendChild(reason)
-        check.list.appendChild(card)
+        card.appendChild(el('div', 'mm-issue-body', typeof result.corrected === 'string' ? result.corrected : ''))
+        card.appendChild(el('div', 'mm-issue-reason', result.warning))
+        fillDrawer(card)
       } else {
-        const ok = el('div', 'mm-empty')
-        ok.textContent = '✓ No issues. Your English looks natural here.'
-        check.list.appendChild(ok)
+        fillDrawer(el('div', 'mm-empty', '✓ No issues. Your English looks natural here.'))
       }
       return
     }
-    issues.forEach((it, idx) => {
+    fillDrawer(...issues.map((it, idx) => {
       const cat = String(it.category ?? 'grammar').toLowerCase()
       const orig = String(it.original ?? '')
       const sugg = String(it.suggestion ?? '')
@@ -680,10 +668,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       // form: correct English, only not General American. Its pill says so in
       // words, and memoir.css takes the error red off the card.
       const label = cat === 'not_general_american' ? 'not General American' : cat
-      const tag = el('span', 'mm-issue-cat ' + cat, label)
-      const num = el('span', '', '#' + (idx + 1))
-      head.appendChild(tag)
-      head.appendChild(num)
+      head.appendChild(el('span', 'mm-issue-cat ' + cat, label))
+      head.appendChild(el('span', '', '#' + (idx + 1)))
       const body = el('div', 'mm-issue-body')
       body.appendChild(el('span', 'mm-orig', orig))
       body.appendChild(el('span', 'mm-arrow', '→'))
@@ -691,8 +677,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       card.appendChild(head)
       card.appendChild(body)
       card.appendChild(el('div', 'mm-issue-reason', reason))
-      check.list.appendChild(card)
-    })
+      return card
+    }))
   }
 
   async function runCheck(): Promise<void> {
@@ -700,14 +686,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     const content = editor.value
     if (!content.trim()) {
       openPanel()
-      check.list.textContent = ''
-      check.list.appendChild(emptyState('Your entry is empty.'))
+      fillDrawer(emptyState('Your entry is empty.'))
       return
     }
     if (content.length > MEMOIR_CHECK_MAX) {
       openPanel()
-      check.list.textContent = ''
-      check.list.appendChild(emptyState('That entry is too long to check.'))
+      fillDrawer(emptyState('That entry is too long to check.'))
       return
     }
     busy = true
@@ -716,8 +700,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     const prevText = checkBtn.textContent
     checkBtn.textContent = 'Checking…'
     openPanel()
-    check.list.textContent = ''
-    check.list.appendChild(checkingAnim('Reading your entry…', 'This takes a few seconds'))
+    fillDrawer(checkingAnim('Reading your entry…', 'This takes a few seconds'))
     const llm = armLlmDeadline()
     try {
       const r = await fetch(MEMOIR_API + '/check', {
@@ -729,18 +712,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       const data = (await r.json().catch(() => ({}))) as CheckResult & { error?: unknown }
       if (!r.ok) {
         const msg = typeof data.error === 'string' ? data.error : 'HTTP ' + r.status
-        check.list.textContent = ''
-        const err = el('div', 'mm-empty')
-        err.textContent = 'Could not check right now. ' + msg
-        check.list.appendChild(err)
+        fillDrawer(el('div', 'mm-empty', 'Could not check right now. ' + msg))
         return
       }
       renderCheck(data)
     } catch (e) {
-      check.list.textContent = ''
-      const err = el('div', 'mm-empty')
-      err.textContent = 'Check failed: ' + (e instanceof Error ? e.message : String(e))
-      check.list.appendChild(err)
+      fillDrawer(el('div', 'mm-empty', 'Check failed: ' + (e instanceof Error ? e.message : String(e))))
     } finally {
       llm.done()
       busy = false
@@ -793,7 +770,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   }
 
   function hide(): void {
-    closePanels()
+    closePanel()
     host.hidden = true
   }
 
@@ -865,8 +842,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       drafts.clear()
       editor.value = ''
       editor.readOnly = true
-      check.list.textContent = ''
-      closePanels()
+      fillDrawer()
+      closePanel()
       setStatus('')
     },
   }

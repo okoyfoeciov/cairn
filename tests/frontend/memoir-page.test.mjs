@@ -500,6 +500,70 @@ test('a not_general_american pill reads "not General American"; the others keep 
   }
 })
 
+/* Every message of the drawer: each one replaces what the drawer held. */
+test('Check: the drawer shows one message for each way a check can end', async () => {
+  const pane = globalThis.document.createElement('div')
+  const v = MO.mountMemoir(pane, {
+    path: 'Memoir.md',
+    transport: makeTransport(),
+    onDirtyChanged: () => {},
+    onFirstCreate: () => {},
+    onError: () => {},
+  })
+  v.show()
+  await beats()
+  const all = () => pane.descendants()
+  const editor = all().find((e) => e.tagName === 'TEXTAREA')
+  const btn = all().find((e) => e.id === 'mm-checkBtn')
+  const shape = (e) => {
+    const name = e.tagName.toLowerCase() + (e.className ? '.' + e.className : '')
+    return e.children.length ? [name, ...e.children.map(shape)] : e.textContent ? [name, e.textContent] : [name]
+  }
+  const drawn = () => all().find((e) => e.classList.contains('mm-list')).children.map(shape)
+  const check = async (text, answer) => {
+    editor.value = text
+    globalThis.fetch = answer
+    btn.dispatch('click', {})
+    await beats()
+    return drawn()
+  }
+  const json = (body, status = 200) => async () => ({ ok: status < 400, status, json: async () => body })
+  try {
+    assert.deepEqual(await check(' \n', json({})), [['div.mm-empty', ['span', 'Your entry is empty.']]])
+    assert.equal(all().find((e) => e.id === 'mm-checkPanel').getAttribute('aria-hidden'), 'false')
+    assert.deepEqual(await check('x'.repeat(12001), json({})),
+      [['div.mm-empty', ['span', 'That entry is too long to check.']]])
+    assert.deepEqual(await check('one', json({ issues: [] })),
+      [['div.mm-empty', '✓ No issues. Your English looks natural here.']])
+    assert.deepEqual(await check('one', json({ issues: [], warning: 'cut short', corrected: 'One.' })),
+      [['div.mm-issue', ['div.mm-issue-body', 'One.'], ['div.mm-issue-reason', 'cut short']]])
+    assert.deepEqual(await check('one', json({ error: 'busy' }, 503)),
+      [['div.mm-empty', 'Could not check right now. busy']])
+    assert.deepEqual(await check('one', json({}, 500)),
+      [['div.mm-empty', 'Could not check right now. HTTP 500']])
+    assert.deepEqual(await check('one', async () => { throw new Error('refused') }),
+      [['div.mm-empty', 'Check failed: refused']])
+    // Emptied while the check ran.
+    assert.deepEqual(await check('one', async () => { editor.value = ''; return json({ issues: [] })() }),
+      [['div.mm-empty', ['span', 'Your entry is empty.'], ['br'], ['span', 'Write something first.']]])
+    assert.deepEqual(await check('one', json({ issues: [{ original: 'a', suggestion: 'b' }, { category: 'Flow', explanation: 'why' }] })), [
+      ['div.mm-issue',
+        ['div.mm-issue-head', ['span.mm-issue-cat grammar', 'grammar'], ['span', '#1']],
+        ['div.mm-issue-body', ['span.mm-orig', 'a'], ['span.mm-arrow', '→'], ['span.mm-sugg', 'b']],
+        ['div.mm-issue-reason', 'fix']],
+      ['div.mm-issue',
+        ['div.mm-issue-head', ['span.mm-issue-cat flow', 'flow'], ['span', '#2']],
+        ['div.mm-issue-body', ['span.mm-orig'], ['span.mm-arrow', '→'], ['span.mm-sugg']],
+        ['div.mm-issue-reason', 'why']],
+    ])
+    v.reset()
+    assert.deepEqual(drawn(), [], 'a vault switch empties the drawer')
+  } finally {
+    delete globalThis.fetch
+    v.reset()
+  }
+})
+
 /* A right mousedown on selected journal text must not collapse it:
  * Chromium moves the caret as the mousedown's default action, so without the
  * guard the selection is gone by `contextmenu` time and Copy could never be
