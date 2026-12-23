@@ -5,10 +5,10 @@
  * (no third scroller).
  *
  * THE SHARED rename/create inline editor.  There is ONE filter and ONE flash in
- * the app, not two that drift.  Three callers of the editor:
- *   1. new note      (the tab strip's `+`, Mod-N, the row menus)
- *   2. new folder    (the row menus — the ONLY route since §0.12 E14)
- *   3. rename        (the row menus)
+ * the app, not two that drift.  The editor has two mounts: the tree's row
+ * (`openInlineRow`: new folder, new secret file, rename), and the small dialog of
+ * `promptForName` (Save as…, and those three when the tree has no row for them).
+ * A new note asks for no name: its title opens instead.
  * The inline title's click-to-rename (§5.4.2, `editor.ts`) shares the filter and
  * the flash only: it keeps its own <input class="nc-title-edit"> for its H1
  * metrics and its inline message, and its own `validateName` for the wording.
@@ -265,7 +265,7 @@ export interface NameEditorOptions {
   /** Escape, or a blur when `commitOnBlur` is false. */
   onCancel?(): void
   /** §5.4.2: "blur commits".  Default true.  The tree's new-row editor uses the
-   *  same default, so clicking away from a half-typed new note creates it rather
+   *  same default, so clicking away from a half-typed new folder creates it rather
    *  than discarding what was typed. */
   commitOnBlur?: boolean
 }
@@ -287,10 +287,9 @@ export interface NameEditorHandle {
 
 /**
  * Attach the shared filter, flash, commit and message behaviour to an existing
- * <input>.  The CALLER owns the element and its metrics — which is what lets the
- * inline title (§5.4.2, owner 03) share this behaviour while keeping its H1
- * box, and lets the tree (owner 04) keep its row inside its own DOM subtree.
- * No module reaches into another's subtree (spec-07 §1 rule 5).
+ * <input>.  The CALLER owns the element and its metrics, which lets the tree
+ * keep its row inside its own DOM subtree.  No module reaches into another's
+ * subtree (spec-07 §1 rule 5).
  */
 export function attachNameEditor(
   input: HTMLInputElement,
