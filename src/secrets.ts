@@ -72,14 +72,11 @@
  */
 
 import type { EditorState } from '@codemirror/state'
-import { Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
-import { blockIndex } from './livepreview'
-import type { Block } from './livepreview'
 import { paintIcons } from './icons'
-import { formatTotpEntry, parseCommentLine, parseOtpauth, seedProblem, totpBlocks, totpCode } from './totp'
-import type { TotpBlock, TotpEntry, TotpHost } from './totp'
+import { fencedBlocks, formatTotpEntry, parseCommentLine, parseOtpauth, seedProblem, totpBlocks, totpCode } from './totp'
+import type { FencedBlock, TotpBlock, TotpEntry, TotpHost } from './totp'
 
 /** The frontmatter line that makes a note a secret file. */
 export const SECRET_MARKER = 'cairn-type: secrets'
@@ -143,15 +140,7 @@ export interface SecretEntry {
   readonly to: number
 }
 
-export interface SecretBlock {
-  /** Start of the opening fence line. */
-  readonly from: number
-  /** End of the closing fence line (or the document end, when unclosed). */
-  readonly to: number
-  /** Where a new entry is appended. */
-  readonly insertAt: number
-  readonly entries: readonly SecretEntry[]
-}
+export type SecretBlock = FencedBlock<SecretEntry>
 
 /**
  * Serialise one `secret` entry — the single writer behind Add and Edit, so
@@ -294,33 +283,9 @@ export function parseSecretEntries(body: string, bodyFrom: number): SecretEntry[
   return out
 }
 
-/** The info string of a fenced block's opening line, lowercased and trimmed. */
-function infoOf(doc: Text, block: Block): string {
-  const line = doc.lineAt(block.from)
-  const text = doc.sliceString(line.from, Math.min(line.to, line.from + 64))
-  return text.replace(/^\s*(`{3,}|~{3,})/, '').trim().toLowerCase()
-}
-
-/** Every ```secret block in the document, parsed.  Mirrors `totpBlocks`. */
+/** Every ```secret block in the document, parsed. */
 export function secretBlocks(state: EditorState): SecretBlock[] {
-  const doc = state.doc
-  const out: SecretBlock[] = []
-  for (const b of state.field(blockIndex).blocks) {
-    if (infoOf(doc, b) !== 'secret') continue
-    const openLine = doc.lineAt(b.from)
-    const lastLine = doc.lineAt(Math.max(b.from, b.to))
-    const closed = lastLine.from > openLine.from && /^\s*(`{3,}|~{3,})\s*$/.test(lastLine.text)
-    const bodyFrom = Math.min(openLine.to + 1, doc.length)
-    const bodyTo = closed ? Math.max(bodyFrom - 1, lastLine.from - 1) : b.to
-    const body = bodyTo > bodyFrom ? doc.sliceString(bodyFrom, bodyTo) : ''
-    out.push({
-      from: b.from,
-      to: b.to,
-      insertAt: Math.max(openLine.to, bodyTo),
-      entries: parseSecretEntries(body, bodyFrom),
-    })
-  }
-  return out
+  return fencedBlocks(state, 'secret', parseSecretEntries)
 }
 
 export interface SecretFile {
@@ -330,8 +295,6 @@ export interface SecretFile {
 
 /** The whole secret file, both fence kinds, in document order per kind. */
 export function parseSecretFile(state: EditorState): SecretFile {
-  // `totpBlocks` reads the same incremental index — no second scanner, the
-  // same reason `totp.ts` gives for reading `blockIndex` rather than its own.
   return { totps: totpBlocks(state), secrets: secretBlocks(state) }
 }
 

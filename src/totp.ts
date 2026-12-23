@@ -117,7 +117,8 @@ export interface TotpEntry {
   readonly to: number
 }
 
-export interface TotpBlock {
+/** One fenced block of entries: ```totp here, ```secret in `secrets.ts`. */
+export interface FencedBlock<E> {
   /** Start of the opening fence line. */
   readonly from: number
   /** End of the closing fence line (or the document end, when unclosed). */
@@ -125,8 +126,9 @@ export interface TotpBlock {
   /** Where a new entry is appended: the end of the last body line, or the end
    *  of the opening fence line when the block is empty. */
   readonly insertAt: number
-  readonly entries: readonly TotpEntry[]
+  readonly entries: readonly E[]
 }
+export type TotpBlock = FencedBlock<TotpEntry>
 
 const DEFAULTS = { digits: 6, period: 30, algorithm: 'SHA-1' as TotpHash }
 
@@ -387,13 +389,18 @@ function infoOf(doc: Text, block: Block): string {
   return text.replace(/^\s*(`{3,}|~{3,})/, '').trim().toLowerCase()
 }
 
-/** Every ```totp block in the document, parsed. Reads `blockIndex`, which is
- *  already maintained incrementally, so this adds no scanner of its own. */
-export function totpBlocks(state: EditorState): TotpBlock[] {
+/** Every block in the document whose info string is `info`, its body read by
+ *  `parse`. Reads `blockIndex`, which is already maintained incrementally, so
+ *  this adds no scanner of its own. */
+export function fencedBlocks<E>(
+  state: EditorState,
+  info: string,
+  parse: (body: string, bodyFrom: number) => E[],
+): FencedBlock<E>[] {
   const doc = state.doc
-  const out: TotpBlock[] = []
+  const out: FencedBlock<E>[] = []
   for (const b of state.field(blockIndex).blocks) {
-    if (infoOf(doc, b) !== 'totp') continue
+    if (infoOf(doc, b) !== info) continue
     const openLine = doc.lineAt(b.from)
     // The closing fence is the last line of the block when the block is closed;
     // an UNCLOSED block runs to the document end and has no closing line, so the
@@ -407,10 +414,15 @@ export function totpBlocks(state: EditorState): TotpBlock[] {
       from: b.from,
       to: b.to,
       insertAt: Math.max(openLine.to, bodyTo),
-      entries: parseEntries(body, bodyFrom),
+      entries: parse(body, bodyFrom),
     })
   }
   return out
+}
+
+/** Every ```totp block in the document, parsed. */
+export function totpBlocks(state: EditorState): TotpBlock[] {
+  return fencedBlocks(state, 'totp', parseEntries)
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
