@@ -14,10 +14,9 @@
  * `.editor`'s is owner 03's, and no frontend module reaches into another's DOM
  * subtree (spec-07 §1, rule 5).
  *
- * §0.12 E14 DELETED THE NAV TOOLBAR, and with it four of the five things this
- * module used to wire.  What is left of that strip is one behaviour, not five:
- * `rescan_all()` now hangs off the watcher-degraded banner's `[ Refresh ]`,
- * which is the only state in which it was ever the right click.
+ * There is no nav toolbar (§0.12 E14).  `rescan_all()` hangs off the
+ * watcher-degraded banner's `[ Refresh ]`, the one state in which it is the
+ * right click.
  */
 
 import { paintIcons } from './icons'
@@ -30,8 +29,8 @@ import { hideTabUntilWired, type TabId } from './tabstrip'
 /**
  * Paint the glyphs into their hosts and close the one markup deviation the
  * scaffold shipped on purpose: the tab is NOT RENDERED with no note open
- * (see tabstrip.ts).  This is the app's only innerHTML assignment (CONTRACT
- * §6.1) and it happens exactly once.
+ * (see tabstrip.ts).  Glyphs built after this are painted by whoever builds
+ * them, through the same `paintIcons` (CONTRACT §6.1).
  */
 export function mountChrome(root: ParentNode = document): void {
   applyPlatform(root)
@@ -605,20 +604,6 @@ export function setNoteBar(state: NoteBarState | null, root: ParentNode = docume
   host.insertBefore(bar, ed)
 }
 
-/* ── §7.5 first run — DELETED, §0.44 E89 ───────────────────────────────────── */
-
-/* `setFirstRun(show)` stood here and is GONE with the `.first-run` panel it
- * toggled.  User ruling: *"Remove this text and this feature.  We already have
- * the vault picker at the bottom left corner."*  §7.5's normative sentence is
- * STRUCK; `index.html` carries the full argument at the element's grave.
- *
- * Nothing replaces it in this module.  `{state:'none'}` is still a distinct
- * state and `main.ts` still branches on it — it now points the vault bar at
- * `null`, which is the branch `VaultBar.setVault` was always documented to
- * take ("or `null` for §7.5's first-run state where no vault is configured").
- * `deps.pickVault` below keeps its other caller, §7.3 case 8's
- * `[ Switch vault… ]`. */
-
 /* ── wiring ────────────────────────────────────────────────────────────────── */
 
 export interface ChromeDeps {
@@ -635,8 +620,8 @@ export interface ChromeDeps {
    *  calls this.  Such a vault picks up external changes on its next open. */
   rescanAll(): Promise<void>
   /** Mod-Shift-F.  §0.6 E8 deleted the title-bar button, so this is the ONLY
-   *  route in — and `toggle()` is deliberately not `reveal()`: Escape does not
-   *  close the panel, so a reveal-only binding would strand the user in the
+   *  route in — and it must toggle, not only open: Escape does not
+   *  close the panel, so an open-only binding would strand the user in the
    *  search view with the file tree unreachable (§0.7 E9, search.ts). */
   toggleSearch(): void
   /** Mod-F.  In-note find (src/find.ts, KNOWN-ISSUES.md X-13): the overlay bar
@@ -693,11 +678,9 @@ export interface ChromeHandle {
 
 /**
  * Bind every control this module owns.  Kept SEPARATE from `mountChrome()` on
- * purpose: `mountChrome()` is DOM-only and is what main.ts calls today, before
- * ipc.ts (owner 02) exists; `wireChrome` needs the command surface and is
- * called once those wrappers land.  Nothing in the shell is drawn-but-dead in
- * the meantime — the buttons are real controls awaiting a real transport, which
- * is a different thing from §9 E4's inert decoration.
+ * purpose: that one is DOM-only and runs first at boot, so the first frame has
+ * its platform, sidebar width and glyphs; this one needs the command surface and
+ * the modules main.ts builds in between.
  */
 export function wireChrome(deps: ChromeDeps, root: ParentNode = document): ChromeHandle {
   const offs: Array<() => void> = []
@@ -955,8 +938,7 @@ export function wireChrome(deps: ChromeDeps, root: ParentNode = document): Chrom
   }
 }
 
-/** macOS is the only v1 platform (§9 E2), so `Mod` is ⌘.  The `data-os` read is
- *  the one-line portability seam §5.8 keeps honest without shipping Linux. */
+/** `Mod` is ⌘ on macOS and Ctrl elsewhere.  With both held it is neither. */
 function isMod(e: KeyboardEvent): boolean {
   const os = document.documentElement.getAttribute('data-os')
   return os === 'macos' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
