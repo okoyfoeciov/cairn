@@ -643,7 +643,10 @@ async function compare(refDir, nowDir, scale, out) {
   let wanted = only ? new Set([only]) : undefined
   let first = null
   for (let i = 0; ; i++) {
-    const [ref, now] = await Promise.all([take(refDir, scale, { wanted }), take(nowDir, scale, { wanted })])
+    // Settled, not all: when one fails, the other still closes its app.
+    const both = await Promise.allSettled([take(refDir, scale, { wanted }), take(nowDir, scale, { wanted })])
+    for (const r of both) if (r.status === 'rejected') throw r.reason
+    const [ref, now] = both.map((r) => r.value)
     first ??= ref
     const bad = []
     for (const name of ref.lines.keys()) {
