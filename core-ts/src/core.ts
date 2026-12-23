@@ -124,6 +124,7 @@ export class Core {
 
     const info = this.#info(vault)
     this.#host.emit('nc://vault-opened', info)
+    this.#search.warmSoon()
     return info
   }
 

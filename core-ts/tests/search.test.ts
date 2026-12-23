@@ -923,7 +923,7 @@ test('a thread that ends without an error is one too', async () => {
   await e.dispose()
 })
 
-test('threads are kept for the next request, and ended when none comes', async () => {
+test('a thread is kept for the next request, and a new one takes its place when none comes', async () => {
   const { root } = fixture({ 'a.md': 'zzqneedle\n' })
   const real = countedWorker('counted')
   const ask = async (e: Search): Promise<void> => {
@@ -934,13 +934,39 @@ test('threads are kept for the next request, and ended when none comes', async (
   assert.equal(real.count(), 1)
   await patient.dispose()
 
-  const hasty = new Search({ workerUrl: real.url, idleMs: 5 })
-  for (let i = 0; i < 100 && real.count() < 3; i++) {
-    await ask(hasty)
-    await sleep(10)
-  }
+  const hasty = new Search({ workerUrl: real.url, idleMs: 100 })
+  await ask(hasty)
+  assert.equal(real.count(), 2)
+  for (let i = 0; i < 200 && real.count() < 3; i++) await sleep(10)
+  /* The new one has read nothing, so it can stay. */
+  await sleep(300)
   assert.equal(real.count(), 3)
+  await ask(hasty)
+  assert.equal(real.count(), 3, 'the request found a thread that was there')
   await hasty.dispose()
+  await sleep(300)
+  assert.equal(real.count(), 3, 'none comes after the last one')
+})
+
+test('the threads are there before the first search of a vault', async () => {
+  const real = countedWorker('early-start')
+  const e = new Search({ workerUrl: real.url })
+  /* Two vaults, one right after the other. */
+  e.warmSoon()
+  await sleep(100)
+  e.warmSoon()
+  assert.equal(real.count(), 0, 'not while the page draws the vault')
+  await sleep(1_500)
+  assert.equal(real.count(), SEARCH_THREADS + 1)
+  assert.equal((await run(small(), 'needle', { on: e })).groups.length, 3)
+  assert.equal(real.count(), SEARCH_THREADS + 1)
+  await e.dispose()
+
+  const closed = new Search({ workerUrl: real.url })
+  closed.warmSoon()
+  await closed.dispose()
+  await sleep(1_500)
+  assert.equal(real.count(), SEARCH_THREADS + 1)
 })
 
 test('the thread that opens a result runs before the first click on one', async () => {

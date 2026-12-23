@@ -782,6 +782,13 @@ test('a vault is opened under its real path, whatever path was given', (t) => {
   assert.equal(rig.core.openVault(link).root, root)
 })
 
+test('opening a vault gets the search threads ready', (t) => {
+  const rig = new Rig(t)
+  const ready = t.mock.method(rig.search, 'warmSoon')
+  rig.open()
+  assert.equal(ready.mock.callCount(), 1)
+})
+
 test('the old vault is let go before the next one is read', async (t) => {
   const rig = new Rig(t)
   rig.open()
