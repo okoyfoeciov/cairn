@@ -4811,10 +4811,11 @@ renamed into place, so a Cairn that runs from the checkout never finds one missi
 
 **An error in the core never costs the page its text, and that is a data-loss argument.** A command
 that throws rejects its own promise, and the next command runs. An error outside a command, in a timer
-or a watcher's callback, is logged and the thread goes on (`worker.ts`). A thread that dies answers
-every call with an error instead of leaving it to wait ("when the thread dies, no call waits for ever,
-and the app can still close", `client.test.ts`). In all three the window stays up, and the user's
-unsaved text, which lives in the page, is still there.
+or a watcher's callback, is logged and the thread goes on ("a fault in a timer of the core is logged,
+and the core goes on", `client.test.ts`). A thread that dies answers every call with an error instead
+of leaving it to wait ("when the thread dies, no call waits for ever, and the app can still close",
+same file). In all three the window stays up, and the user's unsaved text, which lives in the page, is
+still there.
 
 ### 6.3 The frontend build (M22, M23)
 

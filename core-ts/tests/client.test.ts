@@ -61,16 +61,29 @@ const ON_A_MAC = new URL(
     )
 )
 
+/** The same thread with a fault in a timer, which no command waits for. */
+const WITH_A_BUG = new URL(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      `import { parentPort } from 'node:worker_threads'
+       await import(${JSON.stringify(WORKER.href)})
+       setTimeout(() => {
+         parentPort.postMessage({ event: 'the timer runs', payload: {} })
+         throw new Error('a bug in a timer')
+       })`
+    )
+)
+
 /* `client.ts` keeps its thread to itself. The tests need it, to stop it at the
  * end and to see what happens when it dies. */
 const threads = createRequire(import.meta.url)('node:worker_threads') as {
   Worker: new (url: URL, options: WorkerOptions) => Worker
 }
 let started: Worker | undefined
-let mac = false
+let instead: URL | undefined
 threads.Worker = class extends threads.Worker {
   constructor(url: URL, options: WorkerOptions) {
-    super(mac ? ON_A_MAC : url, options)
+    super(instead ?? url, options)
     started = this
   }
 }
@@ -83,7 +96,8 @@ const freshClient = async (): Promise<Client> =>
 
 interface Options extends StartOptions {
   prefs?: string | null
-  onAMac?: boolean
+  /** Runs in place of the thread's own file. */
+  thread?: URL
 }
 
 class Rig {
@@ -101,7 +115,7 @@ class Rig {
   private constructor(client: Client, options: Options) {
     this.client = client
     this.prefs = options.prefs ?? null
-    mac = options.onAMac ?? false
+    instead = options.thread
     client.start(
       (event, payload) => {
         this.events.push({ event, payload })
@@ -495,7 +509,7 @@ class Thread {
     const { port1, port2 } = new MessageChannel()
     this.#trashPort = port1
     const workerData: CoreInit = { prefsPath: null, epoch: 0, shared, trashPort: port2 }
-    mac = false
+    instead = undefined
     this.worker = new threads.Worker(url, { workerData, transferList: [port2] })
     this.worker.on('message', (m: FromCore) => {
       /* The tree is not what these tests are about. */
@@ -587,7 +601,7 @@ test('on macOS the main process moves the entry to the trash', async (t) => {
   const asked: string[] = []
   let refuse: unknown
   const rig = await Rig.start(t, {
-    onAMac: true,
+    thread: ON_A_MAC,
     trashItem: async (abs) => {
       asked.push(abs)
       await sleep(1)
@@ -621,7 +635,7 @@ test('on macOS the main process moves the entry to the trash', async (t) => {
 })
 
 test('without a trash in the main process a delete is refused', async (t) => {
-  const rig = await Rig.start(t, { onAMac: true })
+  const rig = await Rig.start(t, { thread: ON_A_MAC })
   const root = makeVault()
   await rig.client.openVault(root)
   const { vault } = await refusal(rig.client.deleteEntry('Top.md', false))
@@ -644,8 +658,16 @@ test(
 
 /* ── the thread dies ──────────────────────────────────────────────────────── */
 
+test('a fault in a timer of the core is logged, and the core goes on', LIMIT, async (t) => {
+  const rig = await Rig.start(t, { thread: WITH_A_BUG })
+  await rig.until('the timer throws', () => rig.told('the timer runs').length > 0)
+  const root = makeVault()
+  await rig.client.openVault(root)
+  assert.equal(decodeNote((await rig.client.readNote('Top.md')) as Buffer).text, '# top\n')
+})
+
 test('when the thread dies, no call waits for ever, and the app can still close', LIMIT, async (t) => {
-  const rig = await Rig.start(t, { onAMac: true, trashItem: () => new Promise(() => {}) })
+  const rig = await Rig.start(t, { thread: ON_A_MAC, trashItem: () => new Promise(() => {}) })
   const { client } = rig
   await client.openVault(makeVault())
   /* The first one never ends, so the other is still in the queue. */
@@ -785,7 +807,7 @@ describe('closing', { concurrency: true }, () => {
   test('a yes does not wait for what is changed after it', LIMIT, async (t) => {
     const deletes: (() => void)[] = []
     const trashItem = (): Promise<void> => new Promise((done) => deletes.push(done))
-    const rig = await Rig.start(t, { onAMac: true, trashItem })
+    const rig = await Rig.start(t, { thread: ON_A_MAC, trashItem })
     const { client } = rig
     await client.openVault(makeVault({ 'a.md': '', 'b.md': '' }))
     ignored(client.deleteEntry('a.md', false))
