@@ -36,7 +36,8 @@ const VIEW_SHIM = `
     }
     setState(state) { this.state = state }
     scrollSnapshot() { return goTo.of(this.scrollDOM.scrollTop) }
-    lineBlockAtHeight() {}
+    lineBlockAtHeight() { return { from: 0, top: 0 } }
+    lineBlockAt() { return { from: 0, top: 0 } }
     dispatch(...specs) {
       const startState = this.state
       const tr = startState.update(...(specs.length ? specs : [{}]))

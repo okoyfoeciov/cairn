@@ -198,7 +198,15 @@ interface CursorMemo {
    *  because the height of what was never drawn is a guess, and every open
    *  guesses again.  Null for a credentials note: its text is not kept, and its
    *  viewer draws all of it, so there the number is exact. */
-  text: { doc: EditorState['doc']; place: StateEffect<unknown> } | null
+  text: { doc: EditorState['doc']; place: Place } | null
+}
+
+interface Place {
+  effect: StateEffect<unknown>
+  /** The same place in numbers that can be read back: the first line in the pane,
+   *  and how much of it is above the pane. */
+  line: number
+  above: number
 }
 
 let view: EditorView | null = null
@@ -232,7 +240,7 @@ const cursors = new Map<string, CursorMemo>()
 /** Two vaults can have a note at the same path. */
 const cursorKey = (path: string): string => vaultRoot() + '\n' + path
 /** The place at the top of any note. */
-let top: StateEffect<unknown> | null = null
+let top: Place | null = null
 const editable = new Compartment()
 
 /* In-note find (src/find.ts, KNOWN-ISSUES.md X-13).  The panel lives outside
@@ -864,7 +872,7 @@ export function mountEditor(host: HTMLElement): void {
     parent: host,
     state: EditorState.create({ doc: '', extensions: EXTENSIONS }),
   })
-  top = view.scrollSnapshot()
+  top = placeOf(view)
   // The secrets viewer lives beside `#ed`, not inside it: hiding the CM6
   // view must not hide the viewer with it.
   const parent = host.parentElement ?? null
@@ -1020,6 +1028,12 @@ export function lastNoteError(): VaultErrorLike | null {
  * 5.  Opening, switching and the empty state.
  * ========================================================================= */
 
+function placeOf(v: EditorView): Place {
+  const { scrollTop } = v.scrollDOM
+  const line = v.lineBlockAtHeight(scrollTop)
+  return { effect: v.scrollSnapshot(), line: line.from, above: scrollTop - line.top }
+}
+
 /** The caret and the reading place of the open note, for when it is opened again.
  *
  *  `note-tab.ts` calls this before another surface takes the pane: a hidden
@@ -1034,7 +1048,7 @@ export function rememberCursor(): void {
     anchor,
     head,
     scrollTop: scroller.scrollTop,
-    text: secretMode ? null : { doc: view.state.doc, place: view.scrollSnapshot() },
+    text: secretMode ? null : { doc: view.state.doc, place: placeOf(view) },
   })
   while (cursors.size > CURSOR_LRU_MAX) {
     const oldest = cursors.keys().next()
@@ -1097,8 +1111,11 @@ function applyDoc(v: EditorView, path: string, next: EditorState): boolean {
   return true
 }
 
+/** No line above the top can still turn out taller, so going there once is enough,
+ *  and `goTo` draws a table twice.  But a hidden editor does not scroll. */
 function startAtTop(v: EditorView): void {
   if (secretMode) scrollSecrets(0)
+  else if (v.scrollDOM.clientHeight > 0) v.scrollDOM.scrollTop = 0
   else if (top !== null) goTo(v, top)
 }
 
@@ -1121,10 +1138,11 @@ function scrollSecrets(to: number): void {
 
 /** CodeMirror goes to a place when it next measures, so this also works while a
  *  book or a file still hides the editor.  It then draws the lines there, learns
- *  how tall they are, and moves by the difference from the place it LEFT.  So the
- *  place is asked for again when they are known, before anything is painted. */
-function goTo(v: EditorView, place: StateEffect<unknown>): void {
-  v.dispatch({ effects: place })
+ *  how tall they are, and can move by the difference from the place it LEFT.  So
+ *  the place is looked at when they are known, before anything is painted, and
+ *  asked for again if it is not the right one. */
+function goTo(v: EditorView, place: Place): void {
+  v.dispatch({ effects: place.effect })
   const { doc, selection } = v.state
   const settle = (): void => {
     if (settlePlace !== settle) return
@@ -1132,7 +1150,9 @@ function goTo(v: EditorView, place: StateEffect<unknown>): void {
     // A key was faster than the frame: the place is where the caret is now.
     if (v.state.doc !== doc || !v.state.selection.eq(selection)) return
     v.lineBlockAtHeight(0) // any question about a height makes it measure
-    v.dispatch({ effects: place })
+    const should = v.lineBlockAt(place.line).top + place.above
+    if (Math.abs(v.scrollDOM.scrollTop - should) < 1) return
+    v.dispatch({ effects: place.effect })
     v.lineBlockAtHeight(0)
   }
   settlePlace = settle
