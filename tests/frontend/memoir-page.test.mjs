@@ -246,8 +246,8 @@ function later() {
 }
 const beats = async (n = 6) => { for (let i = 0; i < n; i++) await settle() }
 
-/* The same rule for every other await of the page: `reset()` retires the
- * session, and whatever the old vault still answers is thrown away. */
+/* The same rule for every other call on the journal file: `reset()` retires
+ * the session, and whatever the old vault still answers is thrown away. */
 test('F50: a clean re-read that lands after reset() leaves the new journal alone', async () => {
   const t = makeTransport({ text: 'OLD VAULT journal\n', mtimeMs: 1000 })
   const { v, editor } = await shown(t)
@@ -299,6 +299,29 @@ test('F50: a load that finds no file after reset() creates none in the new vault
   assert.deepEqual(errors, [])
 })
 
+test('F50: a load retired while it creates the file stops there', async () => {
+  for (const [how, answer] of [
+    ['fails', (c) => c.rej({ kind: 'io' })],
+    ['lands', (c) => c.res({ path: 'Memoir.md' })],
+  ]) {
+    const t = makeTransport()
+    const slow = later()
+    let reads = 0
+    let creates = 0
+    t.readNote = async () => { reads++; throw { kind: 'notFound' } }
+    t.createNote = () => { creates++; return slow.p }
+    const { v, errors } = mount(t)
+    v.show()
+    await beats()
+    assert.equal(creates, 1, 'the create never started')
+    v.reset()
+    answer(slow)
+    await beats()
+    assert.deepEqual(errors, [], how)
+    assert.equal(reads, 1, how + ': the retired load read the new vault')
+  }
+})
+
 test('F50: a retired load does not open the door to a second load of the new session', async () => {
   const t = makeTransport()
   const reads = [later(), later(), later()]
@@ -313,6 +336,7 @@ test('F50: a retired load does not open the door to a second load of the new ses
   assert.equal(started, 2)
   reads[0].res({ text: 'old\n', mtimeMs: 1, flags: 0 })
   await beats()
+  assert.equal(editor.value, '', 'the old journal landed in the new page')
   v.hide()
   v.show()
   await beats()
