@@ -7,7 +7,7 @@ import type { BigIntStats, Dirent } from 'node:fs'
 import { join } from 'node:path'
 
 import { VaultError } from './error.ts'
-import { lstatOrUndefined } from './self-writes.ts'
+import { lstatOrUndefined } from './stat.ts'
 import { parseTempPid, sweepTemp } from './temp-names.ts'
 import { VaultTree } from './tree.ts'
 import type { Entry, Sort, TreeNode } from './tree.ts'

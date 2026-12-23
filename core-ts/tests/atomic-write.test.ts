@@ -35,7 +35,8 @@ import {
   type WriteArgs,
 } from '../src/note-frame.ts'
 import { readNote, readNoteFramed } from '../src/read.ts'
-import { SelfWrites, mtimeMs } from '../src/self-writes.ts'
+import { SelfWrites } from '../src/self-writes.ts'
+import { mtimeMs } from '../src/stat.ts'
 import { parseTempPid, sweepTemp } from '../src/temp-names.ts'
 import { matchesOnDisk } from './matches-on-disk.ts'
 import { patchBuiltin } from './patch-builtin.ts'

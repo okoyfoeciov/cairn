@@ -35,7 +35,8 @@ import {
   renameEntry,
 } from '../src/entries.ts'
 import { walkVault } from '../src/scan.ts'
-import { lstatOrUndefined, SelfWrites } from '../src/self-writes.ts'
+import { SelfWrites } from '../src/self-writes.ts'
+import { lstatOrUndefined } from '../src/stat.ts'
 import {
   DEBOUNCE_MS,
   degradeHint,

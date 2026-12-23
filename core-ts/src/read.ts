@@ -11,7 +11,7 @@ import type { BigIntStats } from 'node:fs'
 import { about, errnoName, VaultError } from './error.ts'
 import { MAX_NOTE_BYTES, encodeNote, normalise } from './note-frame.ts'
 import { isEpub, isMd } from './path.ts'
-import { mtimeMs } from './self-writes.ts'
+import { mtimeMs } from './stat.ts'
 
 /** The largest EPUB. Not the note limit: a book carries its images. */
 export const MAX_BOOK_BYTES = 256 * 1024 * 1024

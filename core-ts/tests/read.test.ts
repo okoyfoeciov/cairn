@@ -36,7 +36,7 @@ import {
   readNote,
   readNoteFramed,
 } from '../src/read.ts'
-import { mtimeMs } from '../src/self-writes.ts'
+import { mtimeMs } from '../src/stat.ts'
 
 const READ_TS = new URL('../src/read.ts', import.meta.url).href
 

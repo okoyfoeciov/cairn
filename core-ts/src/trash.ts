@@ -15,7 +15,6 @@ import {
   readlinkSync,
   realpathSync,
   renameSync,
-  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -27,7 +26,7 @@ import { copyWhole, isUnchanged, syncFolder } from './copy-file.ts'
 import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
 import { withRegular } from './read.ts'
 import { joinBytes, removeTree } from './remove-tree.ts'
-import { lstatIfAny } from './self-writes.ts'
+import { isFolder, lstatIfAny } from './stat.ts'
 
 const BIGINT = { bigint: true } as const
 const S_ISVTX = 0o1000
@@ -92,14 +91,6 @@ function trashOnDisk(top: string): string {
   const own = join(top, `.Trash-${uid}`)
   if (!isFolder(own)) orIo(own, () => mkdirSync(own, PRIVATE))
   return own
-}
-
-function isFolder(path: string): boolean {
-  try {
-    return statSync(path).isDirectory()
-  } catch {
-    return false
-  }
 }
 
 function diskOf(path: string, mounts: readonly string[]): string {

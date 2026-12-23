@@ -32,8 +32,8 @@ import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
 import { MAX_NOTE_BYTES, denormalise } from './note-frame.ts'
 import type { WriteArgs } from './note-frame.ts'
 import { openRegular } from './read.ts'
-import { lstatOrUndefined, mtimeMs } from './self-writes.ts'
 import type { SelfWrites } from './self-writes.ts'
+import { lstatOrUndefined, mtimeMs } from './stat.ts'
 import { tempPath } from './temp-names.ts'
 
 const NEW_FILE_MODE = 0o644

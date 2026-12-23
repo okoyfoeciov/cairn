@@ -14,7 +14,7 @@ import { basename, join } from 'node:path'
 import { threadId } from 'node:worker_threads'
 
 import { errnoName } from './error.ts'
-import { lstatIfAny, lstatOrUndefined, mtimeMs } from './self-writes.ts'
+import { lstatIfAny, lstatOrUndefined, mtimeMs } from './stat.ts'
 
 /** The longest file name, in bytes, on ext4, tmpfs, APFS and HFS+. */
 const NAME_MAX = 255

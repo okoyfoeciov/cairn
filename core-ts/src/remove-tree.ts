@@ -17,7 +17,9 @@ import {
   rmdirSync,
   unlinkSync,
 } from 'node:fs'
+
 import { errnoName } from './error.ts'
+import { sameFile } from './stat.ts'
 
 const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = constants
 
@@ -72,7 +74,7 @@ function requireInPlace({ fd, path }: Folder): void {
   if (process.platform === 'linux') return
   const now = lstatSync(path, { bigint: true })
   const opened = fstatSync(fd, { bigint: true })
-  if (now.dev !== opened.dev || now.ino !== opened.ino) {
+  if (!sameFile(now, opened)) {
     throw new Error('the folder was replaced while it was being deleted')
   }
 }

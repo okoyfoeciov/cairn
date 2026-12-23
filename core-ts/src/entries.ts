@@ -29,13 +29,13 @@ import { about, errnoName, orIo, quietly, VaultError } from './error.ts'
 import { fileExt, fileStem, isEpub, isMd, validateName } from './path.ts'
 import { MAX_BOOK_BYTES, withRegular } from './read.ts'
 import { removeTree } from './remove-tree.ts'
-import { lstatIfAny, lstatOrUndefined } from './self-writes.ts'
 import type { SelfWrites } from './self-writes.ts'
+import { isFolder, lstatIfAny, lstatOrUndefined, sameFile } from './stat.ts'
 import { renameTmpPath, tempPath } from './temp-names.ts'
 
 const BIGINT = { bigint: true } as const
 
-/* ── the vault root ───────────────────────────────────────────────────────── */
+/* ── folders ──────────────────────────────────────────────────────────────── */
 
 /** The one spelling of the vault's path, used by the tree and the watcher. The
  *  system reports changes under the real path, so with a second spelling (a
@@ -44,6 +44,10 @@ export function canonicalRoot(path: string): string {
   const abs = about(path, () => realpathSync.native(path))
   requireFolder(abs, path)
   return abs
+}
+
+function requireFolder(abs: string, label = abs): void {
+  if (!isFolder(abs)) throw VaultError.notADirectory(label)
 }
 
 /* ── names ────────────────────────────────────────────────────────────────── */
@@ -217,10 +221,6 @@ export function renameEntry(srcAbs: string, dstAbs: string, sw: SelfWrites): str
   sw.recordRemoved(srcAbs)
   sw.recordExisting(dstAbs, src)
   return trueAbs(dstAbs)
-}
-
-function sameFile(a: BigIntStats, b: BigIntStats): boolean {
-  return a.dev === b.dev && a.ino === b.ino
 }
 
 /** `notes.md` to `Notes.md` where the file system sees one name. Between the two
@@ -424,16 +424,4 @@ export function revealInOs(abs: string, rel: string): void {
     throw VaultError.io(rel, new Error('/usr/bin/open could not be started'))
   }
   child.unref()
-}
-
-/* ── small helpers ────────────────────────────────────────────────────────── */
-
-function requireFolder(abs: string, label = abs): void {
-  let isFolder = false
-  try {
-    isFolder = statSync(abs).isDirectory()
-  } catch {
-    /* Whatever is wrong with it, it is no folder to work in. */
-  }
-  if (!isFolder) throw VaultError.notADirectory(label)
 }

@@ -2,7 +2,6 @@
  * disk means to the page. One command runs at a time, to completion, so nothing
  * here needs a lock; `worker.ts` is the thread it runs in. */
 
-import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 
 import type {
@@ -39,7 +38,8 @@ import { applyPatch, PrefsStore, touchVault } from './prefs.ts'
 import { readBook, readFile, readNoteFramed } from './read.ts'
 import { walkVault } from './scan.ts'
 import { Search } from './search.ts'
-import { lstatOrUndefined, mtimeMs, SelfWrites } from './self-writes.ts'
+import { SelfWrites } from './self-writes.ts'
+import { isFolder, lstatOrUndefined, mtimeMs } from './stat.ts'
 import { SORT_NAME_ASC, sortFrom } from './tree.ts'
 import type { TreeNode } from './tree.ts'
 import { openAt, Vault, vaultInfo } from './vault.ts'
@@ -158,7 +158,7 @@ export class Core {
   rescanAll(): VaultInfo {
     const vault = this.#requireVault()
     const root = vault.root
-    if (!isDirectory(root)) throw VaultError.notFound(root)
+    if (!isFolder(root)) throw VaultError.notFound(root)
     this.#stopWatcher()
     this.#startWatcher(root)
     const epoch = this.#repair()
@@ -554,14 +554,6 @@ export class Core {
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
-}
-
-function isDirectory(abs: string): boolean {
-  try {
-    return statSync(abs).isDirectory()
-  } catch {
-    return false
-  }
 }
 
 function joinAbs(dir: string, rel: string): string {
