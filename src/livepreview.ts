@@ -2332,14 +2332,19 @@ class HangingIndent {
   constructor(view: EditorView) { this.schedule(view) }
 
   update(u: ViewUpdate): void {
-    // `geometryChanged` is the one that is easy to leave out and the one that
-    // matters most: a sidebar drag re-wraps every line without touching the
-    // document, and a stale indent would then be measured against the old width.
-    if (u.docChanged || u.viewportChanged || u.geometryChanged) this.schedule(u.view)
+    // A sidebar drag re-wraps every line and redraws none, and a stale indent
+    // would then be measured against the old width.
+    if (u.geometryChanged) this.schedule(u.view)
   }
+
+  /** CodeMirror redraws a line from its own record of the line's attributes, and
+   *  our two styles are not in it.  ANY redraw can drop them from every line on
+   *  screen: a caret move does, and so does losing the focus. */
+  docViewUpdate(view: EditorView): void { this.schedule(view) }
 
   private schedule(view: EditorView): void {
     view.requestMeasure<Map<HTMLElement, number>>({
+      key: this,
       read: (v) => this.measure(v),
       write: (sizes) => {
         for (const [el, k] of sizes) {

@@ -41,6 +41,7 @@ import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { launch } from './cdp-drive.mjs'
 import { NO_DISPLAY } from './have-display.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -506,6 +507,54 @@ test('§0.31 E75: a wrapped list line hangs under its own text, and a paragraph 
     assert.ok(task > bullet,
       `a task box (${task}) did not widen the prefix past a bare bullet (${bullet}) — ` +
       'that would mean the offset is a constant, not a measurement')
+  })
+
+test('§0.31 E75: the hanging indent outlives every redraw, and the recorded heights stay right',
+  { skip: SKIP, timeout: 120_000 }, async () => {
+    const steps = [
+      ['opening', '1'],
+      ['typing', `V().dispatch({ changes: { from: 0, insert: 'x' } })`],
+      ['a caret move', 'V().dispatch({ selection: { anchor: 3 } })'],
+      ['the next caret move', 'V().dispatch({ selection: { anchor: 4 } })'],
+      ['losing the focus', 'V().contentDOM.blur()'],
+      ['taking it back', 'V().focus()'],
+    ]
+    const item = (words) => '- item ' + 'word '.repeat(words) + 'end'
+    // TWO NOTES, because they fail apart.  Where the indent decides how many rows
+    // a line has, losing it changes a height, and that alone has it measured
+    // again: only the first note shows a lost indent.  Only the second can show
+    // a wrong height.
+    const notes = [
+      { decides: false, lines: ['> ' + 'quoted '.repeat(30) + 'end', item(30)] },
+      { decides: true, lines: Array.from({ length: 24 }, (_, i) => item(14 + i)) },
+    ]
+    for (const { decides, lines } of notes) {
+      const app = await launch({ files: { 'hang.md': 'first line\n\n' + lines.join('\n\n') + '\n' }, note: 'hang.md' })
+      try {
+        for (const [what, run] of steps) {
+          await app.evaluate(`(${run}, 1)`)
+          await app.frames()
+          await app.frames()
+          const got = await app.evaluate(`(() => {
+            const v = V(), rows = [...v.contentDOM.querySelectorAll('.cm-line')].filter((e) => / end$/.test(e.textContent))
+            return {
+              some: rows.length > 1,
+              bare: rows.filter((e) => !(parseFloat(e.style.textIndent) < 0)).length,
+              wrong: rows.filter((e) => Math.abs(v.lineBlockAt(v.posAtDOM(e)).height - e.getBoundingClientRect().height) > 0.5).length,
+            }
+          })()`)
+          assert.deepEqual(got, { some: true, bare: 0, wrong: 0 }, `after ${what}`)
+        }
+        const does = await app.evaluate(`[...V().contentDOM.querySelectorAll('.cm-line')].some((e) => {
+          const h = e.getBoundingClientRect().height
+          e.style.cssText = ''
+          return e.getBoundingClientRect().height < h
+        })`)
+        assert.equal(does, decides, 'the note is no longer the case it stands for: does the indent decide a height?')
+      } finally {
+        await app.close()
+      }
+    }
   })
 
 test('§0.30 E73: every heading carries Obsidian\'s 16px of space above it', { skip: SKIP }, async () => {
