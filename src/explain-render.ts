@@ -5,7 +5,7 @@
  * The explanation panel's RENDERER: comart's `panel.js` string renderer
  * (markdown, the `[[PRON]]` / `[[SENSE]]` tags, the Merriam-Webster badge, the
  * pron-only row, the answer-word wrapping) ported to DOM building.  Pure: no
- * network, no listeners, no timers.  `explain.ts` owns the instances (the
+ * network, no listeners, no timers.  `explain-thread.ts` owns the instances (the
  * pron state below) and the I/O; this file only turns text and cached data
  * into nodes.
  *
@@ -82,7 +82,7 @@ export const badgeKey = ({ word, pos }: { word: string; pos: string }): string =
   `${str(word).toLowerCase()}|${str(pos).toLowerCase()}`
 
 /* ------------------------------------------------------------------ *
- * Pronunciation state (comart panel.js:160-233; explain.ts owns it)
+ * Pronunciation state (comart panel.js:160-233; explain-thread.ts owns it)
  * ------------------------------------------------------------------ */
 
 /** ai-service `mw.Variant`.  Optional throughout: it is parsed JSON. */
@@ -376,7 +376,7 @@ function failedBadge(word: string, pos: string, reason: PronFailure['reason']): 
   return btn
 }
 
-/** Nothing cached yet: the placeholder explain.ts turns into `/api/pron`. */
+/** Nothing cached yet: the placeholder explain-thread.ts looks up at `/api/pron`. */
 export function loadingBadge(key: string, word: string, pos: string): HTMLButtonElement {
   const btn = el('button')
   btn.setAttribute('type', 'button')

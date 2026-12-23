@@ -1,11 +1,11 @@
 /**
  * src/memoir.ts
- * Owner: 03.  THE MEMOIR PAGE (user feature, 2026-09-17) — a deliberate
+ * Owner: 03.  THE MEMOIR PAGE (a user feature) — a deliberate
  * divergence from the Obsidian clone, second after the secret-note viewer:
  * the fixed Memoir tab shows a journal page, not a CodeMirror note.
  *
  * A faithful clone of memoir's single-page UI (`~/Downloads/memoir`, one
- * self-contained `public/index.html`): a serif textarea and `Check`
+ * self-contained `public/index.html`): a textarea and `Check`
  * (whole-entry proofread) over localhost, rendering into its own drawer.  The
  * entry text is vault-root `Memoir.md` (path arrives via deps — this module
  * does not name it); the LLM call is ai-service's `/api/memoir/check` on
@@ -28,13 +28,12 @@
  * hosts).
  *
  * KNOWN GAPS (v1, recorded not hidden):
- * - An outside edit to `Memoir.md` while this page holds it is not merged:
- *   the next save either overwrites it or reports the conflict and stays
- *   dirty.  The note editor's conflict UI does not extend here yet.
- * - The upstream check panel this clones is read-only: fixes are listed as
- *   wrong → correct with a reason and applied by hand.  Its Apply wiring is
- *   dead code upstream too (no `.apply-one` element is ever created), so
- *   there was no behaviour to transcribe.
+ * - An outside edit to `Memoir.md` under unsaved text is not merged.  Every
+ *   save sends the mtime it started from, so the edit is never overwritten:
+ *   the save reports the conflict and the page stays dirty.  A clean page
+ *   re-reads.  The note editor's conflict UI does not extend here yet.
+ * - The check panel is read-only, like the one it clones: fixes are listed as
+ *   wrong → correct with a reason and applied by hand.
  */
 
 /* `openMenu`/`clipMenu` is THE ONE context-menu primitive (owner 04): the
@@ -129,7 +128,7 @@ interface CheckResult {
 
 /* ── the view ───────────────────────────────────────────────────────────── */
 
-const SAVE_IDLE_MS = 700 // memoir's own autosave beat (the note editor's 800 is CM6's)
+const SAVE_IDLE_MS = 700 // memoir's own autosave beat (the note editor's is 800, editor.ts)
 
 function el(tag: string, cls: string, text?: string): HTMLElement {
   const e = document.createElement(tag)
@@ -160,11 +159,11 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   checkBtn.textContent = 'Check'
   checkBtn.title = 'Check grammar, spelling and flow with AI'
   tools.appendChild(checkBtn)
-  // User ruling 2026-09-17: NO date and NO sync status on the page.  The bar
-  // holds the verb alone; save state rides the tab's dirty dot.
+  // By ruling the page has NO date and NO sync status.  The bar holds the verb
+  // alone; save state rides the tab's dirty dot.
   bar.appendChild(tools)
 
-  // Not shown (user ruling above) but still updated: the engine's live leg
+  // Not shown (the ruling above) but still updated: the engine's live leg
   // polls this text for the autosaved signal, and it reads in DevTools.
   const statusEl = el('div', 'mm-status')
   statusEl.id = 'mm-status'
@@ -467,7 +466,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     const [from, to] = selection()
     if (to > from) e.preventDefault()
   })
-  // THE JOURNAL'S CONTEXT MENU (Copy/Paste, 2026-10-03): the same two rows
+  // THE JOURNAL'S CONTEXT MENU (Copy/Paste): the same two rows
   // as the note viewer, built by the same `clipMenu` primitive so the two
   // cannot drift. `preventDefault()` replaces the engine's own menu (the
   // tree's §0.13 E15 rationale); the clipboard probe is async, so the menu
@@ -734,7 +733,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   /* visibility + lifecycle */
 
   function focusTextarea(): void {
-    // User ruling 2026-09-17: selecting the tab puts the caret in the text.
+    // By ruling, selecting the tab puts the caret in the text.
     // Plain focus() preserves the caret (a return visit lands where it left);
     // the fresh load below already placed it at the end of a real entry, or
     // at the start of a blank one.
@@ -752,10 +751,9 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   function show(): void {
     host.hidden = false
     if (loaded) {
-      // F47: the page used to show whatever it last read for the whole
-      // session, so an outside edit (sync from the other machine) made every
-      // later save conflict forever. A clean page re-reads instead; a dirty
-      // one keeps its unsaved buffer.
+      // F47: after an outside edit (sync from the other machine) a page that
+      // never re-read would conflict on every later save. A clean page
+      // re-reads; a dirty one keeps its unsaved buffer.
       void refreshIfClean()
       focusTextarea()
     } else if (!loading) {

@@ -122,8 +122,8 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
   let resourceSeq = 0
   let chapterTops: number[] = []
   let chapterHeights: number[] = []
-  /** Snapshotted in `measure()`; `scrollHeight` on every scroll frame forces a
-   *  layout and was part of the reader's ~30 fps scroll. */
+  /** Snapshotted in `measure()`: reading `scrollHeight` on every scroll frame
+   *  forces a layout. */
   let maxScroll = 0
   /** The last position read or restored. */
   let last: Place = TOP
@@ -360,7 +360,7 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     return true
   }
 
-  /** Re-centre after LATE LAYOUT.  Lazy images (and a font or a window resize)
+  /** Re-centre after LATE LAYOUT.  Images (and a font or a window resize)
    *  can change the height above the mark after the reveal has run; the match
    *  then sits at the bottom of the viewport instead of the middle.  Called
    *  from the image-load and resize paths only while the find bar is open. */
@@ -370,12 +370,10 @@ export function mountReader(pane: HTMLElement, deps: ReaderDeps): ReaderView {
     updateFromScroll()
   }
 
-  /** Centre the current match explicitly.  `scrollIntoView` is not used: it
-   *  was a no-op in one real session, which left every match in the chapter
-   *  that holds the cover parked on the cover, while the first match in the
-   *  NEXT spine file appeared to work only because moving chapters scrolled to
-   *  that file's top.  Setting `scrollTop` from the mark's measured rect is
-   *  deterministic and does not depend on the browser choosing the scroller. */
+  /** Centre the current match explicitly.  `scrollIntoView` is not used: it can
+   *  do nothing here, which leaves every match of a chapter at that chapter's
+   *  top.  Setting `scrollTop` from the mark's measured rect does not depend on
+   *  which scroller the browser picks. */
   function revealFind(from: number, _to: number): void {
     if (!book) return
     showMode('read', false)

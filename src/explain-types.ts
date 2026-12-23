@@ -5,8 +5,10 @@
  *
  * The seam between the two halves of the feature, and nothing else:
  *   · `reader-pick.ts` picks the word(s) in the book and assembles the passage;
- *   · `explain.ts` owns the bottom panel — it asks ai-service, streams the
- *     answer, draws the Merriam-Webster badges and handles follow-ups.
+ *   · `explain.ts` owns the bottom panel: its layout, the staged pick, the
+ *     gestures, the audio and the grip.  Each half's thread is
+ *     `explain-thread.ts`: it asks ai-service, streams the answer and looks up
+ *     the Merriam-Webster badges.
  * `main.ts` binds the shell-side values (ai-service origin, the persisted
  * height, `open_external`) and hands the reader a `MountExplain`, so the reader
  * never imports the panel and the panel never imports the reader.  Types only.

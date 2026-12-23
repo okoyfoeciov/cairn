@@ -345,7 +345,7 @@ export function mountPreview(pane: HTMLElement, deps: PreviewDeps): PreviewView 
   let gen = 0
   let url: string | null = null
   let media: HTMLMediaElement[] = []
-  /** The banner's detail line and the size it names, so a rename relabels it. */
+  /** `Built.detail` of the content on screen. */
   let detail: { el: HTMLElement; size: number } | null = null
 
   function releaseMedia(el: HTMLMediaElement): void {

@@ -129,8 +129,8 @@ function readStartTag(source: string, at: number): StartTag | null {
     if (i >= n || source[i] === '<') return null
     const key = source.slice(keyStart, i)
     if (!key) {
-      // A stray slash (or any other no-progress character) is consumed.  The
-      // old loop spun forever on `<img src=x / >`, freezing the renderer.
+      // Consume a stray slash (or any other character that makes no progress):
+      // without this, `<img src=x / >` loops forever and freezes the renderer.
       i++
       continue
     }
@@ -238,8 +238,8 @@ export function parseXml(source: string): XmlElement {
     }
     const tag = readStartTag(source, i)
     if (!tag) {
-      // Consume to the next '<' in one step.  Advancing one character and
-      // re-scanning made a chapter of N '<' characters O(N^2).
+      // Consume to the next '<' in one step: advancing one character and
+      // re-scanning is O(N^2) on a chapter of N '<' characters.
       const next = source.indexOf('<', i + 1)
       const end = next < 0 ? n : next
       pushText(decodeEntities(source.slice(i, end)))
@@ -690,9 +690,9 @@ async function inflateRaw(data: Uint8Array<ArrayBuffer>, limit: number): Promise
       if (done) break
       if (!value) continue
       total += value.byteLength
-      // COUNT WHILE INFLATING.  Checking `uncompressedSize` from the central
-      // directory first trusted a number the archive's author controls; a
-      // tiny stream could allocate gigabytes before the old post-check.
+      // COUNT WHILE INFLATING.  The archive's author controls the
+      // `uncompressedSize` in the central directory, so a tiny stream could
+      // allocate gigabytes before a check made afterwards.
       if (total > limit) {
         await reader.cancel()
         throw new EpubError('tooLarge', 'This EPUB expands to more than 1 GiB.')
