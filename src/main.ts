@@ -116,7 +116,7 @@ import {
   lostRoot,
   reportError,
   sameVault,
-  switchFailed,
+  switchEnded,
   vaultApplied,
   vaultInfo,
   vaultLost,
@@ -172,6 +172,8 @@ async function refreshTree(): Promise<void> {
     const snapshot = await treeSnapshot()
     if (!same()) return
     tree.applySnapshot(snapshot)
+    // With no vault open yet, that was one more tree of the closed one.
+    if (vaultRoot() !== null) switchEnded()
     // Command 25, same refresh: the secret rows' mark.  A rel the blob does
     // not hold falls out in `setSecrets` and reconciles on the next refresh.
     const secrets = await secretNotes()
@@ -391,6 +393,8 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   if (switched) tree.setExpanded(info.expanded)
   await refreshTree()
   if (replaced()) return
+  // Also for a tree that could not be read: the vault is open all the same.
+  switchEnded()
   if (switched) tree.setScrollTop(info.scrollTop)
 
   // A recovered note IS the open one; `lastNote` may name an older one.
@@ -719,7 +723,7 @@ function boot(): void {
 
   bar = createVaultBar({
     pickVault,
-    openVault: (path) => openVault(path).catch((err: unknown) => { switchFailed(); throw err }),
+    openVault: (path) => openVault(path).catch((err: unknown) => { switchEnded(); throw err }),
     recentVaults,
     // §1.3 command 21 (§0.30 E70).  Straight through: the popover's `Close` is
     // the only caller and the core owns the refusal for the open vault.

@@ -14,9 +14,9 @@ let vault: VaultInfo | null = null
 /** §7.3 case 8.  Non-null while `nc://vault-lost` is outstanding: the tree is
  *  frozen, the buffer is read-only, and no mutation may be attempted. */
 let lost: string | null = null
-/** From the release of a vault until the next one is applied, or fails to open.
- *  The old tree is still on screen, and a path in it must not open in the next
- *  vault. */
+/** From the release of a vault until the tree of the next one is drawn, or until
+ *  that one fails to open.  The old tree is still on screen, and a path in it must
+ *  not open in the next vault. */
 let switching = false
 /** Before and after a release that follows a failed switch, the root is `null`. */
 let releases = 0
@@ -32,7 +32,6 @@ export const lostRoot = (): string | null => lost
 export function vaultApplied(info: VaultInfo): void {
   vault = info
   lost = null
-  switching = false
 }
 
 export function vaultLost(root: string): void {
@@ -45,9 +44,9 @@ export function vaultReleased(): void {
   ++releases
 }
 
-/** The next vault did not open.  The core may well still have the one before it,
- *  so its tree, which is still up, goes on opening documents. */
-export function switchFailed(): void {
+/** The next vault has its tree, or did not open.  After a failure the core may well
+ *  still have the vault before it, so the old tree goes on opening documents. */
+export function switchEnded(): void {
   switching = false
 }
 

@@ -1363,6 +1363,45 @@ test('a tree reply of the vault before is dropped, with the scroll, the note and
   assert.deepEqual(applied(calls), ['applySnapshot tree B', 'setSecrets secret.md', 'setScrollTop 5', 'openNote in-B.md'])
 })
 
+test('a row clicked before the next vault has drawn its own tree opens nothing; the vault\'s own note still opens', async () => {
+  const marks = []
+  let treeChanged
+  const { calls, got, apply, release, reply, tabs } = await bootHeldTree({
+    './ipc:onTreeChanged': (a) => { treeChanged = a[0]; return Promise.resolve() },
+    './ipc:secretNotes': () => new Promise((r) => { marks.push(r) }),
+  })
+  const click = async () => { calls.clear(); got.treeHost.openNote('X.md'); await drain(); return calls.argsOf('openNote') }
+  await apply(A)
+  await reply(0, 'tree A')
+  await release('switch')
+  // The watcher's last word on the closed vault: the tree is still the old one.
+  treeChanged()
+  await reply(1, 'tree A, again')
+  assert.deepEqual(await click(), [], 'with no vault open')
+  await apply(B)
+  assert.deepEqual(await click(), [], 'the old tree opened a note of the next vault')
+  assert.deepEqual(calls.argsOf('setActivePath'), [[null]], 'the row stays the active one')
+  got.chromeDeps.selectTab('memoir')
+  await drain()
+  assert.equal(tabs.st.active, 'memoir', 'the journal is the next vault\'s own already')
+  await reply(2, 'tree B')
+  assert.deepEqual(await click(), [['X.md']], 'the new tree is up, and only its secret marks are still to come')
+  marks.at(-1)([])
+  await drain()
+  assert.ok(applied(calls).includes('openNote in-B.md'))
+})
+
+test('a tree that cannot be read does not keep the vault\'s own note from opening', async () => {
+  const { calls, apply, release } = await bootHeldTree({ './ipc:treeSnapshot': () => Promise.reject({ kind: 'io' }) })
+  await quietly(async () => {
+    await apply(A)
+    await release('switch')
+    calls.clear()
+    await apply(B)
+  })
+  assert.ok(applied(calls).includes('openNote in-B.md'))
+})
+
 test('secret marks that arrive after a switch are dropped too', async () => {
   const marks = []
   const { calls, apply, release, reply } = await bootHeldTree({
