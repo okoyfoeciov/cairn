@@ -61,7 +61,7 @@ import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { BIN } from './cdp-drive.mjs'
+import { BIN, launch, sleep } from './cdp-drive.mjs'
 import { NO_DISPLAY } from './have-display.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -199,6 +199,21 @@ test('§0.5 E7: the ✕ closes the window THROUGH the §1.6 handshake', { skip: 
     true,
     'the ✕ did not reach beginClose -- it closed the window some other way'
   )
+})
+
+test('a click on a window button leaves the keyboard in the note', { skip: SKIP }, async () => {
+  const app = await launch({ files: { 'Note.md': 'first line\n' }, note: 'Note.md' })
+  try {
+    for (const name of ['minimize', 'maximize', 'close']) {
+      const [x, y] = await app.evaluate(`(() => { const r = document.querySelector('.win-${name}').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()`)
+      const mouse = (type, at) => app.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 })
+      await mouse('mousePressed', [x, y])
+      await sleep(100)
+      // Let go elsewhere, or the window is minimized or closed.
+      await mouse('mouseReleased', [x, y + 300])
+      assert.equal(await app.evaluate(`document.activeElement.classList.contains('cm-content')`), true, name)
+    }
+  } finally { await app.close() }
 })
 
 test('the wheel seam is GONE, not merely switched off', { skip: SKIP }, () => {

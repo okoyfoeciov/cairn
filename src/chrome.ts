@@ -749,6 +749,8 @@ export function wireChrome(deps: ChromeDeps, root: ParentNode = document): Chrom
      with `win.close()`, whose `close` event arms the flush handshake.  It is NOT
      a quit shortcut and must never become one. */
   const controls = root.querySelector<HTMLElement>('.window-controls')
+  // The caret stays in the note: on a focused button the next space bar would press it again.
+  if (controls) on(controls, 'mousedown', (e) => e.preventDefault())
   on(root.querySelector('.win-minimize'), 'click', () => emitWindowControl('minimize'))
   on(root.querySelector('.win-maximize'), 'click', () => emitWindowControl('toggle-maximize'))
   on(root.querySelector('.win-close'), 'click', () => emitWindowControl('close'))
