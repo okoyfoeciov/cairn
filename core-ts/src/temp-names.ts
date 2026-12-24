@@ -10,6 +10,7 @@
 
 import { readdirSync, renameSync, unlinkSync } from 'node:fs'
 import type { Dirent } from 'node:fs'
+import { uptime } from 'node:os'
 import { basename, join } from 'node:path'
 import { threadId } from 'node:worker_threads'
 
@@ -24,6 +25,9 @@ const MAX_U32 = 0xffff_ffff
 /** How long a file of a LIVE process is left alone: another window may be in
  *  the middle of writing it. */
 const LIVE_PID_GRACE_MS = 3_600_000
+
+/** The time of the start is only known to within a few seconds. */
+const START_MARGIN_MS = 60_000
 
 const TEMP_NAME = /^\.[^]*\.tmp-([0-9]+)-[0-9]+$/
 const RENAME_NAME = /^\.([^]+)\.rn-([0-9]+)-[0-9]+$/
@@ -94,15 +98,21 @@ export function pidIsLive(pid: number): boolean {
 }
 
 /** A dead process's file goes at once, not after an hour: in a synced folder it
- *  would first be copied to every other device. */
-export function shouldSweep(abs: string, nowMs: number = Date.now()): boolean {
+ *  would first be copied to every other device. So does one from before the
+ *  computer was started: its number may belong to another program by now. */
+export function shouldSweep(
+  abs: string,
+  nowMs: number = Date.now(),
+  startedMs: number = nowMs - uptime() * 1_000
+): boolean {
   const name = basename(abs)
   if (parseRenameTmp(name) !== undefined) return false
   const pid = parseTempPid(name)
   if (pid === undefined) return false
   if (!pidIsLive(pid)) return true
   const st = lstatOrUndefined(abs)
-  return st !== undefined && nowMs - mtimeMs(st) >= LIVE_PID_GRACE_MS
+  if (st === undefined) return false
+  return nowMs - mtimeMs(st) >= LIVE_PID_GRACE_MS || startedMs - mtimeMs(st) > START_MARGIN_MS
 }
 
 /** Delete one leftover if the rule allows it. `true` when it is gone. */
@@ -113,6 +123,37 @@ export function sweepTemp(abs: string): boolean {
     return true
   } catch {
     return false
+  }
+}
+
+/** Our own files that could not be deleted when they were done with. The sweep
+ *  leaves them alone for an hour, because this process is live. */
+const leftBehind = new Set<string>()
+/** On a disk that refuses everything, each save leaves another one. */
+const MAX_LEFT_BEHIND = 100
+
+/** Deletes a temporary file, which can hold a whole credentials note. `paths` are
+ *  ways to the same file, and the last one is tried again later. */
+export function dropTemp(...paths: string[]): void {
+  const isGone = paths.map(unlinked).every(Boolean)
+  const abs = paths.at(-1)
+  if (!isGone && abs !== undefined && leftBehind.size < MAX_LEFT_BEHIND) leftBehind.add(abs)
+}
+
+/** Only in the vault that is in use: another one may be on a disk that does not
+ *  answer. */
+export function dropLeftBehind(root: string): void {
+  for (const abs of leftBehind) {
+    if (abs.startsWith(`${root}/`) && unlinked(abs)) leftBehind.delete(abs)
+  }
+}
+
+function unlinked(path: string): boolean {
+  try {
+    unlinkSync(path)
+    return true
+  } catch (e) {
+    return errnoName(e) === 'ENOENT' || errnoName(e) === 'ENOTDIR'
   }
 }
 

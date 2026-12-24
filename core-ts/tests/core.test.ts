@@ -1259,6 +1259,47 @@ test('a save renews the time of its own note, without reading the vault', (t) =>
   assert.deepEqual(shown(rig.core).paths, ['future', 'c', 'a', 'b'])
 })
 
+/** `unlink` answers with an error for our own temporary files. */
+function keepTemps(t: TestContext): () => void {
+  const { unlinkSync: real } = fs
+  return patchBuiltin(t, fs, {
+    unlinkSync: (path) => {
+      if (!String(path).includes('.tmp-')) return real(path)
+      throw Object.assign(new Error('EIO'), { code: 'EIO', errno: -5 })
+    },
+  })
+}
+
+/* It can hold a whole credentials note, and nobody sees it. */
+test('a temporary file that could not be deleted goes at the next save or opening', (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  const other = makeVault()
+  const temps = (dir = root): number => readdirSync(dir).filter((n) => n.includes('.tmp-')).length
+  const leaveOne = (): void => {
+    const restore = keepTemps(t)
+    writeSeams.beforeRecheck = (abs) => rmSync(abs)
+    assert.throws(() => rig.save('Top.md', 'ours\n'), VaultError)
+    restore()
+    put(root, 'Top.md', 'back\n')
+    assert.equal(temps(), 1)
+  }
+  leaveOne()
+  rig.save('Top.md', 'ours\n')
+  assert.equal(temps(), 0, 'after the next save')
+
+  leaveOne()
+  const restore = keepTemps(t)
+  rig.save('Top.md', 'ours\n')
+  restore()
+  assert.equal(temps(), 1, 'the disk still refused')
+  rig.open(other)
+  rig.save('Top.md', 'ours\n')
+  assert.equal(temps(), 1, 'the other vault may be on a disk that does not answer')
+  rig.open(root)
+  assert.equal(temps(), 0, 'after the opening')
+})
+
 /* ── what is remembered ───────────────────────────────────────────────────── */
 
 test('forgetting a vault drops it and its view state, and no file in it', (t) => {

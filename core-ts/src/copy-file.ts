@@ -10,14 +10,14 @@ import {
   fsyncSync,
   openSync,
   readSync,
-  unlinkSync,
   writeSync,
 } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 import { join } from 'node:path'
 
-import { orIo, quietly } from './error.ts'
+import { orIo } from './error.ts'
 import { sameFile } from './stat.ts'
+import { dropTemp } from './temp-names.ts'
 
 const CHUNK = 1024 * 1024
 
@@ -94,8 +94,7 @@ export function isUnchanged(before: BigIntStats, now: BigIntStats): boolean {
 interface Folder {
   /** So that a new name in it survives a power cut. Only Linux needs it. */
   sync: () => void
-  /** Deletes a temporary file, also when the folder has another path by now: it
-   *  can hold a whole credentials note. */
+  /** Deletes a temporary file, also when the folder has another path by now. */
   drop: (name: string) => void
 }
 
@@ -117,9 +116,10 @@ export function inFolder<R>(dir: string | Buffer, use: (folder: Folder) => R): R
         if (fd !== undefined) fsyncSync(fd)
       },
       drop: (name) => {
-        if (fd !== undefined) quietly(() => unlinkSync(`/proc/self/fd/${fd}/${name}`))
         /* The folder can also have been replaced before the file was made. */
-        quietly(() => unlinkSync(join(dir.toString(), name)))
+        const abs = join(dir.toString(), name)
+        if (fd === undefined) dropTemp(abs)
+        else dropTemp(`/proc/self/fd/${fd}/${name}`, abs)
       },
     })
   } finally {

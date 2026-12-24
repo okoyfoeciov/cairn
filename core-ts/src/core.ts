@@ -50,6 +50,7 @@ import { walkVault } from './scan.ts'
 import { Search } from './search.ts'
 import { SelfWrites } from './self-writes.ts'
 import { isFolder, lstatOrUndefined, mtimeMs, unixSeconds } from './stat.ts'
+import { dropLeftBehind } from './temp-names.ts'
 import { SORT_NAME_ASC, sortFrom } from './tree.ts'
 import type { TreeNode } from './tree.ts'
 import { openAt, Vault, vaultInfo } from './vault.ts'
@@ -295,6 +296,7 @@ export class Core {
       mayStartPrograms,
       this.#handedOut
     )
+    dropLeftBehind(vault.root)
     vault.invalidateSecret(args.rel)
     if (args.create || this.#inEditor?.rel === args.rel) {
       this.#inEditor = { rel: args.rel, mtimeMs: receipt.mtimeMs }

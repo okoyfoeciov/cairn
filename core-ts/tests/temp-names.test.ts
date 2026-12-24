@@ -10,7 +10,7 @@ import fs, {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
@@ -163,6 +163,24 @@ test('the sweep takes dead-pid debris on sight and spares live ones', (t) => {
   utimesSync(live, old, old)
   assert.ok(sweepTemp(live), 'an hour-old temp of a live pid stays for ever')
   assert.ok(!shouldSweep(live) && !sweepTemp(live), 'a file that is gone was counted as swept')
+})
+
+/* After a power cut the number in the name can belong to any program. */
+test('the sweep takes what is older than the start of the computer, whatever its pid', (t) => {
+  const root = tempDir(t)
+  const live = join(root, `.Misc.md.tmp-${process.pid}-1`)
+  const rename = join(root, `.notes.md.rn-${process.pid}-1`)
+  for (const p of [live, rename]) writeFileSync(p, 'x')
+  const now = Date.now()
+  assert.ok(shouldSweep(live, now, now + 61_000))
+  assert.ok(!shouldSweep(live, now, now + 50_000), 'the time of the start is not exact')
+  assert.ok(!shouldSweep(rename, now, now + HOUR_MS), 'the only copy is sweepable')
+
+  /* The rule for an hour of age would take it as well. */
+  if (uptime() * 1_000 > HOUR_MS - 120_000) return t.diagnostic('the computer runs for long')
+  const before = new Date(now - uptime() * 1_000 - 70_000)
+  utimesSync(live, before, before)
+  assert.ok(sweepTemp(live))
 })
 
 test('the sweep never deletes a folder', (t) => {

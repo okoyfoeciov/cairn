@@ -9,7 +9,7 @@ import type { VaultInfo } from '../../src/ipc-types.ts'
 import { openRegular } from './read.ts'
 import { sweepTemps, walkVault } from './scan.ts'
 import { readSecretVerdict } from './secret-head.ts'
-import { recoverRenameTmps } from './temp-names.ts'
+import { dropLeftBehind, recoverRenameTmps } from './temp-names.ts'
 import type { NoteEntry, Sort, VaultSnapshot, VaultTree } from './tree.ts'
 
 /** How long the look for the secret notes keeps the thread at a time. */
@@ -115,6 +115,7 @@ export function openAt(
   epoch: number
 ): { vault: Vault; swept: number } {
   recoverRenameTmps(root)
+  dropLeftBehind(root)
   const { tree, sweep } = walkVault(root, sort, epoch)
   return { vault: new Vault(tree), swept: sweepTemps(sweep) }
 }
