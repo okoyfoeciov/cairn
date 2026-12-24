@@ -2197,6 +2197,9 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   input.className = 'nc-title-edit'
   input.type = 'text'
   input.value = base
+  // A field drops line ends: what it shows, not `base`, is what nobody changed.
+  const shown = input.value
+  titleInput = input
   const msg = document.createElement('div')
   msg.className = 'nc-title-error'
   msg.hidden = true
@@ -2230,17 +2233,25 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     msg.remove()
     el.textContent = open ? displayName(open.path) : base
   }
+  /** The caret goes into the note, unless the user has gone to another field.  Ask
+   *  before the field is removed: that takes the focus from it. */
+  const mayTakeFocus = (): boolean => {
+    const at = document.activeElement
+    return at === null || at === input || at === document.body
+  }
 
   let closed = false
   const close = (): void => {
     if (closed) return
     closed = true
+    const focus = mayTakeFocus()
     endTitleEditing(v)
     restoreResting()
     // Still dispatched: when the name DID change this is what re-renders the
     // widget from state, and it is a no-op when it did not.
     v.dispatch({ effects: setTitle.of(open ? displayName(open.path) : base) })
-    v.focus()
+    if (focus) v.focus()
+    showNews()
   }
 
   // Rejected characters never land (§7.3 case 11); the field flashes .bad.
@@ -2266,7 +2277,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     const name = input.value
     const t = ipc
     // Before `validateName`: a name nobody typed is neither sent nor refused.
-    if (!t || !open || name === base) {
+    if (!t || !open || name === shown) {
       // A blur arrives in the middle of the focus change, or of the CM6 update,
       // that caused it.  Closing dispatches and takes the focus, so it waits.
       await new Promise((r) => setTimeout(r))
@@ -2277,9 +2288,12 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     const bad = validateName(name)
     if (bad) { msg.textContent = bad; msg.hidden = false; flashBad(input); return }
     busy = true
+    const same = sameVault()
     try {
       // F35: on the write chain, so a rename never overlaps a write.
       await enqueue(async () => {
+        // The next vault can have a note of the same path, and nobody named that.
+        if (!same()) return
         // Read when the turn comes: the note can be moved during the wait.
         const before = note.path
         // Never a locally computed string: the new path comes from RenameResult.
@@ -2291,8 +2305,10 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
       })
       if (open !== note) return
       // AFTER adoptRenamedPath, so the restored text is the new basename.
+      const focus = mayTakeFocus()
       restoreResting()
-      v.focus()
+      if (focus) v.focus()
+      showNews()
     } catch (e) {
       // invalidName / alreadyExists: the editor STAYS OPEN with the message
       // inline.  Nothing is silently accepted-then-rejected.
