@@ -104,6 +104,8 @@ export interface WriteReceiptLike {
 export interface VaultErrorLike {
   kind: string
   message?: string
+  /** `notFound`, `tooLarge` and some others say which file they mean. */
+  path?: string
 }
 
 export interface EditorIpc {
@@ -163,6 +165,9 @@ export interface EditorHooks {
   onPathChanged?: (path: string) => void
   onDirtyChanged?: (dirty: boolean) => void
   onNoteStateChanged?: (state: NoteState, err: VaultErrorLike | null) => void
+  /** The note is `live` and its last save was refused: why, for the bar.  Null once
+   *  the text is on disk, is discarded, or another state says what is wrong. */
+  onSaveProblem?: (err: VaultErrorLike | null) => void
   /** §0.64 E117: the unsaved text for the main process to hold; null once it
    *  is on disk or discarded. */
   onDraft?: (d: DraftBody | null) => void
@@ -179,6 +184,11 @@ export interface EditorHooks {
 
 const IDLE_MS = 800     // §7.2 — quiet period after the last keystroke
 const MAX_MS = 5000     // §7.2 — ceiling, from the FIRST unsaved keystroke
+const RETRY_MS = 5000   // §7.2 — after a save that was refused
+/** A file that is not there may be on its way back: some programs save by deleting
+ *  it first.  So it is looked for soon, and is gone only after a while. */
+const RETRY_MISSING_MS = 1000
+const GONE_AFTER_MS = 2000
 const SCROLL_QUIET_MS = 120   // §5.12.6 — how long after a scroll event a frame is "in flight"
 const CURSOR_LRU_MAX = 20     // spec-03 §9.6
 
@@ -233,6 +243,11 @@ let docGen = 0
 
 let idleTimer: ReturnType<typeof setTimeout> | null = null
 let maxTimer: ReturnType<typeof setTimeout> | null = null
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+/** Not a `NoteState`: the crash copy knows four, and this note is still `live`. */
+let saveProblem: VaultErrorLike | null = null
+/** When a save of the open note first found no file. */
+let missingSince: number | null = null
 let scrollingUntil = 0
 let chain: Promise<unknown> = Promise.resolve()
 
@@ -281,14 +296,27 @@ function touchDraft(): void {
 function setDirty(v: boolean): void {
   if (dirty === v) return
   dirty = v
-  if (!v) drafts.clear()
+  if (!v) {
+    drafts.clear()
+    setSaveProblem(null)
+  }
   hooks.onDirtyChanged?.(v)
+}
+
+function setSaveProblem(err: VaultErrorLike | null): void {
+  if (err === null) missingSince = null
+  if (saveProblem === err) return
+  saveProblem = err
+  hooks.onSaveProblem?.(err)
 }
 
 function setNoteState(s: NoteState, err: VaultErrorLike | null): void {
   noteState = s
   lastError = err
-  if (s !== 'live') cancelTimers()
+  if (s !== 'live') {
+    cancelTimers()
+    setSaveProblem(null)
+  }
   touchDraft()
   reconfigureEditable()
   hooks.onNoteStateChanged?.(s, err)
@@ -1505,6 +1533,7 @@ export async function noteExternalChange(path: string, mtimeMs?: number, size?: 
 function cancelTimers(): void {
   if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null }
   if (maxTimer !== null) { clearTimeout(maxTimer); maxTimer = null }
+  if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null }
 }
 
 /** Not `Date`: with the clock set back, a scroll would seem to go on for hours. */
@@ -1541,6 +1570,41 @@ function backgroundFlush(reason: FlushReason): Promise<void> {
   return flushNow(reason).catch((e: unknown) => {
     hooks.onFlushError?.(reason, asVaultError(e))
   })
+}
+
+/**
+ * A save of the open note was refused.  Nothing is lost by that: the text stays,
+ * and the note stays editable.  What comes next hangs on the reason.
+ *
+ *   - `conflict`: the user decides.  Nothing is tried until then.
+ *   - no file: nobody is told yet, it is looked for again.  Still none after
+ *     two seconds, and the note is gone (§7.3 case 5).
+ *   - anything else (a full disk, no permission): the bar says so, and it is tried
+ *     again until it works.  A note that is too large only after the next change.
+ *
+ * Every further try is an ordinary autosave: with the time of the version that was
+ * read, and never creating.  So it cannot overwrite, bring back or misplace a file.
+ */
+function saveRefused(note: OpenNote, err: VaultErrorLike): void {
+  if (err.kind === 'conflict') {
+    setNoteState('conflict', err)
+    return
+  }
+  const missing = err.kind === 'notFound' && (err.path ?? note.path) === note.path
+  // *Keep mine*, and the version it was about is gone too.
+  if (noteState === 'conflict' && missing) markDetached()
+  if (noteState !== 'live' || err.kind === 'vaultLost') return
+  if (missing) {
+    const now = performance.now()
+    missingSince ??= now
+    if (now - missingSince >= GONE_AFTER_MS) {
+      markDetached()
+      return
+    }
+  } else setSaveProblem(err)
+  if (err.kind === 'tooLarge') return
+  if (retryTimer !== null) clearTimeout(retryTimer)
+  retryTimer = setTimeout(() => { retryTimer = null; timerFired('idle') }, missing ? RETRY_MISSING_MS : RETRY_MS)
 }
 
 /**
@@ -1807,6 +1871,7 @@ async function write(
     if (open === note) {
       note.baseMtimeMs = receipt.mtimeMs
       note.bytes = utf8Length(text)
+      setSaveProblem(null)
       if (docGen === gen) setDirty(false)
       else {
         touchDraft()
@@ -1817,8 +1882,7 @@ async function write(
     return 'written'
   } catch (e) {
     const err = asVaultError(e)
-    // §7.2: on Conflict the buffer stays dirty and autosave STOPS for this note.
-    if (err.kind === 'conflict' && open === note) setNoteState('conflict', err)
+    if (open === note) saveRefused(note, err)
     throw err
   }
 }

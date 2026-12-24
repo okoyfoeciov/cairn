@@ -187,23 +187,134 @@ test('a reload that ends after another note was opened does not touch that note'
   }
 })
 
-test('one save that the disk refuses is told, and the next one is tried by itself', async (t) => {
+/** `ipc.refuse = err` refuses every write, `null` stops that. */
+function refusable(ipc) {
+  const { writeNote } = ipc
+  ipc.tried = []
+  ipc.refuse = null
+  ipc.writeNote = async (path, ...rest) => {
+    ipc.tried.push(path)
+    if (ipc.refuse) throw ipc.refuse
+    return writeNote(path, ...rest)
+  }
+  return ipc
+}
+const FULL = { kind: 'io', message: 'ENOSPC: no space left on device' }
+
+/** Moves the time in steps in which a save can end. */
+async function wait(t, ms) {
+  for (let i = 0; i < ms; i += 100) { t.mock.timers.tick(100); await settle() }
+}
+
+test('a save that the disk refuses is told, and tried again every five seconds until it works', async (t) => {
+  fakeTime(t)
+  const problems = []
+  const states = []
+  const ipc = refusable(makeDisk({ 'a.md': 'alpha\n' }))
+  await open(ipc, 'a.md', { onSaveProblem: (err) => problems.push(err), onNoteStateChanged: (s) => states.push(s) })
+  states.length = 0
+  ipc.refuse = FULL
+  type('one')
+  await wait(t, 1000)
+  assert.deepEqual(problems, [FULL])
+  assert.deepEqual([ED.currentNoteState(), ED.isDirty(), view().state.readOnly], ['live', true, false], 'a full disk is no conflict')
+  await wait(t, 11_000)
+  assert.equal(ipc.tried.length, 3)
+  ipc.refuse = null
+  await wait(t, 5000)
+  assert.equal(ipc.disk.get('a.md').text, 'alpha\none')
+  assert.deepEqual([problems, states], [[FULL, null], []])
+  await wait(t, 20_000)
+  assert.equal(ipc.tried.length, 4)
+})
+
+test('a note that is too large is tried again only when it changes', async (t) => {
+  fakeTime(t)
+  const problems = []
+  const ipc = refusable(makeDisk({ 'a.md': 'alpha\n' }))
+  await open(ipc, 'a.md', { onSaveProblem: (err) => problems.push(err?.kind) })
+  ipc.refuse = { kind: 'tooLarge', path: 'a.md', bytes: 9_000_000 }
+  type('one')
+  await wait(t, 20_000)
+  assert.deepEqual([ipc.tried.length, problems], [1, ['tooLarge']])
+  ipc.refuse = null
+  view().dispatch({ changes: { from: 0, to: 1 } })
+  await wait(t, 1000)
+  assert.deepEqual([ipc.disk.get('a.md').text, problems], ['lpha\none', ['tooLarge', undefined]])
+})
+
+test('a file that is away for a moment is no lost note: nothing is shown, and the text is saved', async (t) => {
   fakeTime(t)
   const told = []
   const ipc = makeDisk({ 'a.md': 'alpha\n' })
-  await open(ipc, 'a.md', { onFlushError: (reason, err) => told.push(err.kind) })
-  const { writeNote } = ipc
-  ipc.writeNote = async () => { throw { kind: 'io', message: 'disk full' } }
+  await open(ipc, 'a.md', { onSaveProblem: (e) => told.push(e), onNoteStateChanged: (s) => told.push(s) })
+  told.length = 0
+  const file = ipc.disk.get('a.md')
+  ipc.disk.delete('a.md')
   type('one')
-  t.mock.timers.tick(1000)
-  await settle()
-  assert.deepEqual(told, ['io'])
-  assert.deepEqual([ED.currentNoteState(), ED.isDirty()], ['live', true], 'a full disk is no conflict')
-  ipc.writeNote = writeNote
-  type(' two')
-  t.mock.timers.tick(1000)
-  await settle()
-  assert.equal(ipc.disk.get('a.md').text, 'alpha\none two')
+  await wait(t, 1000)
+  ipc.disk.set('a.md', file)
+  await wait(t, 1000)
+  assert.deepEqual([told, ipc.disk.get('a.md').text], [[], 'alpha\none'])
+})
+
+test('a file that is still away two seconds later is gone: the note is locked and never made again', async (t) => {
+  fakeTime(t)
+  const ipc = makeDisk({ 'a.md': 'alpha\n' })
+  await open(ipc)
+  ipc.disk.delete('a.md')
+  type('one')
+  await wait(t, 2000)
+  assert.equal(ED.currentNoteState(), 'live')
+  await wait(t, 1500)
+  assert.deepEqual([ED.currentNoteState(), ED.lastNoteError().kind], ['detached', 'notFound'])
+  await wait(t, 20_000)
+  assert.deepEqual([[...ipc.disk], shown(), ED.isDirty()], [[], 'alpha\none', true])
+})
+
+test('no try comes after Discard, in a conflict, in a lost vault or for another note', async (t) => {
+  fakeTime(t)
+  for (const then of [
+    () => ED.showEmpty(),
+    async (ipc) => { ED.showEmpty(); assert.equal((await ED.openNote('b.md')).ok, true) },
+    () => ED.markVaultLost(),
+    () => ED.markDetached(),
+    async (ipc) => {
+      ipc.refuse = null
+      ipc.touch('a.md', 'theirs\n')
+      await ED.flushNow('manual').catch(() => {})
+      assert.equal(ED.currentNoteState(), 'conflict')
+    },
+  ]) {
+    let problem = null
+    const ipc = refusable(makeDisk({ 'a.md': 'alpha\n', 'b.md': 'beta\n' }))
+    await open(ipc, 'a.md', { onSaveProblem: (err) => { problem = err } })
+    ipc.refuse = FULL
+    type('one')
+    await wait(t, 1000)
+    assert.equal(problem, FULL)
+    await then(ipc)
+    assert.equal(problem, null, 'two bars at once')
+    ipc.refuse = null
+    ipc.tried.length = 0
+    await wait(t, 20_000)
+    assert.deepEqual(ipc.tried, [], String(then))
+  }
+})
+
+test('a renamed note is tried again under its new name', async (t) => {
+  fakeTime(t)
+  const ipc = refusable(makeDisk({ 'a.md': 'alpha\n' }))
+  await open(ipc)
+  ipc.refuse = FULL
+  type('one')
+  await wait(t, 1000)
+  ipc.disk.set('b.md', ipc.disk.get('a.md'))
+  ipc.disk.delete('a.md')
+  ED.adoptRenamedPath('a.md', 'b.md')
+  ipc.refuse = null
+  await wait(t, 6000)
+  assert.deepEqual([...ipc.disk].map(([p, f]) => [p, f.text]), [['b.md', 'alpha\none']])
 })
 
 test('a save that a scroll puts off still comes', async (t) => {

@@ -67,6 +67,8 @@ import {
   showEmpty,
   flushNow as editorFlush,
   type FlushReason,
+  type NoteState,
+  type VaultErrorLike,
 } from './editor'
 import { loadBookmarks, rememberBookmark } from './bookmarks'
 import { kindOf, parentOf } from './inline-edit'
@@ -160,6 +162,16 @@ const { hideFind, nameNoteTab, noteTabPath, openMemoir, openNoteAt, switchTab, t
 /** What a user can do to one entry of the vault. */
 const { rowMenu, newNoteIn, renameFlow, moveFlow, deleteTargets, deleteSubject, confirmDeleteSecret, saveAsPrompt } =
   createEntryFlows({ tree: () => tree, noteTab, refreshTree })
+
+/** What the bar over the pane says of the open note (§7.2, §7.3 cases 5 and 7). */
+const noteBar: { state: NoteState; problem: VaultErrorLike | null } = { state: 'live', problem: null }
+
+function drawNoteBar(): void {
+  const { state, problem } = noteBar
+  if (state === 'conflict' || state === 'detached') chromeHandle.noteState(state)
+  else if (state === 'live' && problem !== null) chromeHandle.noteState('unsaved', problem)
+  else chromeHandle.noteState(null)
+}
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * 2.  The tree's refresh, and what a clicked link does.
@@ -665,7 +677,12 @@ function boot(): void {
     // state removes it. `vault-lost` keeps its sidebar bar.
     onNoteStateChanged: (stateName, err) => {
       if (err && stateName !== 'live') reportError(err, 'note-' + stateName)
-      chromeHandle.noteState(stateName === 'conflict' || stateName === 'detached' ? stateName : null)
+      noteBar.state = stateName
+      drawNoteBar()
+    },
+    onSaveProblem: (err) => {
+      noteBar.problem = err
+      drawNoteBar()
     },
     onFlushError: (reason, err) => reportError(err, 'flush-' + reason),
     onDraft: sendDraft('note'),
@@ -812,7 +829,7 @@ function boot(): void {
       if (root) void openVault(root).catch((e: unknown) => reportError(e, 'reopen'))
     },
     flushNow: (reason) => editorFlush(reason as FlushReason),
-    // F66 (§7.3 cases 5/7): the note bar's four buttons. `keepMine` force-
+    // F66 (§7.3 cases 5/7): the note bar's buttons. `keepMine` force-
     // overwrites (snapshotting the disk loser to a sidecar first) and
     // `reloadFromDisk` discards the buffer; both live in owner 03's module
     // and this is their first caller.

@@ -2527,14 +2527,28 @@ test('F66: the detached bar carries Save as… and replaces the conflict bar', (
   assert.equal(noteBar(main).length, 1, 're-setting the same state must not duplicate')
 })
 
-test('F66: the four buttons reach the four deps', () => {
+test('a save that was refused: the bar says why in the words of the system, and why again when that changes', () => {
+  const { doc } = installDom()
+  const { root, main } = editorFixture(doc)
+  C.setNoteBar('unsaved', root, { kind: 'io', message: 'ENOSPC: no space left on device' })
+  const bar = noteBar(main)[0]
+  const line = () => bar.querySelectorAll('.note-bar-line')[0].textContent
+  assert.equal(line(), 'This note is not saved. ENOSPC: no space left on device')
+  assert.deepEqual(barButtons(bar), ['Try again'])
+  C.setNoteBar('unsaved', root, { kind: 'tooLarge', path: 'a.md', bytes: 9 * 1024 * 1024, limit: 8 * 1024 * 1024 })
+  assert.equal(line(), 'This note is not saved. It is 9 MB, and a note can be 8 MB at most.')
+  assert.deepEqual(noteBar(main), [bar])
+})
+
+test('F66: every button reaches its dep', () => {
   const { doc } = installDom()
   const { root, main } = editorFixture(doc)
   const calls = []
   const deps = {
     newNote: () => {}, rescanAll: () => Promise.resolve(), toggleSearch: () => {},
     switchVault: () => {}, selectTab: () => {}, saveSidebarW: () => {},
-    pickVault: () => {}, reopenVault: () => {}, flushNow: () => Promise.resolve(),
+    pickVault: () => {}, reopenVault: () => {},
+    flushNow: (reason) => { calls.push(['flush', reason]); return Promise.resolve() },
     onVaultLost: () => {}, onError: (e, ctx) => calls.push(['error', ctx]),
     keepMine: () => { calls.push(['keepMine']); return Promise.resolve() },
     reloadFromDisk: () => { calls.push(['reload']); return Promise.resolve() },
@@ -2553,7 +2567,9 @@ test('F66: the four buttons reach the four deps', () => {
   handle.noteState('detached')
   click('note-saveas')
   click('note-discard')
-  assert.deepEqual(calls, [['keepMine'], ['reload'], ['saveAsPrompt'], ['discard']])
+  handle.noteState('unsaved', { kind: 'io', message: 'no' })
+  click('note-retry')
+  assert.deepEqual(calls, [['keepMine'], ['reload'], ['saveAsPrompt'], ['discard'], ['flush', 'manual']])
   // No `handle.destroy()`: `_minidom.mjs` has no `removeEventListener`, and
   // the keydown listener dies with this test's document anyway.
 })
