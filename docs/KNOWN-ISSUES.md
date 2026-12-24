@@ -1064,6 +1064,9 @@ notes lets others run in between. What it costs:
 - **A `cp` that hangs costs one save 5 s.** It is then not asked again for 5 minutes, and saves in that
   time lose Finder tags, extended attributes and access lists; a note that only its group may read
   (0640) becomes 0600.
+- **A delete that takes over 30 s is reported as refused, and then it happens.** The dialog says that
+  the folder is still in the vault; seconds later it is in the trash, whole. Look there before you try
+  again. *Closed by:* `delete_entry` in `ipc.ts`'s `NO_TIMEOUT`, as for a rename and a move.
 
 *Closed by:* nobody has asked for it.
 
@@ -1181,6 +1184,9 @@ process holds the text of a page that crashes (§0.64). What is left:
 - **Text typed past 8 MB cannot be saved.** The bar says so at once, and the text stays on the screen.
 - **Unsaved text of a vault that never comes back** keeps the window: *Switch vault* does nothing, only
   the bar with *Re-open* says why, and the way out is a quit that discards the text. Copy it first.
+- **While the question after three crashes of the page is open**, the main process holds the unsaved text
+  and nothing saves it, a shutdown or a `SIGTERM` neither. Answer it first: *Try again* brings the text
+  back and saves it, and the copy button keeps it in the clipboard for after a quit.
 
 ### X-27 · Installing a package over an open Cairn 🟡
 
@@ -1216,6 +1222,62 @@ Electron. By hand, `--single-threaded` never hung (over 1,000 files), but it mak
 slower than its limit allows.
 
 *Closed by:* an Electron whose node no longer does this.
+
+### X-30 · The journal opened on a new computer before the sync has finished becomes empty 🟡
+
+**Opened 2026-12-24. For the user to decide.** The first look at the journal page makes an empty
+`Memoir.md` when there is none. While Syncthing still fills the vault, that empty file is the newer one,
+and it replaces the journal on the other computer too. No text is lost: the whole journal is in
+`Memoir.sync-conflict-….md` beside it, on both computers. But both pages are empty, and nothing says why.
+
+**The way round:** on a new computer, wait until Syncthing says *Up to Date* before the first click on
+the Memoir tab. If it has happened, quit Cairn on both, delete the empty `Memoir.md` and give the
+conflict copy that name.
+
+*Closed by:* making the file at the first typed letter and not at the first look (`load` in
+`src/memoir.ts`). An old file time for the empty file was tried and is only half a repair: it does not
+help once a word was typed before the real journal arrives.
+
+### X-31 · Accented names on a Mac with Syncthing 🟡
+
+**Opened 2026-12-24.** Cairn makes `Café.md` with `é` as one character. Syncthing on macOS soon renames
+the file so that `é` is two (its option `autoNormalize`, on by default), and Cairn compares names byte
+for byte. Seen on a disk that plays a Mac's, not on a real one:
+
+- **a note that was just made or renamed is cut off from its file while one types.** The bar says that
+  the file is gone, and the note is read-only. The last words are only on the screen. *Save as…* with the
+  same name is refused; with another name it saves them. Each name has this once;
+- **`[[Café]]` does nothing** when the name on the disk has the two characters;
+- **a book with such a name opens at its beginning** once after the rename.
+
+**The way round:** names without accents. *Closed by:* one comparison of names that ignores the difference. For the open note it was tried
+(`accent.diff`, 55 lines, not in the repository); links and reading places need the same.
+
+### X-32 · A computer that is very busy 🟡
+
+**Opened 2026-12-24.** Measured with 1,000 notes and the processor held back; nothing was lost.
+
+- **The start and the search take longer than with the Rust core.** With a tenth of one core the start
+  took 15 to 17 s (the Rust core 9 to 10), with a quarter 3.5 to 6 s (3.6 to 3.8). A search with a fifth
+  of a core took 1 to 2 s (0.4 to 0.8). With a whole core the start took 1.1 to 1.3 s (0.9 to 1.0).
+- **A bar can speak of the user's own work** when one file operation takes seconds. After a crash of the
+  page during a save of over 2 s it says that the note has changed on disk: *Keep mine* is right. A new
+  note that is renamed or deleted before it has opened can say that its file is gone: click its row.
+
+*Closed by:* nobody has asked for it.
+
+### X-33 · The window: a covered button and a dead folder dialog 🟡
+
+**Opened 2026-12-24.**
+
+- **In a small window the Memoir tab lies over the window buttons.** With the sidebar at 409 px and scale
+  1, *Minimize* is covered at 900 px of width and all three buttons at 800 px, and a click on the close
+  button opens the journal. At 960 px, half of a 1920 px screen, all are free. Make the window wider or
+  the sidebar narrower, or close with Alt+F4. *Closed by:* the user's choice: tabs that shrink first, or
+  a smallest window size.
+- **When the system's dialog service (`xdg-desktop-portal`) dies while the folder dialog is open**, the
+  window hears no key and no click any more. Alt+F4 still closes the app. *Closed by:* nothing in the
+  app; a dialog without its parent window would look and behave differently every time.
 
 ## 4. What is verified, and what only looks it
 
