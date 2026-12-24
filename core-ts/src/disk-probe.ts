@@ -17,11 +17,19 @@ import { errnoName } from './error.ts'
 
 /* ── the shell ────────────────────────────────────────────────────────────── */
 
+/** On a busy computer a program can take longer to start than a disk may take to
+ *  answer, and that says nothing about the disk. */
+const SHELL_START_MS = 2_000
+
 type Shell = ChildProcessByStdio<Socket, Socket, null>
 let shell: Shell | undefined
+let startedAt = 0
+/** When the shell took its first line. */
+let ready: Promise<number> = Promise.resolve(0)
 /** What each process will say yes or no to, by the number in its answer. */
 const waiting = new Map<number, (yes: boolean) => void>()
-let lastNumber = 0
+const FIRST_LINE = 0
+let lastNumber = FIRST_LINE
 
 /** Comes before anything on a disk is opened. */
 export function startAsking(): void {
@@ -29,6 +37,7 @@ export function startAsking(): void {
 }
 
 function startShell(): Shell {
+  startedAt = performance.now()
   const child = spawn('/bin/sh', { cwd: '/', env: {}, stdio: ['pipe', 'pipe', 'ignore'] }) as Shell
   /* It ends with this process, when its input does, and must not keep it alive. */
   for (const part of [child, child.stdin, child.stdout]) part.unref()
@@ -47,6 +56,8 @@ function startShell(): Shell {
   child.on('error', lost)
   child.on('exit', lost)
   child.stdin.on('error', lost)
+  ready = new Promise((resolve) => waiting.set(FIRST_LINE, () => resolve(performance.now())))
+  child.stdin.write(`echo "${FIRST_LINE} 0"\n`)
   return child
 }
 
@@ -81,11 +92,16 @@ interface Question {
 const questions = new Map<string, Question>()
 
 /** `undefined` when there is no answer within `ms`. That counts from when it was
- *  asked, so a disk that was silent last time is not waited for again. */
-function ask(ms: number, command: string): Promise<boolean | undefined> {
+ *  asked, so a disk that was silent last time is not waited for again, but not from
+ *  before the shell could hear it. */
+async function ask(ms: number, command: string): Promise<boolean | undefined> {
   const { asked, answer } = questions.get(command) ?? put(command)
-  return within(Math.max(asked + ms - performance.now(), 0), answer)
+  const readyAt = await until(Math.max(startedAt + SHELL_START_MS, asked + ms), ready)
+  return readyAt === undefined ? undefined : until(Math.max(readyAt, asked) + ms, answer)
 }
+
+const until = <T>(end: number, work: Promise<T>): Promise<T | undefined> =>
+  within(Math.max(end - performance.now(), 0), work)
 
 function put(command: string): Question {
   const answer = run(command).finally(() => questions.delete(command))

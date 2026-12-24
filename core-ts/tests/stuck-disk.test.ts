@@ -209,15 +209,19 @@ const unaskable = new Set<string>()
 /** What this process started. It stands in for the main one of the app. */
 const shells: ChildProcess[] = []
 const realSpawn = childProcess.spawn as (...args: unknown[]) => ChildProcess
+/** What a busy computer does before the shell runs. */
+let beforeShell = ''
 childProcess.spawn = ((...args: unknown[]) => {
-  const shell = realSpawn(...args)
   assert.equal(args[0], '/bin/sh', 'the disk was not asked through the shell')
+  const [program, options] = args
+  const shell = realSpawn(program, ['-c', `${beforeShell} exec /bin/sh`], options)
   shells.push(shell)
   const { stdin } = shell
   assert.ok(stdin)
   const write = stdin.write.bind(stdin) as (line: string) => boolean
   stdin.write = ((line: string) => {
     const question = /(\/bin\/df|test -d) '(.*)'/s
+    if (line.startsWith('echo ')) return write(line)
     const path = question.exec(line)?.[2] ?? assert.fail(line)
     asked.push(path)
     if (unaskable.has(path)) return write(line.replace(question, '/no/such/program'))
@@ -749,6 +753,25 @@ test('without the shell a folder is still found, and no disk is called dead', as
   assert.equal(await diskAnswers(vault, 300), true)
   dead.revive()
   assert.equal(shells.at(-1), shell, 'another one may no longer be started')
+})
+
+test('a disk is not blamed for a shell that starts slowly', async (t) => {
+  const { vault } = newDisk('local')
+  t.after(() => {
+    beforeShell = ''
+  })
+  const answer = async (before: string): Promise<[string, number]> => {
+    beforeShell = before
+    const from = performance.now()
+    const probe = (await import(`../src/disk-probe.ts?${++copies}.ts`)) as DiskProbe
+    return [await probe.probeDir(vault, 300), performance.now() - from]
+  }
+  assert.equal((await answer('sleep 0.7;'))[0], 'dir')
+
+  const [found, ms] = await answer('exec sleep 60;')
+  shells.at(-1)?.kill('SIGKILL')
+  assert.equal(found, 'unknown')
+  assert.ok(ms > 1_900 && ms < 4_000, `the start waits for this: ${ms} ms`)
 })
 
 test('any path can be asked about', async () => {

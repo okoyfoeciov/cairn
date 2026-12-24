@@ -66,8 +66,9 @@ export interface CoreHost {
   /** True from the start of a vault open to its end, so `current_vault` can
    *  answer "loading" while this thread is busy with the walk. */
   setLoading(on: boolean): void
-  /** Answers soon, also for a folder on a dead network disk. */
-  probeDir(path: string): Promise<DirProbe>
+  /** Answers soon, also for a folder on a dead network disk. `again` gives the disk
+   *  more time, for the one vault that the app cannot start without. */
+  probeDir(path: string, again?: boolean): Promise<DirProbe>
   /** False while a thread of this process holds a file on a dead disk: a new
    *  process closes its copy of that first, and whoever starts it waits. */
   mayStartPrograms(): boolean
@@ -193,7 +194,10 @@ export class Core {
     await this.pruneMissingVaults()
     const path = this.#prefs.snapshot().vault
     if (path === null) return undefined
-    return (await this.#host.probeDir(path)) === 'dir' ? path : undefined
+    let found = await this.#host.probeDir(path)
+    /* It may be a busy computer and not a dead disk. */
+    if (found === 'unknown') found = await this.#host.probeDir(path, true)
+    return found === 'dir' ? path : undefined
   }
 
   /** Only a root that is certainly gone. One that did not answer in time may be

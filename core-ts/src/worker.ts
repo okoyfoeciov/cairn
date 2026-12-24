@@ -61,11 +61,11 @@ if (process.platform === 'linux') {
 const probes = new Map<number, (found: DirProbe) => void>()
 let lastProbe = 0
 
-function probeInMain(path: string): Promise<DirProbe> {
+function probeInMain(path: string, again = false): Promise<DirProbe> {
   const { promise, resolve } = Promise.withResolvers<DirProbe>()
   const request = ++lastProbe
   probes.set(request, resolve)
-  post({ probe: path, request })
+  post({ probe: path, request, again })
   return promise
 }
 

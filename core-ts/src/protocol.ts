@@ -36,6 +36,8 @@ export interface TrashRequest {
 export interface ProbeRequest {
   probe: string
   request: number
+  /** It gave no answer before, and may take longer now. */
+  again: boolean
 }
 
 export type FromCore = Reply | CoreEvent | TrashRequest | ProbeRequest

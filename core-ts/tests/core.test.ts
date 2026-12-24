@@ -152,6 +152,8 @@ class Rig {
   trashFails: string | undefined
   /** Folders on disks that do not answer. */
   readonly silent = new Set<string>()
+  /** These answer when they get more time. */
+  readonly slow = new Set<string>()
   mayStartPrograms = true
   readonly watchers: FakeWatcher[] = []
   watchFails: DegradeReason | undefined
@@ -169,7 +171,10 @@ class Rig {
           const watched = this.watchers.some((w) => !w.closed)
           this.loading.push({ on, state: this.core.currentVault().state, watched })
         },
-        probeDir: async (path) => (this.silent.has(path) ? 'unknown' : probeDir(path, 1_000)),
+        probeDir: async (path, again) =>
+          this.silent.has(path) || (this.slow.has(path) && !again)
+            ? 'unknown'
+            : probeDir(path, 1_000),
         mayStartPrograms: () => this.mayStartPrograms,
       },
       prefsPath,
@@ -1545,6 +1550,18 @@ test('a vault on a disk that does not answer is kept, and holds up no other', as
   assert.deepEqual(left.recents, [nas, usb, last], 'no answer is not "gone"')
   assert.equal(left.vaults[nas as string]?.sort, 2)
   assert.deepEqual((await rig.core.recentVaults()).map((r) => r.exists), [false, false, true])
+})
+
+test('the last vault is asked about once more, and is not given up for one slow answer', async (t) => {
+  const last = makeVault()
+  const rig = new Rig(t, writeState({ vault: last, recents: [last], vaults: {} }))
+  rig.slow.add(last)
+  assert.equal(await rig.core.startupVault(), last)
+  rig.silent.add(last)
+  assert.equal(await rig.core.startupVault(), undefined)
+  rig.silent.clear()
+  rmSync(last, { recursive: true })
+  assert.equal(await rig.core.startupVault(), undefined, 'gone stays gone')
 })
 
 test('what the page said last is on the disk before a vault opens or a book is imported', (t) => {

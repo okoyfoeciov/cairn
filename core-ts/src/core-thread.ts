@@ -34,6 +34,7 @@ import type { ThreadSource } from './thread-source.ts'
 
 /** How long a vault folder on a dead disk may delay the list of vaults. */
 const DIR_PROBE_MS = 300
+const DIR_PROBE_AGAIN_MS = 1_000
 
 /** A bar of the page shows it. */
 export const STOPPED = 'the vault core stopped'
@@ -188,8 +189,9 @@ export class CoreThread {
     else this.#answered(m)
   }
 
-  async #probe({ probe, request }: ProbeRequest): Promise<void> {
-    const reply: ProbeReply = { request, found: await probeDir(probe, DIR_PROBE_MS) }
+  async #probe({ probe, request, again }: ProbeRequest): Promise<void> {
+    const ms = again ? DIR_PROBE_AGAIN_MS : DIR_PROBE_MS
+    const reply: ProbeReply = { request, found: await probeDir(probe, ms) }
     this.#post(reply)
   }
 
