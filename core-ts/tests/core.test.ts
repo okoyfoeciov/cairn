@@ -1697,72 +1697,135 @@ test('no program is started while a file on a dead disk is open', (t) => {
   assert.equal(save('three').started, 0)
 })
 
-/** A vault in which a search has been ended whose thread still waits in the kernel for
- *  `Slow.md`: its disk is a pipe that nobody has written to yet. */
-async function endedSearch(
-  t: TestContext,
-  heldMs?: number
-): Promise<{ rig: Rig; answerAfter: (seconds: number) => void }> {
-  const dir = mkdtempSync(join(scratch, 'slow-'))
-  const [pipe, waits] = [join(dir, 'pipe'), join(dir, 'waits')]
-  execFileSync('mkfifo', [pipe])
-  const url =
-    'data:text/javascript,' +
-    encodeURIComponent(`
-      import fs from 'node:fs'
-      import { syncBuiltinESMExports } from 'node:module'
-      const { closeSync, openSync, writeFileSync } = fs
-      fs.openSync = (path, ...rest) => {
-        if (String(path).endsWith('/Slow.md')) {
-          writeFileSync(${JSON.stringify(waits)}, '')
-          closeSync(openSync(${JSON.stringify(pipe)}, 'r'))
+/** A vault with `Slow.md`, whose disk is a pipe that nobody has written to yet. */
+class SlowVault {
+  readonly search: Search
+  readonly rig: Rig
+  readonly #dir = mkdtempSync(join(scratch, 'slow-'))
+  readonly #pipe = join(this.#dir, 'pipe')
+  readonly #waits = join(this.#dir, 'waits')
+  readonly #t: TestContext
+  #ended = 0
+
+  /** `after` runs in the thread when the disk has answered. */
+  constructor(t: TestContext, heldMs?: number, after = '') {
+    this.#t = t
+    execFileSync('mkfifo', [this.#pipe])
+    const url =
+      'data:text/javascript,' +
+      encodeURIComponent(`
+        import fs from 'node:fs'
+        import { syncBuiltinESMExports } from 'node:module'
+        const { closeSync, openSync, writeFileSync } = fs
+        fs.openSync = (path, ...rest) => {
+          if (String(path).endsWith('/Slow.md')) {
+            writeFileSync(${JSON.stringify(this.#waits)}, '')
+            closeSync(openSync(${JSON.stringify(this.#pipe)}, 'r'))
+            ${after}
+          }
+          return openSync(path, ...rest)
         }
-        return openSync(path, ...rest)
-      }
-      syncBuiltinESMExports()
-      await import(${JSON.stringify(new URL('../src/search-worker.ts', import.meta.url).href)})`)
-  const search = new Search({ source: { url }, ...(heldMs !== undefined && { heldMs }) })
-  const rig = new Rig(t, null, search)
-  /* A thread cannot be ended before that. */
-  t.after(() => {
-    if (search.isHeld) closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK))
-  })
-  rig.open(makeVault({ 'a.md': 'old', 'Slow.md': 'needle' }))
-  await rig.core.searchStart('needle', 1, 'search:1')
-  while (!existsSync(waits)) await sleep(5)
-  rig.core.searchCancel(1)
-  await sleep(STOP_GRACE_MS + 100)
-  assert.equal(search.isHeld, true)
-  return {
-    rig,
-    /* By another process, because a save holds this thread. */
-    answerAfter: (seconds) =>
-      void spawn('/bin/sh', ['-c', `sleep ${seconds}; : > "$0"`, pipe], { stdio: 'ignore' }),
+        syncBuiltinESMExports()
+        await import(${JSON.stringify(new URL('../src/search-worker.ts', import.meta.url).href)})`)
+    this.search = new Search({ source: { url }, ...(heldMs !== undefined && { heldMs }) })
+    this.rig = new Rig(t, null, this.search)
+    /* A thread cannot be ended before that. */
+    t.after(() => {
+      if (this.search.isHeld) this.#write()
+    })
+    this.rig.open(makeVault({ 'a.md': 'old', 'Slow.md': 'needle' }))
+  }
+  #write(): void {
+    closeSync(openSync(this.#pipe, constants.O_WRONLY | constants.O_NONBLOCK))
+  }
+  /** Starts a search and ends it while one of its threads waits in the kernel. */
+  async endSearch(): Promise<void> {
+    const generation = ++this.#ended
+    rmSync(this.#waits, { force: true })
+    await this.rig.core.searchStart('needle', generation, `search:${generation}`)
+    await this.rig.until('a thread waits', () => existsSync(this.#waits))
+    this.rig.core.searchCancel(generation)
+    await sleep(STOP_GRACE_MS + 100)
+    assert.equal(this.search.isHeld, true)
+  }
+  /** By another process, because a save holds this thread. */
+  answerAfter(seconds: number): void {
+    const shell = spawn('/bin/sh', ['-c', `sleep ${seconds}; : > "$0"`, this.#pipe], { stdio: 'ignore' })
+    /* It waits for ever when nobody waits for it. */
+    this.#t.after(() => void shell.kill('SIGKILL'))
+  }
+  async answer(): Promise<void> {
+    this.#write()
+    await this.rig.until('the threads are back', () => !this.search.isHeld)
   }
 }
 
-test('a save waits for a slow disk that still holds an ended search', LIMIT, async (t) => {
-  const { rig, answerAfter } = await endedSearch(t)
-  const save = countedSave(t, rig)
-  answerAfter(1)
+test('a save waits for a slow disk that still holds two ended searches', LIMIT, async (t) => {
+  const slow = new SlowVault(t)
+  const save = countedSave(t, slow.rig)
+  await slow.endSearch()
+  await slow.endSearch()
+  slow.answerAfter(1)
   const { started, ms } = save('new')
   assert.equal(started, 1, 'the note has lost its tags')
   assert.ok(ms > 900 && ms < 3_000, `${ms} ms`)
-  assert.equal(rig.search.isHeld, false)
+  assert.equal(slow.search.isHeld, false)
 })
 
-test('a dead disk that holds an ended search costs one save, and not for ever', LIMIT, async (t) => {
-  const { rig, answerAfter } = await endedSearch(t, 1_500)
-  const save = countedSave(t, rig)
+test('a dead disk that holds ended searches costs one save, and not for ever', LIMIT, async (t) => {
+  const slow = new SlowVault(t, 1_500)
+  const save = countedSave(t, slow.rig)
+  const isQuick = (): void => {
+    const { started, ms } = save('quick')
+    assert.equal(started, 0)
+    assert.ok(ms < 300, `${ms} ms`)
+  }
+  await slow.endSearch()
   const first = save('one')
   assert.equal(first.started, 0)
   assert.ok(first.ms > 500 && first.ms < 1_500, `${first.ms} ms`)
-  const second = save('two')
-  assert.equal(second.started, 0)
-  assert.ok(second.ms < 300, `${second.ms} ms`)
-  answerAfter(0)
-  while (rig.search.isHeld) await sleep(5)
-  assert.equal(save('three').started, 1)
+  isQuick()
+  await slow.endSearch()
+  isQuick()
+  slow.rig.open(makeVault({ 'a.md': 'old' }))
+  isQuick()
+  await slow.answer()
+  assert.equal(save('two').started, 1)
+})
+
+test('a save does not wait for ever for a search thread that dies', LIMIT, async (t) => {
+  const slow = new SlowVault(t, 1_500, 'process.exit()')
+  const save = countedSave(t, slow.rig)
+  await slow.endSearch()
+  slow.answerAfter(0.1)
+  assert.ok(save('one').ms < 1_500)
+  await slow.rig.until('its end is known', () => !slow.search.isHeld)
+  assert.equal(save('two').started, 1)
+})
+
+test('what is made new does not wait for the disk of an ended search', LIMIT, async (t) => {
+  const slow = new SlowVault(t)
+  await slow.endSearch()
+  const from = performance.now()
+  slow.rig.save('new.md', 'x', true)
+  const ms = performance.now() - from
+  assert.ok(ms < 1_000, `${ms} ms`)
+  await slow.answer()
+})
+
+test('a note that another program changes while a save waits is not overwritten', LIMIT, async (t) => {
+  const slow = new SlowVault(t)
+  const { core, info } = slow.rig
+  const abs = join(info.root, 'a.md')
+  const { mtimeMs: baseMtimeMs } = decodeNote(core.readNote('a.md', false))
+  await slow.endSearch()
+  spawn('/bin/sh', ['-c', 'sleep 0.3; echo theirs > "$0"', abs], { stdio: 'ignore' })
+  slow.answerAfter(1)
+  assert.throws(
+    () => core.writeNote({ rel: 'a.md', flags: 0, baseMtimeMs, create: false }, Buffer.from('ours')),
+    (e) => e instanceof VaultError && e.wire.kind === 'conflict'
+  )
+  assert.equal(readFileSync(abs, 'utf8'), 'theirs\n')
 })
 
 /* ── the lines of one search result ───────────────────────────────────────── */

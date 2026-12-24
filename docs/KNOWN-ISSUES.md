@@ -1039,6 +1039,9 @@ that leaves:
 - **Until the old thread ends, saves of other vaults lose Finder tags, extended attributes and
   access lists** (one line in the log says so). The attributes are copied by `cp`, and starting a
   program could hang on a file that is open on the dead disk.
+- **The same when an ended search is held by a read of more than 5 s.** A save waits for it that long,
+  and only then goes on without `cp`; every other command waits behind that save. A dead disk is waited
+  for once.
 - **A sidebar setting changed less than a second before the disk died** may be lost.
 - **A vault can show as `(missing)` although it is there**, when `/bin/sh` does not start or the disk
   needs more than 300 ms for an answer. The vault of the last session is still opened when it answers

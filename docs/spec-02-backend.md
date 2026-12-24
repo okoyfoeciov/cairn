@@ -156,7 +156,10 @@ programs until the old thread has ended. KNOWN-ISSUES X-19 has what a person not
 
 `search.ts` answers in steps: names at once, notes after a short pause for the next key, in batches,
 and a closing message with the order and the counts (CONTRACT §4). The four threads take notes from
-one shared counter, so none waits for another.
+one shared counter, so none waits for another. A thread whose search was ended can still wait for one
+slow answer of a disk. The next search does not wait for it, but a save does, for 5 s at most from the
+end of that search: no program may start meanwhile, and without `cp` the note loses its tags. The save
+sleeps, so no other command runs in between.
 
 **The pattern engine** (`regex*.ts`) is our own, for two reasons. JavaScript's can need exponential
 time for a pattern like `/(a*)*b/`, and nothing can stop it on the thread it runs on. And it does not

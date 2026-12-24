@@ -14,12 +14,12 @@ import type { ThreadSource } from './thread-source.ts'
 /** A thread looks every few ms whether it should stop. One that has not done so
  *  by then waits for a disk, and that can take for ever. */
 export const STOP_GRACE_MS = 500
-/** How long a disk that is alive may hold it after that sign. The next request does
- *  not wait for it, but a save does. */
+/** How long after that sign a save still waits for it. */
 export const HELD_MS = 5_000
 
-/** A thread that was left behind because it did not stop in time. */
-interface Held {
+/** A thread that was left behind because it did not stop in time. A slow or dead disk
+ *  holds it, and maybe a file that it has open. */
+export interface Held {
   worker: Worker
   signals: Int32Array
   /** From then on nobody waits for it. */
@@ -43,17 +43,8 @@ export class SearchThread {
     this.#heldMs = heldMs
   }
 
-  /** A slow or dead disk still holds a thread, and maybe a file that it has open. */
-  get isHeld(): boolean {
-    return [...this.#held].some(({ signals }) => Atomics.load(signals, LEFT) === 0)
-  }
-
-  /** Sleeps while a disk holds a thread, so nothing else runs meanwhile. The time
-   *  counts from when the thread was told to stop: a dead disk is waited for once. */
-  sleepWhileHeld(): void {
-    for (const { signals, until } of this.#held) {
-      Atomics.wait(signals, LEFT, 0, Math.max(until - performance.now(), 0))
-    }
+  get held(): Held[] {
+    return [...this.#held].filter(({ signals }) => Atomics.load(signals, LEFT) === 0)
   }
 
   /** Starts it early, for a request that may come. */
@@ -137,7 +128,7 @@ export class SearchThread {
   }
 
   /** It is ended when it says that it is done, and not before: a thread that was
-   *  ended says nothing any more, and `sleepWhileHeld` could not see it leave. */
+   *  ended says nothing any more, and a save could not see it leave. */
   #leaveBehind(held: Held): void {
     const { worker } = held
     this.#worker = undefined
