@@ -1049,9 +1049,12 @@ group** and a mandatory leading `[>\s]*`, so `> quoted` and a bare indent hang t
 
 CM6 forbids DOM writes from `update`, and a write that changes how a line **wraps** changes its
 height — the precise hazard E62 records. `requestMeasure({read, write})` runs both halves inside
-CM6's own measure cycle, and a write that changed something asks for one more measure, so the heights
-CM6 records are the heights after the write. A line that is not reset has its own indent taken off the
-measured number, or it would walk right on every update (`hanging-indent.test.mjs`).
+CM6's own measure cycle, and an indent that is another one than before asks for one more turn of it,
+so the heights CM6 records are the heights after the write. **It must know them before the cycle
+ends**, because that is where it scrolls to the caret: a height it learns later moves the note once
+more, and the caret out of sight. A line that was reset and gets its old indent back asks for nothing,
+or the cycle would never end. A line that is not reset has its own indent taken off the measured
+number, or it would walk right on every update (`hanging-indent.test.mjs`).
 
 **The writes go through CodeMirror's internal `observer.ignore`** (`quietly`). In the open, CodeMirror
 writes every list line's attributes again at the next key, the indents come off and go on again, and

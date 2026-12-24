@@ -7,8 +7,9 @@
  * looked like before: an indent that walks further at every key, or one that
  * stays from a text that is gone.  After every step here Obsidian's own loop
  * (take the indent off, then measure) runs over the same lines, and both have to
- * agree.  The two other things that a write behind CodeMirror's back can break
- * are looked at as well: the heights it holds, and the text being typed.
+ * agree.  The three other things that a write behind CodeMirror's back can break
+ * are looked at as well: the heights it holds, the text being typed, and the way
+ * back to a caret that is out of sight.
  *
  * Needs a display (offscreen, never shown), like every engine suite here.
  */
@@ -187,5 +188,46 @@ describe('the hanging indent after every kind of edit', { skip: SKIP, timeout: 1
 
   test('no edit made CodeMirror give up measuring', async () => {
     assert.deepEqual(await app.evaluate('window.__warned'), [])
+  })
+})
+
+/** Every line a list line, none as tall as its neighbours. */
+const LIST = 'A first line.\n\n' + Array.from({ length: 200 }, (_, i) =>
+  ['- ', '    - ', '1. ', '- [ ] '][i % 4] + `row ${i} ` + 'some words that go on '.repeat(9).slice(0, 40 + (i * 53) % 150)).join('\n') + '\n'
+
+describe('a key brings back a caret that was scrolled out of sight', { skip: SKIP, timeout: 120_000 }, () => {
+  /** @type {any} */ let app
+  before(async () => { app = await launch({ files: { 'a.md': LIST }, note: 'a.md' }) })
+  after(async () => { await app?.close() })
+
+  /** How far the caret is inside the pane, from its top and from its bottom. */
+  const caret = () => app.evaluate(`(() => {
+    const v = V(), c = v.coordsAtPos(v.state.selection.main.head), p = v.scrollDOM.getBoundingClientRect()
+    return c === null ? null : { top: Math.round(c.top - p.top), bottom: Math.round(p.bottom - c.bottom) }
+  })()`)
+  const settled = async () => { await sleep(150); await app.frames() }
+
+  test('from a wheel turned far down, with an arrow and with a letter', async () => {
+    const lost = []
+    for (const y of [330, 560]) for (const notches of [15, 24, 40]) for (const key of ['ArrowRight', 'x']) {
+      await app.click(700, y)
+      await app.key('y', 89, 'y')
+      await settled()
+      for (let i = 0; i < notches; i++) {
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 800, y: 400, deltaX: 0, deltaY: 120 })
+        await sleep(10)
+      }
+      await settled()
+      const away = await caret()
+      assert.ok(away === null || away.top < 0, 'fixture: the caret is still in sight')
+      if (key === 'x') await app.key('x', 88, 'x')
+      else await app.key(key, 39)
+      await settled()
+      const at = await caret()
+      if (at === null || at.top < 0 || at.bottom < 0) lost.push({ y, notches, key, at })
+      await app.evaluate('(V().scrollDOM.scrollTop = 0, 1)')
+      await settled()
+    }
+    assert.deepEqual(lost, [])
   })
 })

@@ -2354,6 +2354,14 @@ export function listPrefix(text: string): string | null {
   return m && m[0] ? m[0] : null
 }
 
+interface Indents {
+  /** The indent that each line should have. */
+  sizes: Map<HTMLElement, number>
+  /** Some line gets another one than it had.  Not the same as "there is something
+   *  to write": a line that was reset gets its old indent back. */
+  isNew: boolean
+}
+
 class HangingIndent {
   /** The width the lines were last measured at. */
   private width = 0
@@ -2372,24 +2380,28 @@ class HangingIndent {
   docViewUpdate(view: EditorView): void { this.schedule(view) }
 
   private schedule(view: EditorView): void {
-    view.requestMeasure<Map<HTMLElement, number> | null>({
+    view.requestMeasure<Indents | null>({
       key: this,
       read: (v) => this.measure(v),
-      write: (sizes, v) => {
-        if (sizes === null) { this.schedule(v); return }
-        const todo = [...sizes].filter(([el, k]) => indentOf(el) !== k)
-        if (todo.length === 0) return
-        quietly(v, () => { for (const [el, k] of todo) setIndent(el, k) })
-        // An indent can add a row to a line, and nobody tells CodeMirror now.
-        // In the next frame: this cycle gives up after a few turns.
+      write: (found, v) => {
+        if (found === null) { this.schedule(v); return }
+        const todo = [...found.sizes].filter(([el, k]) => indentOf(el) !== k)
+        if (todo.length > 0) quietly(v, () => { for (const [el, k] of todo) setIndent(el, k) })
+        if (!found.isNew) return
+        // An indent can add a row to a line, and nobody tells CodeMirror now.  It
+        // must know before it scrolls to the caret, which is at the end of this
+        // cycle: a height it learns later moves the note once more, and the caret
+        // out of sight.  And in the next frame, because a cycle gives up after a
+        // few turns.
+        this.schedule(v)
         queueMicrotask(() => v.requestMeasure())
       },
     })
   }
 
-  /** The indent each line should have, or `null` for "take them all off, let
-   *  CodeMirror look, and measure again". */
-  private measure(view: EditorView): Map<HTMLElement, number> | null {
+  /** `null` for "all indents are off now: let CodeMirror look, and measure
+   *  again". */
+  private measure(view: EditorView): Indents | null {
     const lines = view.contentDOM.children
     // A NEW WIDTH STARTS FROM BARE LINES.  The lines off screen have estimated
     // heights, and CodeMirror brings those up to date only when it meets a
@@ -2402,8 +2414,13 @@ class HangingIndent {
       quietly(view, () => { for (const el of lines) if (el instanceof HTMLElement && indentOf(el) !== 0) setIndent(el, 0) })
       return null
     }
-    const out = new Map<HTMLElement, number>()
-    const again: { el: HTMLElement; prefix: string; end: number }[] = []
+    const sizes = new Map<HTMLElement, number>()
+    let isNew = false
+    const found = (el: HTMLElement, had: number, k: number): void => {
+      sizes.set(el, k)
+      if (k !== had) isNew = true
+    }
+    const again: { el: HTMLElement; had: number; prefix: string; end: number }[] = []
     const idx = view.state.field(blockIndex, false)
     for (const block of view.viewportLineBlocks) {
       const line = view.state.doc.lineAt(block.from)
@@ -2416,19 +2433,20 @@ class HangingIndent {
       const el = lineElementAt(view, line.from)
       if (el === null) continue
       const end = line.from + prefix.length
+      const had = indentOf(el)
       const k = offsetOf(view, el, prefix, end)
-      if (k === null) again.push({ el, prefix, end })
-      else out.set(el, k)
+      if (k === null) again.push({ el, had, prefix, end })
+      else found(el, had, k)
     }
     if (again.length > 0) {
       quietly(view, () => { for (const { el } of again) setIndent(el, 0) })
-      for (const { el, prefix, end } of again) out.set(el, offsetOf(view, el, prefix, end) ?? 0)
+      for (const { el, had, prefix, end } of again) found(el, had, offsetOf(view, el, prefix, end) ?? 0)
     }
     // CodeMirror reuses line elements, and a line can lose its prefix.
     for (const el of lines) {
-      if (el instanceof HTMLElement && !out.has(el) && indentOf(el) !== 0) out.set(el, 0)
+      if (el instanceof HTMLElement && !sizes.has(el) && indentOf(el) !== 0) found(el, indentOf(el), 0)
     }
-    return out
+    return { sizes, isNew }
   }
 }
 
