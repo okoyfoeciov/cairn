@@ -29,6 +29,7 @@
 import { bookmarkOf } from './bookmarks'
 import {
   cancelOpen as cancelNoteOpen,
+  currentNoteState,
   currentPath,
   findDocText,
   flushNow as editorFlush,
@@ -37,11 +38,12 @@ import {
   markDetached,
   openNote,
   rememberCursor,
+  returnFromDetached,
   showAgain,
   showEmpty,
 } from './editor'
 import type { FindPanel } from './find'
-import { isBookPath, isNotePath, isUnderPath, rebasePath } from './inline-edit'
+import { isBookPath, isNotePath, isUnderPath, kindOf, rebasePath } from './inline-edit'
 import type { MemoirView } from './memoir'
 import type { PreviewView } from './preview'
 import type { ReaderView } from './reader'
@@ -56,6 +58,8 @@ export interface NoteTabDeps {
   tree(): TreeController
   tabs(): TabStrip
   find(): FindPanel | null
+  /** The journal has come in front of the note tab, or has left it. */
+  journalMoved(): void
 }
 
 /** What `boot()` mounts beside `#ed`, and the pane they all sit in. */
@@ -84,6 +88,8 @@ export interface NoteTab {
   adoptReaderPath(oldPath: string, newPath: string): void
   closeDeleted(path: string): void
   vanished(path: string): void
+  /** After every new tree: is the open note's file in it? */
+  checkNote(): void
 
   /** The page, for the flows of `main.ts` that must not lose its text: a quit, a
    *  reload, a crash, a change from outside. */
@@ -99,7 +105,7 @@ export interface NoteTab {
   seedLastNote(path: string | null | undefined): void
 }
 
-export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
+export function createNoteTab({ tree, tabs, find, journalMoved }: NoteTabDeps): NoteTab {
   /** The pane and the three surfaces beside `#ed`.  Null until boot has mounted
    *  them, and in a test that boots without a pane. */
   let pane: HTMLElement | null = null
@@ -132,18 +138,22 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     return reader?.path() ?? preview?.path() ?? currentPath()
   }
 
+  const journalInFront = (): boolean => memoir?.visible() === true
+
   /** Every `lastNote` goes through here, so the page knows what it last told the
    *  core (`save_ui_state` makes it the core's open note). */
   function patchLastNote(path: string | null): void {
     lastNoteSent = path
-    patchUi({ lastNote: path })
+    if (journalInFront()) reassertOpenDocument()
+    else patchUi({ lastNote: path })
   }
 
   /** The note tab now holds `path`: its label, the tree's active row and
-   *  `lastNote`, always all three.  Which tab is lit is the caller's. */
+   *  `lastNote`, always all three.  Which tab is lit is the caller's.  A note can
+   *  arrive after the user has gone on to the journal, which marks no row. */
   function nameNoteTab(path: string | null): void {
     tabs().setNote(path)
-    tree().setActivePath(path)
+    tree().setActivePath(journalInFront() ? null : path)
     patchLastNote(path)
   }
 
@@ -151,11 +161,15 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
    *  read already sent cannot be called back.  An open the page then abandons
    *  (a newer surface won, or a later step failed) re-sends the page's own
    *  `lastNote` at once, so the note left in the editor keeps its §1.4
-   *  external changes.  Never across a vault switch: the callers check. */
+   *  external changes.  Never across a vault switch: the callers check.
+   *
+   *  The core has ONE open note, and what it was told last wins.  With the journal
+   *  in front that has to be the journal, or it hears of no outside change. */
   function reassertOpenDocument(): void {
     if (lastNoteSent === undefined) return
     patchUi({ lastNote: lastNoteSent })
     void flushUi()
+    if (journalInFront()) memoir?.reclaim()
   }
 
   function holds(path: string): boolean {
@@ -206,6 +220,21 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
       preview?.lost()
       patchLastNote(null)
     } else if (path === currentPath()) markDetached()
+  }
+
+  /**
+   * §7.3 case 5, in both directions, whatever is in front: with the journal there
+   * the tree has no active row to miss.  Some programs save by deleting the file
+   * first, so a file that is gone in one tree can be back in the next.
+   */
+  function checkNote(): void {
+    const path = currentPath()
+    const blob = tree().blob()
+    if (path === null || !blob || isLost()) return
+    const detached = currentNoteState() === 'detached'
+    if (blob.hasFile(path) !== detached) return
+    if (detached) void returnFromDetached().catch((e: unknown) => reportError(e, 'note-back'))
+    else markDetached()
   }
 
   function hideFind(): void {
@@ -262,17 +291,24 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     reader?.cancelOpen()
     preview?.cancelOpen()
     hideFind()
-    if (memoir?.visible()) await closeMemoir()
+    const fromJournal = journalInFront()
+    if (fromJournal) await closeMemoir()
     if (!here()) return false
     // A book is only stepped aside AFTER the note read succeeds, so a failed
     // open leaves the reader exactly where it was.
     const r = await openNote(path)
     if (!r.ok) {
       reportError(r.err, 'open-note')
+      if (!here()) return false
+      // The note that is still in the editor was asked for, and its file is gone.
+      if (path === currentPath() && kindOf(r.err) === 'notFound') markDetached()
+      // The journal has stepped aside, so that note is what the pane shows.
+      if (fromJournal && currentPath() !== null && !journalInFront()) tabs().setActive('note')
       // F54: the tree already moved its active row to the clicked note —
       // put it back on the note that is actually open, or a later
       // disappearance of the clicked row detaches a healthy note.
-      tree().setActivePath(noteTabPath())
+      tree().setActivePath(journalInFront() ? null : noteTabPath())
+      reassertOpenDocument()
       return false
     }
     // Step aside a reader that holds a book: this note has been applied and has
@@ -461,7 +497,11 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     pane.classList.add('is-memoir')
     tabs().setActive('memoir')
     tree().setActivePath(null)
+    // A `lastNote` that still waits for its second would take the core's open note
+    // away from the journal again.
+    void flushUi()
     memoir.show()
+    journalMoved()
     return true
   }
 
@@ -482,6 +522,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     }
     memoir.hide()
     pane.classList.remove('is-memoir')
+    journalMoved()
     showAgain()
     return true
   }
@@ -551,6 +592,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
       // next one.
       memoir.reset()
       pane?.classList.remove('is-memoir')
+      journalMoved()
     }
     // The reader has no unsaved text, only a position.  It is queued under the
     // OUTGOING vault, before the parsed book goes.
@@ -579,6 +621,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     adoptReaderPath,
     closeDeleted,
     vanished,
+    checkNote,
     memoir: () => memoir,
     flushProgress,
     cancelOpens,

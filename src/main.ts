@@ -50,6 +50,7 @@ import {
   findReveal,
   findSelectionText,
   focusEditor,
+  forgetCursor,
   isDirty,
   keepMine,
   lastNoteError,
@@ -131,7 +132,7 @@ import {
 } from './session'
 import { configurePersist, discardPendingUi, flushUi, patchUi } from './state'
 import { createTabStrip, type TabStrip } from './tabstrip'
-import { mountMemoir } from './memoir'
+import { mountMemoir, type MemoirSaveError, type MemoirSaveState } from './memoir'
 import { createEntryFlows } from './entry-flows'
 import { createNoteTab } from './note-tab'
 import { mountReader } from './reader'
@@ -140,7 +141,7 @@ import { mountExplain } from './explain'
 import { createTree, MEMOIR_PATH, type TreeController } from './tree'
 import { registerLinkHost } from './livepreview'
 import { registerTotpHost } from './totp'
-import { registerSecretsHost } from './secrets'
+import { hasUnsentCredential, registerSecretsHost } from './secrets'
 import { createVaultBar, type VaultBar } from './vaultbar'
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -157,19 +158,28 @@ let tabs: TabStrip
 let bar: VaultBar
 let chromeHandle: ChromeHandle
 /** Which document is open, and every way to another one. */
-const noteTab = createNoteTab({ tree: () => tree, tabs: () => tabs, find: () => find })
+const noteTab = createNoteTab({ tree: () => tree, tabs: () => tabs, find: () => find, journalMoved: () => drawNoteBar() })
 const { hideFind, nameNoteTab, noteTabPath, openMemoir, openNoteAt, switchTab, toggleFind } = noteTab
 /** What a user can do to one entry of the vault. */
 const { rowMenu, newNoteIn, renameFlow, moveFlow, deleteTargets, deleteSubject, confirmDeleteSecret, saveAsPrompt } =
   createEntryFlows({ tree: () => tree, noteTab, refreshTree })
 
-/** What the bar over the pane says of the open note (§7.2, §7.3 cases 5 and 7). */
-const noteBar: { state: NoteState; problem: VaultErrorLike | null } = { state: 'live', problem: null }
+/** What the note and the journal last said of their saves (§7.2, §7.3 cases 5 and 7). */
+const saves: {
+  note: NoteState
+  problem: VaultErrorLike | null
+  journal: MemoirSaveState
+  journalErr: MemoirSaveError | undefined
+} = { note: 'live', problem: null, journal: 'ok', journalErr: undefined }
 
+/** One bar, for the one that is in front.  A lost vault has its own (§7.3 case 8). */
 function drawNoteBar(): void {
-  const { state, problem } = noteBar
-  if (state === 'conflict' || state === 'detached') chromeHandle.noteState(state)
-  else if (state === 'live' && problem !== null) chromeHandle.noteState('unsaved', problem)
+  const { note, problem, journal, journalErr } = saves
+  if (noteTab.memoir()?.visible()) {
+    if (journal === 'ok' || journalErr?.kind === 'vaultLost') chromeHandle.noteState(null)
+    else chromeHandle.noteState(journal === 'failed' ? 'journal-unsaved' : `journal-${journal}`, journalErr)
+  } else if (note === 'conflict' || note === 'detached') chromeHandle.noteState(note)
+  else if (note === 'live' && problem !== null) chromeHandle.noteState('unsaved', problem)
   else chromeHandle.noteState(null)
 }
 
@@ -192,6 +202,7 @@ async function drawTree(): Promise<boolean> {
     // The next vault may have a row of the same name as a secret note of the last.
     if (ofOpenVault && isSwitching()) tree.setSecrets([])
     tree.applySnapshot(snapshot)
+    noteTab.checkNote()
     if (ofOpenVault) switchEnded()
     return true
   } catch (err) {
@@ -283,7 +294,11 @@ async function releaseVault(reason: string): Promise<void> {
   // The journal has its own buffer and may refuse for its own reason, so this can
   // abort too.  It queues the position in an open book under the OUTGOING vault's
   // key, so it runs before `flushUi` below.
-  await noteTab.releaseSurfaces()
+  const journalStays = (err: unknown): never => {
+    void openMemoir() // its bar says why
+    throw err
+  }
+  await noteTab.releaseSurfaces().catch(journalStays)
   // 2. Persist state.json for the OUTGOING vault, then stop accepting patches
   //    for it — anything steps 3-5 produce belongs to a vault that is closing
   //    and would be filed under the incoming vault's key.  The tree debounces
@@ -298,7 +313,11 @@ async function releaseVault(reason: string): Promise<void> {
   }
   // The same for a click: a book, a file or the journal opened since they were
   // let go above.  Nothing is awaited from here on, so no other can follow.
-  noteTab.dropSurfaces()
+  try {
+    noteTab.dropSurfaces()
+  } catch (err) {
+    journalStays(err)
+  }
   // 3. `view.setState(EditorState.create({doc:'',extensions}))`, NOT
   //    `view.destroy()`: there is exactly ONE EditorView for the process
   //    lifetime (M70), and `showEmpty()` is that call.
@@ -335,6 +354,8 @@ async function releaseVault(reason: string): Promise<void> {
 
 /** §0.64 E117: what a crashed page left unsaved, until this page puts it back. */
 let heldDrafts: HeldDraft[] = []
+/** What it could not put back, while the dialog with it waits for an answer. */
+let stuckDrafts: HeldDraft[] = []
 
 const sendDraft = (kind: DraftKind) => (d: DraftBody | null): void =>
   emitDraft(kind, d === null ? null : { ...d, root: lostRoot() ?? vaultRoot() })
@@ -356,7 +377,12 @@ function recoverDrafts(root: string): { any: boolean; note: boolean } {
       if (d.kind === 'note') note = true
     }
   }
-  if (stuck.length > 0) void offerStuckText(stuck).catch((e: unknown) => reportError(e, 'recover-draft'))
+  if (stuck.length > 0) {
+    stuckDrafts.push(...stuck)
+    void offerStuckText(stuck)
+      .then(() => { stuckDrafts = stuckDrafts.filter((d) => !stuck.includes(d)) })
+      .catch((e: unknown) => reportError(e, 'recover-draft'))
+  }
   return { any, note }
 }
 
@@ -396,6 +422,16 @@ async function copied(text: string): Promise<boolean> {
     reportError(err, 'recover-draft')
     return false
   }
+}
+
+/** F66: the vault is back, and its note is still in the editor, read-only.  Without
+ *  this the Re-open left it so for good. */
+async function resumeNote(): Promise<void> {
+  // The core that opened the vault does not know this note, and would not tell of
+  // changes to it.  Sent at once, so it arrives before the read.
+  nameNoteTab(currentPath())
+  void flushUi()
+  await resumeAfterVaultRestored()
 }
 
 async function applyVaultInfo(info: VaultInfo): Promise<void> {
@@ -457,23 +493,27 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   switchEnded()
   if (switched) tree.setScrollTop(info.scrollTop)
 
-  // A recovered note IS the open one; `lastNote` may name an older one.
-  const opening = !recovered && info.lastNote !== null && !noteTab.holds(info.lastNote)
-    ? openNoteAt(info.lastNote)
-    : null
+  // A recovered note IS the open one; `lastNote` may name an older one.  And so is
+  // the note of a vault that was lost: opening another would refuse over its text.
+  // The new tree may have shown that its file is gone; then it stays as it is.
+  const state = currentNoteState()
+  const held = currentPath() !== null &&
+    (state === 'vault-lost' ? recovered || cameBack || !switched : cameBack && state === 'detached')
+  const first = held
+    ? resumeNote()
+    : !recovered && info.lastNote !== null && !noteTab.holds(info.lastNote) ? openNoteAt(info.lastNote) : null
   // The core answers one call at a time, and the marks open every note once, so
-  // they are asked for BEHIND the last note.  Nothing waits for them, and they
+  // they are asked for BEHIND the first note.  Nothing waits for them, and they
   // wait for nothing: a note that cannot be read must not cost the marks.
   if (drawn) void markSecrets()
-  if (opening !== null) {
-    await opening
+  if (first !== null) {
+    await first
     if (replaced()) return
-  } else if ((recovered || cameBack || !switched) && currentNoteState() === 'vault-lost') {
-    // F66: the vault is back on the same root and the note is still marked
-    // vault-lost — return it to live (the base-mtime guard still detects a
-    // note changed while the vault was away). Without this the Re-open left
-    // the note read-only with autosave off.
-    resumeAfterVaultRestored()
+  }
+  if (cameBack) {
+    const memoir = noteTab.memoir()
+    if (memoir?.unsaved()) void memoir.retry()
+    else if (memoir?.visible()) memoir.reclaim()
   }
 
   // §0.12 E14 — SORTING IS PINNED TO FILE NAME A-Z.  There is no sort menu, so a
@@ -539,9 +579,9 @@ async function flushAndClose(): Promise<void> {
   // §7.6).  The core closes as soon as it sees `confirm_close(true)`, so every
   // write must be on disk before that call — not merely started.
   //
-  // §0.64 E117: text still waiting for its vault is in no buffer the flushes
-  // below can see.
-  if (heldDrafts.length > 0) {
+  // §0.64 E117: text that still waits for its vault, or for an answer to its
+  // dialog, is in no buffer the flushes below can see.
+  if (heldDrafts.length > 0 || stuckDrafts.length > 0) {
     await confirmClose(false, 'conflict')
     await askToQuit(
       'Your unsaved text is not back yet.',
@@ -550,8 +590,17 @@ async function flushAndClose(): Promise<void> {
     )
     return
   }
-  const r = await editorFlushAndClose()
-  if (r.ok) {
+  // Again when text was typed while the last of these saves ran.
+  for (let round = 1; ; round++) {
+    const r = await editorFlushAndClose()
+    // A REJECTING FLUSH CANCELS THE CLOSE.  The watchdog exists for a hung disk,
+    // not for a refused write, so `confirm_close(false, kind)` DISARMS it and the
+    // window stays open behind the modal.
+    if (!r.ok) {
+      await confirmClose(false, r.kind)
+      await refuseQuitForNote(r.kind)
+      return
+    }
     // F57: the tree's own 1 s debounce would otherwise die with the renderer.
     tree.flushPersist()
     // F26: the journal page holds its own buffer outside the editor, on its
@@ -561,31 +610,46 @@ async function flushAndClose(): Promise<void> {
     const m = await flushMemoirForClose()
     if (!m.ok) {
       await confirmClose(false, m.kind)
-      const quitting = await askToQuit(
-        'This journal entry could not be saved.',
-        'The write was refused (' + m.kind + '). Your entry is still on the Memoir page.',
-      )
-      if (!quitting) void openMemoir()
+      await refuseQuitForJournal(m.kind)
       return
     }
     // The reader has no buffer to refuse, only a position; queue it before the
     // one `flushUi` that the quit path waits on.
     noteTab.flushProgress()
     await flushUi()
-    await confirmClose(true)
+    const journal = noteTab.memoir()?.unsaved() === true
+    if (!isDirty() && !journal) break
+    if (round === 3) {
+      await confirmClose(false, 'conflict')
+      await (isDirty() ? refuseQuitForNote('conflict') : refuseQuitForJournal('conflict'))
+      return
+    }
+  }
+  // Last, because everything else is saved then, whatever becomes of this window.
+  if (hasUnsentCredential()) {
+    await confirmClose(false, 'conflict')
+    await askToQuit('A credential is not saved.', 'It is still in the form. Quitting now discards it.')
     return
   }
-  // A REJECTING FLUSH CANCELS THE CLOSE.  The watchdog exists for a hung disk,
-  // not for a refused write, so `confirm_close(false, kind)` DISARMS it and the
-  // window stays open behind the modal.
-  await confirmClose(false, r.kind)
+  await confirmClose(true)
+}
+
+async function refuseQuitForNote(kind: string): Promise<void> {
   const quitting = await askToQuit(
     'This note could not be saved.',
-    'The write was refused (' + r.kind + '). Your changes are still in the editor.',
+    'The write was refused (' + kind + '). Your changes are still in the editor.',
   )
   // A prompt that was refused because another dialog is up leaves that dialog
   // open: pulling focus to the editor would steal it from there.
   if (!quitting && !modalIsOpen()) focusEditor()
+}
+
+async function refuseQuitForJournal(kind: string): Promise<void> {
+  const quitting = await askToQuit(
+    'This journal entry could not be saved.',
+    'The write was refused (' + kind + '). Your entry is still on the Memoir page.',
+  )
+  if (!quitting) void openMemoir()
 }
 
 /** F26: flush the journal for the quit handshake. A resolved flush is not
@@ -669,7 +733,7 @@ function boot(): void {
       // Memoir page before `openNote` runs, so the editor only ever holds
       // real notes and every path below resolves a tree row.
       nameNoteTab(path)
-      tabs.setActive('note')
+      if (!noteTab.memoir()?.visible()) tabs.setActive('note')
     },
     onDirtyChanged: (dirty) => tabs.setDirty(dirty),
     // F66: the conflict/detached states draw the note bar (their Keep mine /
@@ -677,11 +741,11 @@ function boot(): void {
     // state removes it. `vault-lost` keeps its sidebar bar.
     onNoteStateChanged: (stateName, err) => {
       if (err && stateName !== 'live') reportError(err, 'note-' + stateName)
-      noteBar.state = stateName
+      saves.note = stateName
       drawNoteBar()
     },
     onSaveProblem: (err) => {
-      noteBar.problem = err
+      saves.problem = err
       drawNoteBar()
     },
     onFlushError: (reason, err) => reportError(err, 'flush-' + reason),
@@ -700,6 +764,11 @@ function boot(): void {
       transport: { readNote, writeNote, createNote },
       onDirtyChanged: (dirty) => tabs.setDirty(dirty),
       onDraft: sendDraft('memoir'),
+      onSaveState: (state, err) => {
+        saves.journal = state
+        saves.journalErr = err
+        drawNoteBar()
+      },
       onFirstCreate: () => {
         void refreshTree()
       },
@@ -836,7 +905,19 @@ function boot(): void {
     keepMine: () => keepMine().catch((e: unknown) => reportError(e, 'keep-mine')),
     reloadFromDisk: () => reloadFromDisk().catch((e: unknown) => reportError(e, 'reload-note')),
     saveAsPrompt,
-    discardNote: () => { hideFind(); showEmpty() },
+    discardNote: () => {
+      const path = currentPath()
+      if (path !== null) forgetCursor(path)
+      hideFind()
+      showEmpty()
+    },
+    journal: {
+      keepMine: async () => noteTab.memoir()?.keepMine(),
+      reloadFromDisk: async () => noteTab.memoir()?.reloadFromDisk(),
+      retry: async () => noteTab.memoir()?.retry(),
+      saveAgain: async () => noteTab.memoir()?.saveAgain(),
+      discard: () => noteTab.memoir()?.discard(),
+    },
     onVaultLost: (path) => {
       // §7.3 case 8, the half that is not chrome's: stop autosave and mark the
       // buffer read-only.  The tree freezes through `isFrozen` above.
