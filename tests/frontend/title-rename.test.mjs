@@ -334,6 +334,26 @@ test('the title closes: the caret goes into the note, but never away from anothe
   doc.activeElement = doc.body
 })
 
+test('Tab does what Enter does, and does not go on to the first property', async () => {
+  const view = globalThis.window.__CM_VIEW__
+  for (const name of ['a', 'b']) {
+    const ipc = makeIpc({ 'a.md': 'x' })
+    ED.showEmpty()
+    await open(ipc, 'a.md')
+    const { el, input } = clickTitle()
+    input.value = name
+    view.hasFocus = false
+    const press = (mods) => {
+      let kept = false
+      input.dispatch('keydown', { key: 'Tab', ...mods, preventDefault() { kept = true } })
+      return kept
+    }
+    assert.deepEqual([press({ shiftKey: true }), press({ ctrlKey: true }), press({ isComposing: true }), press({})], [false, false, false, true])
+    await settle()
+    assert.deepEqual([isOpen(el), ipc.files[name + '.md'], view.hasFocus], [false, 'x', true], name)
+  }
+})
+
 test('a name given before a vault switch renames nothing in the next vault', async (t) => {
   t.after(() => ED.vaultReleased())
   const ipc = makeIpc({ 'a.md': 'x' })

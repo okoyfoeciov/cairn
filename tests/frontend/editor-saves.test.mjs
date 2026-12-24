@@ -585,7 +585,10 @@ test('Backspace stops below the properties, and only there', async () => {
   const head = '---\ntitle: One\n---\n'
   for (const [text, caret, left] of [
     [head, head.length, head],
-    [head + '\nabc', head.length, head + '\nabc'],
+    [head + 'abc', head.length, head + 'abc'],
+    [head + ' \nabc', head.length, head + ' \nabc'],
+    [head + '\nabc', head.length, head + 'abc'],
+    [head + '\n', head.length, head],
     [head + 'abc', head.length + 1, head + 'bc'],
     [head + '\nabc', head.length + 1, head + 'abc'],
     ['---\n- no properties\n---\nabc', 24, '---\n- no properties\n---abc'],

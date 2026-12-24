@@ -799,12 +799,15 @@ export async function pastePicture(url: string): Promise<void> {
 }
 
 /**
- * The line end behind the properties stays.  Without it there is no line below them
- * to type in, and what is typed next goes into the hidden last line of the block.
+ * The line end behind the properties stays when it is the last one, or when text
+ * would come up to the closing `---`.  What is typed next would go into the hidden
+ * last line of the block.  An empty line with more below it goes like any other.
  */
 const keepLineAfterProperties: Command = ({ state }) => {
   const { empty, head } = state.selection.main
-  if (!empty || head === 0 || state.doc.lineAt(head).from !== head) return false
+  if (!empty || head === 0) return false
+  const line = state.doc.lineAt(head)
+  if (line.from !== head || (line.length === 0 && head < state.doc.length)) return false
   const { end, entries } = modelOf(state.doc)
   return entries !== null && head === end + 1
 }
@@ -2382,7 +2385,10 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   input.addEventListener('keydown', (e) => {
     // F79: the Return or Escape that ends an IME composition belongs to the IME.
     if (e.isComposing || e.keyCode === 229) return
-    if (e.key === 'Enter') { e.preventDefault(); void commit() }
+    // Tab as Enter: by itself it goes on to the first property, and the next words
+    // would rename that.
+    const tab = e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey
+    if (e.key === 'Enter' || tab) { e.preventDefault(); void commit() }
     else if (e.key === 'Escape') { e.preventDefault(); close() }
   })
   input.addEventListener('blur', () => { void commit() })
