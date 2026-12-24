@@ -77,13 +77,13 @@ Comments in the code cite some of these tests by a short id:
 
 | Gap | What is not proved | Why not | What covers it instead |
 |---|---|---|---|
-| G-a: the macOS trash | A note in `~/.Trash`, byte for byte, through Electron's `shell.trashItem` | It would write into the user's own Trash | `client.test.ts` `on macOS the main process moves the entry to the trash`, with a stand-in for the trash. On Linux the real trash is tested, and `trash-refused` tests a refusal of the real one on both systems |
+| G-a: the macOS trash | A note in `~/.Trash`, byte for byte, through Electron's `shell.trashItem` | It writes into the account's own Trash, so `mac-app` does it on GitHub's Mac only | `client.test.ts` `on macOS the main process moves the entry to the trash`, with a stand-in for the trash. On Linux the real trash is tested, and `trash-refused` tests a refusal of the real one on both systems |
 | G-d: Dropbox and OneDrive | Case 9 with those clients | Never measured, and not claimed | How a save works: the temporary file is hidden, in the same folder, and swept |
 | G-e: system calls | That no call ever opens a file outside the vault, seen from the kernel | No test runs under `strace` | The tests of cases 12 and 13 compare the files outside the vault before and after |
 | G-g: the packaged app on macOS | `shipped-binary` | Its checks know the layout of the Linux package only | The same sweep and watcher tests at the core |
 | G-h: a PARENT folder swapped for a link after the walk | That a read or a save then refuses | `O_NOFOLLOW` covers the last part of a path only (KNOWN-ISSUES X-16) | The walk never lets a link in, and the watcher reads the tree again a moment later |
 | G-i: Syncthing | Case 9 with this core | `syncthing` is not installed on the development machine, so the five tests skip (KNOWN-ISSUES X-23) | Case 7 with another process as the other side; the hidden temporary file; the sweep |
-| G-j: macOS | What `release.yml` does not run on its Mac: an accepted trash, a Finder tag in the signed app, a disk other than APFS | Those need the app on a real desktop, or another disk (KNOWN-ISSUES X-18) | The core's tests and `trash-refused` run on that Mac, on a disk that ignores case |
+| G-j: macOS | A disk other than APFS, and a mount that died | GitHub's Mac has neither (KNOWN-ISSUES X-18) | The core's tests, `trash-refused` and `mac-app` (the signed app) run on that Mac, on a disk that ignores case |
 
 A network vault (NFS, SMB) sends no watcher events. The watcher still starts, so no bar is drawn, and
 such a vault picks up outside changes at its next open; on macOS a look at its folders finds most of

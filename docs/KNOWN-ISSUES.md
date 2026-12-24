@@ -995,17 +995,19 @@ These are their edges, recorded so nobody mistakes them for regressions or for c
 ### X-18 · The core on macOS: what nobody has tried, and what is weaker there 🟡
 
 **Opened 2026-12-23.** `release.yml` runs the core's tests on GitHub's Mac (macOS 15, APFS) with Node 24,
-then the engine suites and `trash-refused`. Nothing is published before they pass. With Electron's own
-node the core's tests passed there too, but by hand (X-29). Never run on a Mac:
+then the engine suites that need no window and `trash-refused`, and then `mac-app` with the signed app:
+the real Trash and the Finder's Put Back, tags, changes by other programs, a deleted folder, and a word
+typed just before Cmd+Q. Nothing is published before they pass. With Electron's own node the core's
+tests passed there too, but by hand (X-29). Never run on a Mac:
 
-- a trash that is ACCEPTED, through Electron's `shell.trashItem` (CONTRACT §7.3.1). The tests have a
-  stand-in for it, and only the refusal is the real one;
-- a note with a Finder tag or an access list, in the signed app. An extended attribute is tested;
 - `/bin/df` on a dead mount (`disk-probe.ts`), and a disk that is not APFS. HFS+ and exFAT were only
   played on Linux.
 
 Known to be weaker there, by construction:
 
+- **a save drops an access list that was given to the note itself** (`chmod +a`). The list that a note
+  has from its folder stays, and so do its tags. Node cannot read such a list, and `cp` without `-p`
+  does not copy it; `ls -le` into `chmod -E` would. `mac-app` has it as a `todo`;
 - **a change that no event told is found by a look** (CONTRACT §0.22.7), up to two seconds later, and
   in a vault of several hundred folders up to three. If it is only another text in a note that is not
   open, it is found when the window gets the focus. On exFAT a folder's time may not move when
@@ -1022,8 +1024,7 @@ Known to be weaker there, by construction:
 - **one file that never answers on a disk that does** holds the core for good. On Linux the core is
   given up after 15 s (X-19); macOS does not tell how long a thread has waited.
 
-*Closed by:* one save of a note with a Finder tag, one accepted trash, and one permanent delete of a
-folder, in the signed app on a Mac.
+*Closed by:* a save that keeps such an access list, and a run on a disk that is not APFS.
 
 ### X-19 · A disk that stops answering 🟡
 

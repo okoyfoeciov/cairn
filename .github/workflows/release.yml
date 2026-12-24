@@ -95,6 +95,13 @@ jobs:
       - name: Ad-hoc sign the .app and build the signed .dmg
         run: bash tools/sign-macos.sh out/darwin-arm64
 
+      # The variable is set here and nowhere else: the suite uses the real Trash
+      # and the real desktop of the account.
+      - name: The signed app on macOS, as its owner uses it
+        env:
+          CAIRN_REAL_TRASH: '1'
+        run: node --test electron-shell/mac-app.test.mjs
+
       - uses: actions/upload-artifact@v4
         with:
           name: dmg

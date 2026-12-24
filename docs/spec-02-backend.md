@@ -217,6 +217,6 @@ Struck: the messages are `FileGroup` and `SearchMsg` (CONTRACT §1.5).
 - `seams` objects let a test step in at one moment, for example between the write and the rename. They
   are empty in the app. Prefer one to a sleep.
 - A test that needs the trash sets `XDG_DATA_HOME` to a temp folder first.
-- Say what macOS does as well. Nothing here has run there yet (KNOWN-ISSUES X-18).
+- Say what macOS does as well. What has not run there is in KNOWN-ISSUES X-18.
 - Measure search under Electron's node, not only under yours: plain node hides what an allocation
   costs there.
