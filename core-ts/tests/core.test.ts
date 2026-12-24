@@ -1108,6 +1108,84 @@ test('after a flood an open picture or book is not announced', (t) => {
   }
 })
 
+/* ── the page's version of a note ─────────────────────────────────────────── */
+
+/** What the page has of a note, and saves on top of. */
+function pageOf(rig: Rig, rel: string): { save: (text: string) => Promise<string> } {
+  let base = decodeNote(rig.core.readNote(rel, true)).mtimeMs
+  return {
+    save: (text) =>
+      kindOf(() => {
+        const args = { rel, flags: 0, baseMtimeMs: base, create: false }
+        base = rig.core.writeNote(args, Buffer.from(text)).mtimeMs
+      }),
+  }
+}
+
+test('a change within the millisecond that the page knows is not overwritten', async (t) => {
+  const changes: [string, number][] = [
+    ['# TOP\n', 0.000_7],
+    ['# top, longer\n', 0.000_2],
+  ]
+  for (const [text, at] of changes) {
+    const rig = new Rig(t)
+    const root = rig.open()
+    put(root, 'Top.md', '# top\n', OLD + 0.000_2)
+    const page = pageOf(rig, 'Top.md')
+    put(root, 'Top.md', text, OLD + at)
+    assert.equal(await page.save('mine\n'), 'conflict', text)
+    assert.equal(read(root, 'Top.md'), text)
+
+    /* "Keep mine": the other version is read for a copy, and then saved over. */
+    const { mtimeMs } = decodeNote(rig.core.readNote('Top.md', false))
+    const args = { rel: 'Top.md', flags: 0, baseMtimeMs: mtimeMs, create: false }
+    rig.core.writeNote(args, Buffer.from('mine\n'))
+    assert.equal(read(root, 'Top.md'), 'mine\n')
+  }
+})
+
+test('the same after a save: another program that saves right behind it is seen', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  const page = pageOf(rig, 'Top.md')
+  assert.equal(await page.save('mine\n'), 'done')
+  const { mtimeMs } = statSync(join(root, 'Top.md'))
+  put(root, 'Top.md', 'mine, formatted\n', Math.floor(mtimeMs) / 1_000 + 0.000_5)
+  assert.equal(await page.save('mine, too\n'), 'conflict')
+})
+
+test('nobody else has saved, so nothing is in conflict', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  const page = pageOf(rig, 'Top.md')
+  for (let i = 0; i < 30; i++) assert.equal(await page.save(`${i}\n`), 'done')
+
+  /* The same note under other names, with the time of the last save. */
+  const { mtimeMs } = decodeNote(rig.core.readNote('Top.md', false))
+  const saveAs = (rel: string, base: number): Promise<string> =>
+    kindOf(() => {
+      const args = { rel, flags: 0, baseMtimeMs: base, create: false }
+      rig.core.writeNote(args, Buffer.from('after\n'))
+    })
+  rig.core.renameEntry('Top.md', 'Renamed')
+  assert.equal(await saveAs('Renamed.md', mtimeMs), 'done')
+  const moved = decodeNote(rig.core.readNote('Renamed.md', false)).mtimeMs
+  rig.core.moveEntry('Renamed.md', 'Projects')
+  /* Another note takes the name that it had. */
+  put(root, 'Renamed.md', 'another\n', moved / 1_000 + 0.000_3)
+  rig.watcher.tell(flush())
+  assert.equal(await saveAs('Projects/Renamed.md', moved), 'done')
+  assert.equal(await saveAs('Renamed.md', moved), 'done', 'compared as before, by milliseconds')
+
+  /* A text kept from before a crash: this core has given nobody anything yet. */
+  const draft = decodeNote(rig.core.readNote('Projects/Plan.md', false)).mtimeMs
+  const next = new Rig(t)
+  next.open(root)
+  const args = { rel: 'Projects/Plan.md', flags: 0, baseMtimeMs: draft, create: false }
+  next.core.writeNote(args, Buffer.from('from the draft\n'))
+  assert.equal(read(root, 'Projects/Plan.md'), 'from the draft\n')
+})
+
 test('a save renews the time of its own note, without reading the vault', (t) => {
   const rig = new Rig(t)
   const root = rig.open(makeVault({}))

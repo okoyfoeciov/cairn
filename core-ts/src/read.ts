@@ -78,14 +78,13 @@ export function withRegular<R>(
 }
 
 /** A note as the page gets it, in the frame of CONTRACT §2. */
-export function readNote(abs: string, rel: string): { framed: Uint8Array; mtimeMs: number } {
+export function readNote(abs: string, rel: string): { framed: Uint8Array; st: BigIntStats } {
   return withRegular(abs, rel, (fd, st) => {
     const { text, flags } = normalise(readWhole(fd, st, rel, MAX_NOTE_BYTES))
     /* Refused, never decoded with replacement characters: the next autosave
      * would write those over the original bytes. */
     if (!isUtf8(text)) throw VaultError.notUtf8(rel)
-    const mtime = mtimeMs(st)
-    return { framed: encodeNote(mtime, flags, text), mtimeMs: mtime }
+    return { framed: encodeNote(mtimeMs(st), flags, text), st }
   })
 }
 

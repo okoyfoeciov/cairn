@@ -29,6 +29,7 @@ import { basename, dirname } from 'node:path'
 import type { WriteReceipt } from '../../src/ipc-types.ts'
 import { inFolder, isUnchanged } from './copy-file.ts'
 import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
+import { HandedOut } from './handed-out.ts'
 import { log } from './log.ts'
 import { MAX_NOTE_BYTES, denormalise } from './note-frame.ts'
 import type { WriteArgs } from './note-frame.ts'
@@ -91,14 +92,16 @@ export function writeNote(
   args: WriteArgs,
   body: Uint8Array,
   selfWrites: SelfWrites,
-  mayStartPrograms = true
+  mayStartPrograms = true,
+  handedOut = new HandedOut()
 ): WriteReceipt {
   const { rel } = args
   const existing = lstatOrUndefined(abs)
   if (existing?.isDirectory()) throw VaultError.notADirectory(rel)
   if (existing !== undefined && args.baseMtimeMs !== null) {
-    const disk = mtimeMs(existing)
-    if (disk !== args.baseMtimeMs) throw VaultError.conflict(rel, disk)
+    if (!handedOut.isStill(abs, args.baseMtimeMs, existing)) {
+      throw VaultError.conflict(rel, mtimeMs(existing))
+    }
   }
   if (!args.create && existing === undefined) throw VaultError.notFound(rel)
   if (args.create && existing !== undefined) throw VaultError.alreadyExists(rel)
@@ -122,6 +125,7 @@ export function writeNote(
   })
   /* The same fingerprint again: a burst of saves keeps it from expiring. */
   selfWrites.recordExisting(abs, st)
+  handedOut.record(abs, st)
   return { mtimeMs: mtimeMs(st), size: Number(st.size) }
 }
 

@@ -32,6 +32,7 @@ import {
   revealInOs,
 } from './entries.ts'
 import { errorText, VaultError } from './error.ts'
+import { HandedOut } from './handed-out.ts'
 import { log } from './log.ts'
 import type { WriteArgs } from './note-frame.ts'
 import {
@@ -83,6 +84,7 @@ export class Core {
   /** The note in the page's editor, with the time of the text that the page has or
    *  was told about. It stays there while a book or a preview is shown. */
   #inEditor: { rel: string; mtimeMs: number } | undefined
+  readonly #handedOut = new HandedOut()
   #epoch: number
 
   constructor(host: CoreHost, prefsPath: string | null, search = new Search(), epoch = 0) {
@@ -238,10 +240,11 @@ export class Core {
   readNote(path: string, claimOpen: boolean): Uint8Array {
     const { abs } = this.#resolveFile(path)
     if (!isMd(path)) throw VaultError.invalidPath(path, 'not a note')
-    const { framed, mtimeMs } = readNote(abs, path)
+    const { framed, st } = readNote(abs, path)
+    this.#handedOut.record(abs, st)
     if (claimOpen) {
       this.#openNote = path
-      this.#inEditor = { rel: path, mtimeMs }
+      this.#inEditor = { rel: path, mtimeMs: mtimeMs(st) }
     }
     return framed
   }
@@ -277,7 +280,14 @@ export class Core {
     if (!isMd(args.rel)) throw VaultError.invalidPath(args.rel, 'not a note')
 
     const mayStartPrograms = this.#host.mayStartPrograms() && !this.#search.isHeld
-    const receipt = writeNote(abs, args, body, this.#selfWrites, mayStartPrograms)
+    const receipt = writeNote(
+      abs,
+      args,
+      body,
+      this.#selfWrites,
+      mayStartPrograms,
+      this.#handedOut
+    )
     vault.invalidateSecret(args.rel)
     if (args.create || this.#inEditor?.rel === args.rel) {
       this.#inEditor = { rel: args.rel, mtimeMs: receipt.mtimeMs }
@@ -342,6 +352,7 @@ export class Core {
   deleteEntry(path: string, permanent: boolean): DeleteResult {
     const { abs } = this.#resolveEntry(path)
     deleteEntry(abs, path, permanent, this.#selfWrites, (p) => this.#host.trash(p))
+    this.#handedOut.clear()
     if (this.#openNote !== null && isAtOrUnder(this.#openNote, path)) this.#openNote = null
     return { epoch: this.#repairAndEmit() }
   }
@@ -442,6 +453,7 @@ export class Core {
       isAtOrUnder(rel, from) ? to + rel.slice(from.length) : rel
     if (this.#openNote !== null) this.#openNote = after(this.#openNote)
     if (this.#inEditor !== undefined) this.#inEditor.rel = after(this.#inEditor.rel)
+    this.#handedOut.clear()
     return { path: to, epoch: this.#repairAndEmit() }
   }
 
@@ -486,6 +498,7 @@ export class Core {
     this.#vault = undefined
     this.#openNote = null
     this.#inEditor = undefined
+    this.#handedOut.clear()
     this.#selfWrites = new SelfWrites()
     this.#search.cancelAll()
     this.#stopWatcher()

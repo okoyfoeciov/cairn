@@ -381,7 +381,7 @@ test('a note dated before 1970 can still be saved', (t) => {
   const { abs } = seed(tempDir(t), 'Old.md', 'old\n')
   /* A `Date`, because a negative number means "now" to `utimes`. */
   utimesSync(abs, new Date(-1500), new Date(-1500))
-  const base = readNote(abs, 'Old.md').mtimeMs
+  const base = mtimeMs(readNote(abs, 'Old.md').st)
   assert.equal(base, -1500)
   writeNote(abs, args('Old.md', base), bytes('new\n'), new SelfWrites())
   assert.equal(text(abs), 'new\n')
