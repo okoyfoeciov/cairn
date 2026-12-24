@@ -64,6 +64,8 @@ export interface CoreInit {
   trashPort: import('node:worker_threads').MessagePort
   /** What its search threads run. */
   searchThread: ThreadSource
+  /** How long one delete may wait for the system trash. */
+  trashLimitMs: number
 }
 
 /** 1 while a vault open is in progress. */

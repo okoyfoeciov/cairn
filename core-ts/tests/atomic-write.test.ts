@@ -20,7 +20,7 @@ import fs, {
 } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { Worker } from 'node:worker_threads'
@@ -255,6 +255,35 @@ test('the new text is on the disk before it takes the place of the old one', LIN
   })
   writeNote(abs, args('Misc.md', base), bytes('new\n'), new SelfWrites())
   assert.deepEqual(steps, ['flush new\n, note old\n', `flush ${dir}, note new\n`])
+})
+
+/* Everywhere, also on macOS, where the last step does not exist. */
+test('the text is flushed, and has its rights, before it takes the place of the note', (t) => {
+  const { abs, base } = seed(tempDir(t), 'Misc.md', 'old\n')
+  const steps: string[] = []
+  let temp = -1
+  const real = { ...fs }
+  const step =
+    <A extends unknown[], R>(name: string, run: (...args: A) => R) =>
+    (...stepArgs: A): R => {
+      const fd = stepArgs[0]
+      if (typeof fd !== 'number' || fd === temp) steps.push(name)
+      return run(...stepArgs)
+    }
+  patchBuiltin(t, fs, {
+    openSync: (path, flags, openMode) => {
+      const fd = real.openSync(path, flags, openMode)
+      if (parseTempPid(basename(String(path))) !== undefined) temp = fd
+      return fd
+    },
+    writeSync: step('write', real.writeSync as (...a: unknown[]) => number) as typeof fs.writeSync,
+    fdatasyncSync: step('flush', real.fdatasyncSync),
+    fchmodSync: step('rights', real.fchmodSync),
+    closeSync: step('close', real.closeSync),
+    renameSync: step('rename', real.renameSync),
+  })
+  writeNote(abs, args('Misc.md', base), bytes('new\n'), new SelfWrites())
+  assert.deepEqual(steps, ['write', 'flush', 'rights', 'close', 'rename'])
 })
 
 test('a disk that takes no bytes and gives no error refuses the save', (t) => {

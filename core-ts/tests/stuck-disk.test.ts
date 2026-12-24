@@ -528,7 +528,8 @@ describe('a dead disk', { concurrency: true, timeout: 30_000 }, () => {
   test('long work on a disk that answers is left alone', async () => {
     const nas = newDisk('nas')
     const local = newDisk('local')
-    const app = await App.start()
+    /* Also when it is one wait, as the flush of a big note is. */
+    const app = await App.start({}, { oneWaitMs: 1 })
     await app.client.openVault(nas.vault)
     app.log.length = 0
     nas.die('thread')

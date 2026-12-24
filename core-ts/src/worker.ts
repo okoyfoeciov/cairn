@@ -29,15 +29,13 @@ const post = (message: FromCore, transfer: ArrayBuffer[] = []): void => {
   port.postMessage(message, transfer)
 }
 
-/** How long one delete may wait for the system trash. */
-const TRASH_TIMEOUT_MS = 60_000
 let trashRequests = 0
 
 /** macOS: only the main process can reach the system trash. Sleeping here keeps
  *  the delete one uninterrupted command, like every other. */
 function trashInMain(abs: string): void {
   const request = ++trashRequests
-  const deadline = performance.now() + TRASH_TIMEOUT_MS
+  const deadline = performance.now() + init.trashLimitMs
   let seen = Atomics.load(shared, TRASH_SIGNAL)
   post({ trash: abs, request })
   for (;;) {

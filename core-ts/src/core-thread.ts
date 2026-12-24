@@ -61,6 +61,7 @@ export interface ThreadSetup {
   searchThread: ThreadSource
   onEvent: OnEvent
   trashItem: TrashItem
+  trashLimitMs: number
   /** It ended although nobody asked it to. Its calls are still there. */
   onStopped: (thread: CoreThread) => void
 }
@@ -87,13 +88,14 @@ export class CoreThread {
     const { port1, port2 } = new MessageChannel()
     this.#trashPort = port1
     port1.unref()
-    const { prefsPath, coreThread, searchThread } = setup
+    const { prefsPath, coreThread, searchThread, trashLimitMs } = setup
     const workerData: CoreInit = {
       prefsPath,
       epoch,
       shared: this.#shared,
       trashPort: port2,
       searchThread,
+      trashLimitMs,
     }
     this.#worker = startThread(coreThread, {
       name: 'cairn-core',

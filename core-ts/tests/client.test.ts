@@ -517,7 +517,14 @@ class Thread {
     const { port1, port2 } = new MessageChannel()
     this.#trashPort = port1
     const searchThread = threadSource('search-worker', WORKER.href)
-    const workerData: CoreInit = { prefsPath: null, epoch: 0, shared, trashPort: port2, searchThread }
+    const workerData: CoreInit = {
+      prefsPath: null,
+      epoch: 0,
+      shared,
+      trashPort: port2,
+      searchThread,
+      trashLimitMs: 60_000,
+    }
     instead = undefined
     this.worker = new threads.Worker(url, { workerData, transferList: [port2] })
     this.worker.on('message', (m: FromCore) => {
@@ -641,6 +648,27 @@ test('on macOS the main process moves the entry to the trash', async (t) => {
   await client.deleteEntry('b.md', true)
   assert.equal(asked.length, 3, 'a permanent delete never asks')
   assert.ok(!existsSync(join(root, 'b.md')))
+})
+
+test('a Trash that never answers holds up the next save only for its limit', LIMIT, async (t) => {
+  const rig = await Rig.start(t, {
+    thread: ON_A_MAC,
+    trashItem: () => new Promise(() => {}),
+    trashLimitMs: 100,
+  })
+  const root = makeVault({ 'Top.md': 'old', 'b.md': '' })
+  await rig.client.openVault(root)
+  const [{ vault }] = await Promise.all([
+    refusal(rig.client.deleteEntry('b.md', false)),
+    rig.client.writeNote('Top.md', bytes('saved'), 0, null, false),
+  ])
+  assert.deepEqual(vault, {
+    kind: 'trashUnavailable',
+    path: 'b.md',
+    message: 'the Trash did not answer',
+  })
+  assert.equal(readFileSync(join(root, 'Top.md'), 'utf8'), 'saved')
+  assert.ok(existsSync(join(root, 'b.md')))
 })
 
 test('without a trash in the main process a delete is refused', async (t) => {

@@ -38,6 +38,7 @@ const IMPORT_ANSWER_MS = 30_000
 /** How long the core may wait for one answer, of a disk that is alive, while the
  *  user wants to get to another vault. A disk may have to start turning first. */
 const ONE_WAIT_MS = 15_000
+const TRASH_LIMIT_MS = 60_000
 
 /** A core that keeps ending is not started for ever. */
 const MAX_RESTARTS = 3
@@ -84,6 +85,8 @@ export interface StartOptions {
    *  Then a page that does not answer gets all the time of `closeHardCapMs`. */
   held?: () => boolean
   oneWaitMs?: number
+  /** How long one delete may wait for the system trash. */
+  trashLimitMs?: number
 }
 
 /** `stuck`: a thread did not end, so an orderly exit, which waits for every
@@ -129,6 +132,7 @@ class CoreClient {
       searchThread: threadSource('search-worker', import.meta.url),
       onEvent,
       trashItem,
+      trashLimitMs: opts.trashLimitMs ?? TRASH_LIMIT_MS,
       onStopped: (thread) => this.#threadStopped(thread),
     }
     this.#startThread = (epoch) => new CoreThread(epoch, setup)
