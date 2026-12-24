@@ -3454,7 +3454,8 @@ for a symlink or a FIFO after the walk is `notFound` for 8, 28 and 30, a skipped
 for 15 and no secret mark for 25. `ipc.ts` clamps `maxBytes` to an integer in [0, 256 MiB] before
 the call, because the core refuses any other number, and gives it command 28's 120 s timeout rather
 than the 30 s default. A successful read claims the core's open note; an open the page abandons
-re-sends its `lastNote` to take the claim back (§0.59 E112, `reassertOpenDocument`).
+re-sends its `lastNote` to take the claim back (§0.59 E112, `reassertOpenDocument`). While the journal is
+in front, the note behind it is read with `claimOpen: false`, so that `Memoir.md` stays the open note.
 
 Mutating commands (10–13, 24, 29) return `{ path, epoch }`-shaped results and **never** a blob; the
 frontend follows with `tree_snapshot()`, which keeps every binary payload on one code path.
@@ -3646,7 +3647,7 @@ user hits ⌘Q / clicks the ✕
   ├ core   confirm_close(true), nothing being written  -> flush state.json, then close for real
   ├ core   confirm_close(true), a change still running -> wait for it, at most 15 s, then ask the page again
   ├ core   confirm_close(false) -> DISARM the watchdog, cancel the close, the window stays open
-  └ core   watchdog: no answer, nothing written and no unsaved text held for 2000 ms, or 15 s in all
+  └ core   watchdog: no answer, nothing written and no unsaved text known for 2000 ms, or 15 s in all
            -> flush state.json, close anyway
 ```
 
@@ -3661,12 +3662,22 @@ user hits ⌘Q / clicks the ✕
 `confirm_close(true)`; it is a yes that nobody asked for, so the page is not asked again after it.
 Only a flush that has not *returned at all* may fall through to the watchdog, and that path logs what
 it is discarding. **The 2,000 ms count from the last change that began or ended**, because a slow save
-is not a hung one; 15 s is the end in any case. **While the main process holds unsaved text (§0.64) of a
-page that is there, the 2,000 ms do not end the close**: a page that is only slow gets the 15 s, and one
-that is gone does not. **Time in which the app did not run counts for neither limit**, so a computer that
+is not a hung one; 15 s is the end in any case. **While the main process knows of unsaved text in a page
+that is there, the 2,000 ms do not end the close.** It knows of it in three ways:
+
+- it holds a copy (§0.64);
+- the page has said so. `unsaved` with `{ kind, unsaved }` goes out at once when the note or the journal
+  becomes unsaved or saved, where the copy of a large note can come seconds later;
+- a key that types went to the page, and the page has said nothing since. A busy page has not looked at
+  that key yet. Text from an input method that sends no key is not noticed in this way.
+
+So a page that is only slow gets the 15 s, and a page that hangs with text unsaved is closed after 15 s. With
+nothing typed, or with the page gone, the limit stays 2 s. **Time in which the app did not run counts for neither limit**, so a computer that
 stood still does not throw the text away. **Only the newest counts:** a later click on the ✕ or a
 later answer takes the place of the one before. Sequencing is fixed: **editor buffer
 first, `state.json` second.**
+
+**A name that is still being typed in the sidebar is taken first**, as when the window loses the focus.
 
 **The page looks twice.** What is typed while the last save runs is saved too: the note in up to 10
 rounds, the journal in up to 4, and right before its yes the page looks at both again, three times in
