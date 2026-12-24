@@ -34,6 +34,9 @@ const FLOOD_SIZE = 1024
  *  no event at all. */
 export const ROOT_CHECK_MS = 500
 
+/** Errors that say something about one folder, and nothing about watching. */
+const NOT_TO_BE_WATCHED: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'])
+
 /** File times come from a clock that moves in steps of up to 10 ms. */
 const CLOCK_STEP_NS = 20_000_000n
 
@@ -147,6 +150,16 @@ function onlyAttributes(was: Seen, st: BigIntStats): boolean {
     was.size === st.size &&
     was.ctimeNs !== st.ctimeNs
   )
+}
+
+/** Nothing here is new, so an event for it can be about the time before the watch.
+ *  The change time alone cannot tell: HFS+ leaves it as it is in a rename. */
+function isKnown(folder: Folder, name: string, st: BigIntStats): boolean {
+  const was = folder.files.get(name)
+  if (st.isFile()) {
+    return was?.mtimeNs === st.mtimeNs && was.ctimeNs === st.ctimeNs && was.size === st.size
+  }
+  return !st.isDirectory() && was === undefined && !folder.folders.has(name)
 }
 
 const nowNs = (): bigint => BigInt(Date.now()) * 1_000_000n
@@ -281,9 +294,11 @@ export class VaultWatcher {
     if (failure !== undefined) throw failure
   }
 
-  /** False when the folder is no longer there. A folder that already has a watch
-   *  gets a new one, because it may be another folder with the same name. The
-   *  old watch is closed last, so nothing is missed if it is the same one. */
+  /** False when the folder is no longer there, and when nobody may read it: the
+   *  tree shows nothing of it then, so nothing in the tree can be old. A folder
+   *  that already has a watch gets a new one, because it may be another folder with
+   *  the same name. The old watch is closed last, so nothing is missed if it is the
+   *  same one. */
   #watchFolder(folder: Folder): boolean {
     const old = folder.watcher
     if (seams.recursive && (folder !== this.#top || old !== undefined)) return true
@@ -292,8 +307,7 @@ export class VaultWatcher {
         this.#onEvent(folder, event === 'rename', name)
       )
     } catch (e) {
-      const code = errnoName(e)
-      if (folder !== this.#top && (code === 'ENOENT' || code === 'ENOTDIR')) return false
+      if (folder !== this.#top && NOT_TO_BE_WATCHED.has(errnoName(e) ?? '')) return false
       throw e
     }
     folder.watcher.on('error', (e) => this.#degrade(reasonFor(e)))
@@ -388,12 +402,15 @@ export class VaultWatcher {
        * when they are still as we left them. */
       this.#changed().fullRescan = true
       return
-    } else if (seams.replays && st.ctimeNs < this.#startedNs) return
+    } else if (seams.replays && st.ctimeNs < this.#startedNs && isKnown(folder, name, st)) return
 
     const ours = this.#selfWrites.matches(abs, st)
     if (st?.isDirectory()) {
       folder.files.delete(name)
-      if (renamed || !folder.folders.has(name)) this.#arrived(folder, name, st, ours)
+      /* One without a watch may be readable now. */
+      if (renamed || folder.folders.get(name)?.watcher === undefined) {
+        this.#arrived(folder, name, st, ours)
+      }
     } else {
       this.#forget(folder, name)
       if (st?.isFile()) {

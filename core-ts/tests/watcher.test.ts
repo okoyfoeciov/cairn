@@ -609,24 +609,6 @@ describe('live', { concurrency: true }, () => {
     w.watcher.close()
     assert.deepEqual(w.events, [])
   })
-
-  test('a folder nobody may read stops the start, but not a folder that comes later', async (t) => {
-    if (isRoot || !onLinux) return t.skip('nothing is refused here')
-    const root = tempDir(t)
-    mkdirSync(join(root, 'Locked'), 0o000)
-    assert.throws(() => new Watched(t, root), { name: 'WatchStartError', reason: 'watch-error' })
-
-    chmodSync(join(root, 'Locked'), 0o755)
-    const w = new Watched(t, root)
-    const from = tempDir(t)
-    for (const name of ['1', '2-locked', '3']) mkdirSync(join(from, 'New', name), { recursive: true })
-    chmodSync(join(from, 'New/2-locked'), 0o000)
-    renameSync(join(from, 'New'), join(root, 'New'))
-    await w.untilFlush('the folder is reported')
-    writeFileSync(join(root, 'New/3/x.md'), 'x')
-    await w.until('its neighbours are watched', () => w.hits.length > 0)
-    assert.ok(w.events.every((ev) => ev.kind === 'flush'))
-  })
 })
 
 /* ── without the real watches; one at a time, because the seams are shared ── */
@@ -1007,6 +989,41 @@ test('renewing restores a watch that was lost', async (t) => {
   }
 })
 
+test('a folder nobody may read stops nothing, and is watched once it can be read', async (t) => {
+  if (isRoot || !onLinux) return t.skip('nothing is refused here')
+  const root = tempDir(t)
+  for (const name of ['1', '2-locked/Deep', '3']) mkdirSync(join(root, name), { recursive: true })
+  chmodSync(join(root, '2-locked'), 0o000)
+  const w = new Watched(t, root)
+  const isWatched = async (folder: string): Promise<void> => {
+    await w.during(300)
+    const note = join(root, folder, 'x.md')
+    writeFileSync(note, String(performance.now()))
+    await w.until(`${folder} is watched`, () => w.hitPaths.includes(note))
+    assert.ok(w.events.every((ev) => ev.kind === 'flush'), JSON.stringify(w.events))
+  }
+  await isWatched('3')
+
+  /* One that comes later, with neighbours of its own. */
+  const from = tempDir(t)
+  for (const name of ['1', '2-locked', '3']) mkdirSync(join(from, 'New', name), { recursive: true })
+  chmodSync(join(from, 'New/2-locked'), 0o000)
+  renameSync(join(from, 'New'), join(root, 'New'))
+  await isWatched('New/3')
+
+  /* Everything is watched anew. */
+  const { floodSize } = seams
+  seams.floodSize = 1
+  writeFileSync(join(root, '1/x.png'), 'x')
+  await w.until('a flood', () => w.flushes.some((f) => f.fullRescan))
+  seams.floodSize = floodSize
+  await isWatched('New/3')
+
+  chmodSync(join(root, '2-locked'), 0o755)
+  await isWatched('2-locked')
+  await isWatched('2-locked/Deep')
+})
+
 test('the kernel’s own overflow loses nothing', async (t) => {
   if (!onLinux) return t.skip('inotify only')
   const root = tempDir(t)
@@ -1091,6 +1108,53 @@ test('where the system replays the past, a change from before the start is skipp
   script.send(root, 'rename', 'Prior.md')
   await sleep(QUIET_MS)
   assert.equal(w.flushes.length, 1, 'a deletion always counts')
+})
+
+/* HFS+ leaves the change time alone in a rename, and exFAT has none, so there the
+ * modification time is shown. */
+test('an old change time does not hide a folder or a note that is new here', async (t) => {
+  const root = tempDir(t)
+  const outside = tempDir(t)
+  mkdirSync(join(root, 'A'))
+  for (const path of [join(root, 'A/n.md'), join(root, 'Same.md'), join(outside, 'In.md')]) {
+    writeFileSync(path, 'old')
+    utimesSync(path, 1_000_000_000, 1_000_000_000)
+  }
+  utimesSync(join(root, 'A'), 1_500_000_000, 1_500_000_000)
+  await sleep(50)
+  const real = { ...fs }
+  patchBuiltin(t, fs, {
+    lstatSync: ((path: string, options: object) => {
+      const st = real.lstatSync(path, options) as unknown as BigIntStats | undefined
+      return st && Object.assign(st, { ctimeNs: st.mtimeNs })
+    }) as typeof fs.lstatSync,
+  })
+  const script = new Scripted(t, { recursive: true })
+  seams.replays = true
+  const w = new Watched(t, root)
+  const after = async (...sent: ['rename' | 'change', string][]): Promise<string[]> => {
+    w.events.length = 0
+    for (const [event, path] of sent) script.send(root, event, path)
+    await sleep(QUIET_MS)
+    return w.hitPaths
+  }
+
+  renameSync(join(root, 'A'), join(root, 'B'))
+  assert.deepEqual(await after(['rename', 'A'], ['rename', 'B']), [])
+  assert.equal(w.flushes.length, 1)
+  writeFileSync(join(root, 'B/n.md'), 'changed')
+  assert.deepEqual(await after(['change', 'B/n.md']), [join(root, 'B/n.md')])
+
+  renameSync(join(outside, 'In.md'), join(root, 'In.md'))
+  assert.deepEqual(await after(['rename', 'In.md']), [join(root, 'In.md')])
+
+  /* A backup is put back in place, with its old time. */
+  writeFileSync(join(root, 'In.md'), 'longer text')
+  utimesSync(join(root, 'In.md'), 1_000_000_001, 1_000_000_001)
+  assert.deepEqual(await after(['change', 'In.md']), [join(root, 'In.md')])
+
+  await after(['change', 'Same.md'])
+  assert.deepEqual(w.events, [], 'and what did not change is still history')
 })
 
 /* The system may drop events and then name only the folder, whose own times say
