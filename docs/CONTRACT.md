@@ -5152,8 +5152,10 @@ one** `nc://note-external-change`.
 
 **5 — The open note is renamed or moved externally.** *Invariant:* the buffer is never written to a
 path the user did not mean. *Mechanism:* the watcher reads the tree again and emits
-`nc://tree-changed`; the frontend's `activePath` no longer resolves. The editor **stops autosave**,
-marks the buffer read-only, and shows the bar `This note was renamed or removed outside the app. [
+`nc://tree-changed`; the frontend's `activePath` no longer resolves. This is asked after every new tree,
+also with the journal, a book or a file in front. Two more ways say the same: the note cannot be opened
+again (`notFound`), and a save of it is still refused with `notFound` 2 s after the first time (§7.2).
+The editor **stops autosave**, marks the buffer read-only, and shows the bar `This note was renamed or removed outside the app. [
 Save as… ] [ Discard ]`. It does **not** silently follow the rename — rename pairing is unreliable
 and following a mis-paired rename writes the buffer into the wrong file. *Save as…, specified
 (X16):* this button **is** the app's Save-As and the only producer of `create: true`. It opens the
@@ -5162,7 +5164,10 @@ folder. On commit it calls `writeNote(newPath, text, flags, baseMtimeMs: null, c
 existing destination comes back `alreadyExists` and the editor stays open. On success the frontend
 adopts `newPath` as `activePath`, updates the tab label and the inline title, clears the bar, and
 resumes autosave against the new path with the receipt's `mtimeMs` as the new base. `[ Discard ]`
-drops the buffer to the empty state and writes nothing, ever. *Test:* `mv Misc.md Other.md` from a
+drops the buffer to the empty state and writes nothing, ever. *The way back:* when the path is in a new
+tree again, or `nc://note-external-change` names it, the note is an ordinary one again and the bar goes:
+a clean buffer is read again, and a dirty one is saved **with its old base time**, so a file that changed
+meanwhile answers with case 7's bar. The user need not do anything. *Test:* `mv Misc.md Other.md` from a
 shell with a dirty buffer; assert no write to either path and that the bar appears. Then `Save as…`
 into a fresh name and assert exactly one write, with `create: true`, to that name; repeat into an
 existing name and assert `alreadyExists` and **zero** writes.
@@ -5185,7 +5190,9 @@ into a path whose root is gone, and never draws a vault that no longer exists. *
 emits `nc://vault-lost { path }`, drops the vault, and does **not** rescan. It does the same when
 the vault's disk does not answer and the user turns to another vault (§8.5); a save that waits for
 that disk is then refused, so the page keeps its text. The frontend MUST: stop autosave, mark the
-buffer read-only with a banner, freeze the tree, and offer `[ Re-open ] [ Switch vault… ]`. *Test:*
+buffer read-only with a banner, freeze the tree, and offer `[ Re-open ] [ Switch vault… ]`. After
+Re-open the note that is on the screen comes first: the core is told its path, and it is read again or
+saved with its old base time; `lastNote` is opened only when no note is held. *Test:*
 open a vault on a removable volume, eject it; assert the banner, assert zero writes afterwards.
 
 **9 — The vault lives on iCloud Drive / Dropbox / Syncthing.** *Invariant:* the app's own writes

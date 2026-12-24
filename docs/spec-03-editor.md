@@ -694,13 +694,13 @@ and the exact bar copy are the contract's, not restated here.
 |---|---|---|---|---|
 | `live` | normal; also after a save that was refused for another reason than the three below, which the editor tells main through `onSaveProblem` and tries again | on | editable | §7.2 |
 | `conflict` | a write rejects with `kind: "conflict"` | **stopped for that note** | editable | §7.2, §7.3 case 7 |
-| `detached` | the tree module reports, after a rebuild, that the open path no longer resolves — renamed or removed outside the app | **stopped** | `EditorState.readOnly.of(true)` | §7.3 case 5 |
+| `detached` | after a rebuild of the tree the open path no longer resolves — renamed or removed outside the app; or the note cannot be opened again; or a save finds no file, twice, 2 s apart. It ends when the path is there again | **stopped** | `EditorState.readOnly.of(true)` | §7.3 case 5 |
 | `vault-lost` | `nc://vault-lost` (chrome owns the banner; the editor owns the buffer) | **stopped** | `EditorState.readOnly.of(true)` | §7.3 case 8 |
 | *no note* | `open === null` | off | `EditorView.editable.of(false)` | §7.4 |
 
 The editor does **not** listen to `nc://tree-changed` — CONTRACT.md §1.4 gives that event to the
-tree and to search. The tree calls into the editor when a rebuild orphans the open path; that one
-call is the whole `detached` trigger.
+tree and to search. After every rebuild `note-tab.ts` asks the new tree for the open path, and calls
+`markDetached()` or `returnFromDetached()`.
 
 **`Save as…` — the `detached` bar's left button, specified.** The bar reads
 `This note was renamed or removed outside the app. [ Save as… ] [ Discard ]`, and **`Save as…` is the
