@@ -39,9 +39,16 @@ export type SearchRequest = ScanRequest | ExpandRequest
 /** What a thread is sent. */
 export interface Task {
   request: SearchRequest
-  /** One Int32, which is 1 when nobody waits for the answer any more. */
-  stop: SharedArrayBuffer
+  /** Two Int32 cells, which go from 0 to 1. */
+  signals: SharedArrayBuffer
 }
+
+/** Nobody waits for the answer any more. */
+export const STOP = 0
+/** The thread is done with the request and has no file open. Read in place of its
+ *  message by whoever cannot wait for one. */
+export const LEFT = 1
+export const SIGNALS_BYTES = 2 * Int32Array.BYTES_PER_ELEMENT
 
 export interface NoteHit {
   /** The index in the snapshot. */

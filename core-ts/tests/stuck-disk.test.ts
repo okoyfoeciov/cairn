@@ -27,7 +27,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Worker, WorkerOptions } from 'node:worker_threads'
 
 import type { RecentVault, VaultInfo } from '../../src/ipc-types.ts'
-import { DISK_ANSWER_MS } from '../src/client.ts'
+import { DISK_ANSWER_MS, LAST_FLUSH_MS } from '../src/client.ts'
 import type { StartOptions } from '../src/client.ts'
 import { diskAnswers, probeDir } from '../src/disk-probe.ts'
 import { SELF_WRITE_TTL_MS } from '../src/self-writes.ts'
@@ -574,6 +574,23 @@ describe('a dead disk', { concurrency: true, timeout: 30_000 }, () => {
     assert.equal(nas.text('b.epub'), 'a book')
   })
 
+  test('while a note is saved a disk that is only slow is not called lost', async () => {
+    const nas = newDisk('nas')
+    const app = await App.start({ recents: [nas.vault] })
+    await app.client.openVault(nas.vault)
+    app.log.length = 0
+    nas.die()
+    const save = app.end('save', app.save('Top.md', 'a slow save\n'))
+    const list = app.end('list', app.client.recentVaults())
+    await until('the disk was asked', () => asked.includes(nas.vault))
+    await sleep(3 * DISK_ANSWER_MS)
+    assert.deepEqual(app.log, [])
+    nas.revive()
+    await Promise.all([save, list])
+    assert.deepEqual(app.log, ['save done', 'list done'])
+    assert.equal(nas.text('Top.md'), 'a slow save\n')
+  })
+
   test('a vault that does not open leaves the list of the others usable', async () => {
     const nas = newDisk('nas')
     const local = newDisk('local')
@@ -699,6 +716,21 @@ test('the app quits although a dead disk was asked something nobody waits for', 
   nas.die()
   await nas.holds('a Node thread')
   await app.client.confirmClose(true, null)
+  assert.deepEqual(app.quits, [true])
+  nas.revive()
+})
+
+test('the close waits no longer than before for a core that a dead disk holds', async () => {
+  const nas = newDisk('nas')
+  const app = await App.start()
+  await app.client.openVault(nas.vault)
+  nas.die()
+  app.client.readNote('Top.md', true).catch(() => {})
+  await nas.holds('the core')
+  const from = performance.now()
+  await app.client.confirmClose(true, null)
+  const ms = performance.now() - from
+  assert.ok(ms > LAST_FLUSH_MS - 100 && ms < LAST_FLUSH_MS + 1_000, `${ms} ms`)
   assert.deepEqual(app.quits, [true])
   nas.revive()
 })

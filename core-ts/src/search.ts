@@ -14,6 +14,7 @@ import { compileQuery, needleLength, parseQuery, smartCaseEngaged, trimQuery } f
 import {
   COUNTS_BYTES,
   FILES_HIT,
+  LEFT,
   MATCHES,
   MAX_FILES,
   MAX_SNIPPETS_IPC,
@@ -22,7 +23,8 @@ import {
   SKIPPED,
 } from './search-job.ts'
 import type { NoteHit, ScanRequest } from './search-job.ts'
-import { SearchThread } from './search-thread.ts'
+import { HELD_MS, SearchThread } from './search-thread.ts'
+import type { Held } from './search-thread.ts'
 import { threadSource } from './thread-source.ts'
 import type { ThreadSource } from './thread-source.ts'
 import type { VaultSnapshot } from './tree.ts'
@@ -217,8 +219,9 @@ export class Search {
   constructor({
     source = threadSource('search-worker', import.meta.url),
     idleMs = IDLE_MS,
-  }: { source?: ThreadSource; idleMs?: number } = {}) {
-    const newThread = (): SearchThread => new SearchThread(source, idleMs)
+    heldMs = HELD_MS,
+  }: { source?: ThreadSource; idleMs?: number; heldMs?: number } = {}) {
+    const newThread = (): SearchThread => new SearchThread(source, idleMs, heldMs)
     this.#threads = Array.from({ length: SEARCH_THREADS }, newThread)
     this.#expander = newThread()
   }
@@ -233,9 +236,23 @@ export class Search {
     return this.#live.size
   }
 
-  /** Threads of earlier searches still wait for a dead disk. */
+  /** Threads of earlier searches still wait for a slow or dead disk. */
   get isHeld(): boolean {
-    return [...this.#threads, this.#expander].some((thread) => thread.isHeld)
+    return this.#held.length > 0
+  }
+
+  get #held(): Held[] {
+    return [...this.#threads, this.#expander].flatMap((thread) => thread.held)
+  }
+
+  /** Sleeps until that is over, so nothing else runs meanwhile. The one that was ended
+   *  first decides how long: when it is not back in time its disk is dead, and waiting
+   *  for the others changes nothing. So a dead disk is waited for once. */
+  sleepWhileHeld(): void {
+    for (const { signals, until } of this.#held.sort((a, b) => a.until - b.until)) {
+      const ms = Math.max(until - performance.now(), 0)
+      if (Atomics.wait(signals, LEFT, 0, ms) === 'timed-out') return
+    }
   }
 
   /** A vault was opened: the threads are started before the first search. On a busy

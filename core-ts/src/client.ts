@@ -2,6 +2,7 @@
  * thread, starts another one when a dead disk holds that, and owns the close
  * handshake (CONTRACT §1.6), which must work even then. */
 
+import { dirname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import type { UiPatch, VaultState } from '../../src/ipc-types.ts'
@@ -23,7 +24,7 @@ const CLOSE_POLL_MS = 50
  *  the page had none either. */
 const STOOD_STILL_MS = 500
 /** How long the last `state.json` write may take, which first waits for what the
- *  core is doing. */
+ *  core is doing. On a disk that answers it gets the time that the close has left. */
 export const LAST_FLUSH_MS = 2_000
 /** How long the threads may take to end. */
 const THREADS_END_MS = 500
@@ -35,6 +36,9 @@ export const DISK_ANSWER_MS = 2_000
 /** The same while a book is imported. A slow network first has to send what is
  *  still on its way, and the answer comes after that. */
 const IMPORT_ANSWER_MS = 30_000
+/** And during any other change: a network disk that wakes up, or is busy with the
+ *  flush of a note, keeps every question waiting. */
+const CHANGE_ANSWER_MS = 8_000
 /** How long the core may wait for one answer, of a disk that is alive, while the
  *  user wants to get to another vault. A disk may have to start turning first. */
 const ONE_WAIT_MS = 15_000
@@ -72,6 +76,15 @@ function canDoWithout(root: string | undefined, { method, args }: Call): boolean
   return FREE_OF_THE_VAULT.has(method) || method === 'saveUiState'
 }
 
+/** How long the disk may take to say that it is alive. */
+function answerMs(atWork: Call | undefined): number {
+  if (atWork?.method === 'importEpub') return IMPORT_ANSWER_MS
+  return isChange(atWork) ? CHANGE_ANSWER_MS : DISK_ANSWER_MS
+}
+
+const isChange = (call: Call | undefined): boolean =>
+  call !== undefined && MUTATIONS.has(call.method)
+
 /** The vault that a thread has open, or was just opening. */
 function vaultOf({ atWork, root }: CoreThread): string | undefined {
   return atWork?.method === 'openVault' ? String(atWork.args[0]) : root
@@ -100,6 +113,8 @@ class CoreClient {
   readonly #hardCapMs: number
   readonly #held: () => boolean
   readonly #oneWaitMs: number
+  /** Where `state.json` is. */
+  readonly #prefsDir: string | undefined
   #thread: CoreThread
   /** They still wait for their disk. */
   readonly #givenUp = new Set<CoreThread>()
@@ -113,6 +128,9 @@ class CoreClient {
   #closeToken = 0
   /** The page was asked to flush and has not answered yet. */
   #pageIsAsked = false
+  /** Asked once more because of what was typed during a slow last write. Only once, or
+   *  somebody who types could never quit. */
+  #wasAskedForMore = false
   /** The threads are being ended, and no answer can stop that any more. */
   #isEnding = false
   #closeOk = false
@@ -123,6 +141,7 @@ class CoreClient {
     this.#hardCapMs = opts.closeHardCapMs ?? CLOSE_HARD_CAP_MS
     this.#held = opts.held ?? (() => false)
     this.#oneWaitMs = opts.oneWaitMs ?? ONE_WAIT_MS
+    this.#prefsDir = prefsPath === null ? undefined : dirname(prefsPath)
     const trashItem =
       opts.trashItem ?? (() => Promise.reject(new Error('there is no Trash in this process')))
     startAsking()
@@ -194,10 +213,8 @@ class CoreClient {
       if (atWork === call) continue
       const root = vaultOf(thread)
       if (root === undefined) continue
-      const isChange = atWork !== undefined && MUTATIONS.has(atWork.method)
-      const isStuck = thread.msInOneWait() >= this.#oneWaitMs && !isChange
-      const ms = atWork?.method === 'importEpub' ? IMPORT_ANSWER_MS : DISK_ANSWER_MS
-      if (!isStuck && (await diskAnswers(root, ms))) continue
+      const isStuck = thread.msInOneWait() >= this.#oneWaitMs && !isChange(atWork)
+      if (!isStuck && (await diskAnswers(root, answerMs(atWork)))) continue
       const stillHeld = thread.waitsFor(call) && thread.atWork === atWork
       if (stillHeld) this.#giveUpThread(root)
     }
@@ -282,7 +299,7 @@ class CoreClient {
           : `a vault write was still in progress ${ms} ms after flush-and-close`) +
           '; closing anyway and discarding whatever was unflushed'
       )
-      void this.#quit(token)
+      void this.#quit(token, armedAt + this.#hardCapMs, false)
     }, CLOSE_POLL_MS)
     return true
   }
@@ -291,9 +308,11 @@ class CoreClient {
   async confirmClose(ok: boolean, reason: string | null): Promise<void> {
     if (this.#isEnding) return
     const token = ++this.#closeToken
+    const end = performance.now() + this.#hardCapMs
     const wasAsked = this.#pageIsAsked
     this.#pageIsAsked = false
     if (!ok) {
+      this.#wasAskedForMore = false
       log(`close cancelled by the frontend (${reason ?? 'no reason given'})`)
       return
     }
@@ -315,12 +334,21 @@ class CoreClient {
         return
       }
     }
-    await this.#quit(token)
+    await this.#quit(token, end, wasAsked)
   }
 
-  async #quit(token: number): Promise<void> {
-    const flushed = await inTime(LAST_FLUSH_MS, this.call('flushPrefs'))
+  /** `end`: when the close is over in any case. */
+  async #quit(token: number, end: number, wasAsked: boolean): Promise<void> {
+    const from = performance.now()
+    const flushed = await this.#flushPrefs(end)
     if (this.#closeToken !== token) return
+    const isLate = flushed && performance.now() - from > LAST_FLUSH_MS
+    const hasNewText = this.#held() || this.#writes.size > 0
+    if (isLate && hasNewText && wasAsked && !this.#wasAskedForMore) {
+      this.#wasAskedForMore = true
+      this.beginClose()
+      return
+    }
     this.#isEnding = true
     if (!flushed) log('the vault core did not answer; state.json may be out of date')
     /* Only the end of a thread shows that nothing in it waits for a disk: the
@@ -330,6 +358,24 @@ class CoreClient {
     const ended = flushed && (await inTime(THREADS_END_MS, allEnded))
     this.#closeOk = true
     this.#onQuit(0, !ended)
+  }
+
+  /** Whether the core did it in time. The disks are asked soon enough that a dead one
+   *  costs no more than `LAST_FLUSH_MS`. */
+  async #flushPrefs(end: number): Promise<boolean> {
+    const flush = this.call('flushPrefs')
+    const half = LAST_FLUSH_MS / 2
+    if (await inTime(half, flush)) return true
+    const answers = this.#disksAnswer(half)
+    if (await inTime(half, flush)) return true
+    return (await answers) && inTime(Math.max(end - performance.now(), 0), flush)
+  }
+
+  /** The vault's, which may hold up the core, and that of `state.json`. */
+  async #disksAnswer(ms: number): Promise<boolean> {
+    const paths = [vaultOf(this.#thread), this.#prefsDir].filter((path) => path !== undefined)
+    const answers = await Promise.all(paths.map((path) => diskAnswers(path, ms)))
+    return answers.every(Boolean)
   }
 }
 

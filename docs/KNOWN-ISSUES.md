@@ -1032,19 +1032,27 @@ nothing can end it. When the user turns to another vault, the core asks `df`, gi
 up and starts a new one; the vault is then reported lost, with the bar of CONTRACT §7.3 case 8. What
 that leaves:
 
-- **It takes a moment:** about 4 s after opening another vault, about 30 s while a book is being
-  imported, because a slow import must not be taken for a dead disk, and 15 s when only one file does
-  not answer and its disk does (Linux only).
+- **It takes a moment:** about 4 s after opening another vault, 10 s when a save or another change was
+  at work, 30 s while a book is being imported, and 15 s when only one file does not answer and its disk
+  does (Linux only). A disk that wakes up, or that has a flush to do, must not be taken for a dead one:
+  one that needs more than 8 s to say how much room it has is still reported lost during a save. The
+  text is safe in the page then, and *Re-open* brings the vault back.
 - **A save sent to the dead disk is refused,** and the page keeps its text.
 - **Until the old thread ends, saves of other vaults lose Finder tags, extended attributes and
   access lists** (one line in the log says so). The attributes are copied by `cp`, and starting a
   program could hang on a file that is open on the dead disk.
+- **The same when an ended search is held by a read of more than 5 s.** A save waits for it that long,
+  and only then goes on without `cp`; every other command waits behind that save. A dead disk is waited
+  for once.
 - **A sidebar setting changed less than a second before the disk died** may be lost.
 - **A vault can show as `(missing)` although it is there**, when `/bin/sh` does not start or the disk
   needs more than 300 ms for an answer. The vault of the last session is still opened when it answers
   within a second.
 - **Quitting takes up to half a second longer,** and the shell then ends the app with `SIGKILL`,
   because a held thread does not let a process exit.
+- **Quitting takes up to 15 s when a disk is slow and not dead,** because the last write of `state.json`
+  is waited for; the same when one file never answers and its disk does. The window stays open
+  meanwhile. Somebody who types again during a second such write can lose those words.
 
 *Closed by:* nothing in the app; Node offers no file call that can be given up.
 
