@@ -3,17 +3,19 @@
  * and nothing can wipe those: after a while without a request it is ended, and a
  * new one takes its place. */
 
-import { Worker } from 'node:worker_threads'
+import type { Worker } from 'node:worker_threads'
 
 import type { Snippet } from '../../src/ipc-types.ts'
 import type { NoteHit, SearchReply, SearchRequest, Task } from './search-job.ts'
+import { startThread } from './thread-source.ts'
+import type { ThreadSource } from './thread-source.ts'
 
 /** A thread looks every few ms whether it should stop. One that has not done so
  *  by then waits for a disk, and that can take for ever. */
 export const STOP_GRACE_MS = 500
 
 export class SearchThread {
-  readonly #url: URL
+  readonly #source: ThreadSource
   readonly #idleMs: number
   #worker: Worker | undefined
   #idle: NodeJS.Timeout | undefined
@@ -23,8 +25,8 @@ export class SearchThread {
   #held = 0
   #isOver = false
 
-  constructor(url: URL, idleMs: number) {
-    this.#url = url
+  constructor(source: ThreadSource, idleMs: number) {
+    this.#source = source
     this.#idleMs = idleMs
   }
 
@@ -115,7 +117,7 @@ export class SearchThread {
 
   #start(): Worker {
     if (this.#worker !== undefined) return this.#worker
-    const worker = new Worker(this.#url, { name: 'cairn-search' })
+    const worker = startThread(this.#source, { name: 'cairn-search' })
     const forget = (): void => {
       if (this.#worker === worker) this.#worker = undefined
     }

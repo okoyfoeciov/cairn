@@ -78,7 +78,7 @@ const core = new Core(
     mayStartPrograms: () => Atomics.load(shared, NO_PROGRAMS) === 0,
   },
   init.prefsPath,
-  new Search(),
+  new Search({ source: init.searchThread }),
   init.epoch
 )
 
@@ -224,7 +224,8 @@ function take({ id, method, args }: Call): void {
   }
 }
 
-/* A bug in one timer or watch callback must not take every later save with it. */
-process.on('uncaughtException', (e) => {
-  log(`the vault core caught an error: ${e.stack ?? e.message}`)
+/* A bug in one timer or watch callback must not take every later save with it. What
+ * was thrown can be anything, and an error in here would end the thread. */
+process.on('uncaughtException', (e: Partial<Error> | null | undefined) => {
+  log(`the vault core caught an error: ${String(e?.stack ?? e?.message ?? e)}`)
 })

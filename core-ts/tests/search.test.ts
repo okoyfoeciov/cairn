@@ -48,6 +48,7 @@ import {
   nameSpans,
 } from '../src/search.ts'
 import { STOP_GRACE_MS } from '../src/search-thread.ts'
+import { threadSource } from '../src/thread-source.ts'
 import type { NoteEntry, VaultSnapshot } from '../src/tree.ts'
 
 /* ── vaults ───────────────────────────────────────────────────────────────── */
@@ -822,7 +823,7 @@ test('another search ends an expand that nobody waits for any more', async () =>
     parentPort.on('message', log)
     await import(${JSON.stringify(realWorker)})
   `)
-  const e = new Search({ workerUrl: url })
+  const e = new Search({ source: { url } })
   const expand = (name: string, query: string): Promise<Snippet[]> =>
     e.expand(join(root, name), query)
   for (const stop of [() => e.cancel(1), () => e.cancel(2), () => e.cancelAll()]) {
@@ -847,7 +848,7 @@ test('another search ends an expand that nobody waits for any more', async () =>
 /* ── the threads ──────────────────────────────────────────────────────────── */
 
 test('a thread that cannot start is an error, not an empty result', async () => {
-  const e = new Search({ workerUrl: pathToFileURL(join(scratch, 'missing.mjs')) })
+  const e = new Search({ source: { url: pathToFileURL(join(scratch, 'missing.mjs')).href } })
   const r = await run(small(), 'needle', { on: e })
   assert.deepEqual(r.kinds, ['files', 'error'])
   assert.equal(e.liveJobs, 0)
@@ -861,7 +862,7 @@ test('dispose comes to an end when nothing else keeps the process alive', () => 
     const { Search } = await import(${JSON.stringify(search)})
     const snapshot = { root: '/nope', epoch: 1, files: [{ rel: 'a.md', mtimeMs: 1 }] }
     for (let gen = 0; gen < 25; gen++) {
-      const e = new Search({ workerUrl: new URL('file:///nope/missing.mjs') })
+      const e = new Search({ source: { url: 'file:///nope/missing.mjs' } })
       await new Promise((done) => {
         void e.start(snapshot, 'needle', gen, (m) => { if (m.kind === 'error') done() })
       })
@@ -875,7 +876,7 @@ test('dispose comes to an end when nothing else keeps the process alive', () => 
 const realWorker = new URL('../src/search-worker.ts', import.meta.url).href
 
 /** A worker made of `code`; `count` tells how often that has called `log`. */
-function customWorker(name: string, code: string): { url: URL; count: () => number } {
+function customWorker(name: string, code: string): { url: string; count: () => number } {
   const path = join(scratch, `${name}.mjs`)
   const log = join(scratch, `${name}.log`)
   writeFileSync(log, '')
@@ -885,7 +886,7 @@ function customWorker(name: string, code: string): { url: URL; count: () => numb
     const log = () => appendFileSync(${JSON.stringify(log)}, '.')
     ${code}
   `)
-  return { url: pathToFileURL(path), count: () => statSync(log).size }
+  return { url: pathToFileURL(path).href, count: () => statSync(log).size }
 }
 
 /** The real one; `count` tells how often it has been started. */
@@ -902,7 +903,7 @@ test('threads that die are one error, and the next search has new ones', async (
       throw new Error('boom')
     })
   `)
-  const e = new Search({ workerUrl: url })
+  const e = new Search({ source: { url } })
   const { kinds, msgs } = await run(small(), 'needle', { on: e })
   assert.deepEqual(kinds, ['files', 'error'])
   assert.deepEqual(msgs.at(-1), { kind: 'error', gen: generation, message: 'boom' })
@@ -913,7 +914,7 @@ test('threads that die are one error, and the next search has new ones', async (
 
 test('a thread that ends without an error is one too', async () => {
   const { url } = customWorker('leaves', `parentPort.once('message', () => process.exit(3))`)
-  const e = new Search({ workerUrl: url })
+  const e = new Search({ source: { url } })
   const { msgs } = await run(small(), 'needle', { on: e })
   assert.deepEqual(msgs.at(-1), {
     kind: 'error',
@@ -929,12 +930,12 @@ test('a thread is kept for the next request, and a new one takes its place when 
   const ask = async (e: Search): Promise<void> => {
     assert.equal((await e.expand(join(root, 'a.md'), 'zzqneedle')).length, 1)
   }
-  const patient = new Search({ workerUrl: real.url, idleMs: 60_000 })
+  const patient = new Search({ source: real, idleMs: 60_000 })
   for (let i = 0; i < 5; i++) await ask(patient)
   assert.equal(real.count(), 1)
   await patient.dispose()
 
-  const hasty = new Search({ workerUrl: real.url, idleMs: 100 })
+  const hasty = new Search({ source: real, idleMs: 100 })
   await ask(hasty)
   assert.equal(real.count(), 2)
   for (let i = 0; i < 200 && real.count() < 3; i++) await sleep(10)
@@ -950,7 +951,7 @@ test('a thread is kept for the next request, and a new one takes its place when 
 
 test('the threads are there before the first search of a vault', async () => {
   const real = countedWorker('early-start')
-  const e = new Search({ workerUrl: real.url })
+  const e = new Search({ source: real })
   /* Two vaults, one right after the other. */
   e.warmSoon()
   await sleep(100)
@@ -962,7 +963,7 @@ test('the threads are there before the first search of a vault', async () => {
   assert.equal(real.count(), SEARCH_THREADS + 1)
   await e.dispose()
 
-  const closed = new Search({ workerUrl: real.url })
+  const closed = new Search({ source: real })
   closed.warmSoon()
   await closed.dispose()
   await sleep(1_500)
@@ -972,7 +973,7 @@ test('the threads are there before the first search of a vault', async () => {
 test('the thread that opens a result runs before the first click on one', async () => {
   const notes = fixture({ 'a.md': 'zzqneedle\n' })
   const real = countedWorker('early')
-  const e = new Search({ workerUrl: real.url })
+  const e = new Search({ source: real })
   await run(notes, 'zzqneedle', { on: e })
   await sleep(200)
   assert.equal(real.count(), SEARCH_THREADS + 1)
@@ -994,7 +995,7 @@ test('a thread is not idle while it works, however long that takes', async () =>
 
 test('a thread that stops when it is told to is kept', async () => {
   const real = countedWorker('stopped')
-  const e = new Search({ workerUrl: real.url })
+  const e = new Search({ source: real })
   const stopped = await run(big, SLOW, { on: e, hook: atFirstBatch(() => e.cancelAll()) })
   assert.equal(stopped.done.cancelled, true)
   /* Long enough for whoever still wants to end the thread for the search before. */
@@ -1035,7 +1036,7 @@ test('threads that a dead disk holds do not hold the next search', { timeout: 20
   /* A thread cannot be ended before that, and it would keep this process. */
   t.after(() => isDead && revive())
 
-  const e = new Search({ workerUrl: url })
+  const e = new Search({ source: { url } })
   const search = run(dead, 'zzqneedle', { on: e })
   await holds(SEARCH_THREADS)
   e.cancelAll()
@@ -1067,7 +1068,7 @@ test('the threads run from a bundle too', async () => {
     target: 'node22',
     logLevel: 'error',
   })
-  const e = new Search({ workerUrl: pathToFileURL(join(outdir, 'search-worker.mjs')) })
+  const e = new Search({ source: threadSource('search-worker', pathToFileURL(outdir).href + '/') })
   assert.equal((await run(small(), 'needle', { on: e })).groups.length, 3)
   await e.dispose()
 })
