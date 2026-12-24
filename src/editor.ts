@@ -56,7 +56,7 @@ import { tables } from './tables'
 import { totp } from './totp'
 import { findMatches } from './find'
 import { displayName, flashBad, sanitizeNameInput, utf8Length } from './inline-edit'
-import { isSecretText, renderSecrets } from './secrets'
+import { isSecretText, renameCredentialForm, renderSecrets } from './secrets'
 import { sameVault, vaultRoot } from './session'
 /* §5.4.5.  It is TWO extensions behind one name — a `StateField` that replaces
    the frontmatter range with the Properties block, and a `transactionFilter`
@@ -531,14 +531,12 @@ function syncSecretMode(): void {
   const doc = view.state.doc
   const end = frontmatterEnd(doc)
   const next = open !== null && end >= 0 && isSecretText(doc.sliceString(0, end))
-  if (next === secretMode) {
-    if (next) renderSecrets(secretsRoot, view)
-    return
+  if (next !== secretMode) {
+    secretMode = next
+    secretsParent?.classList.toggle('is-secret', next)
+    secretsRoot.hidden = !next
   }
-  secretMode = next
-  secretsParent?.classList.toggle('is-secret', next)
-  secretsRoot.hidden = !next
-  if (next) renderSecrets(secretsRoot, view)
+  if (next && open) renderSecrets(secretsRoot, view, cursorKey(open.path))
 }
 
 /**
@@ -1150,11 +1148,13 @@ function rekeyCursor(from: string, to: string): void {
   const memo = cursors.get(cursorKey(from))
   cursors.delete(cursorKey(from))
   if (memo) cursors.set(cursorKey(to), memo)
+  renameCredentialForm(cursorKey(from), cursorKey(to))
 }
 
 /** §9.6: on delete, evict.  A recreated path is a different note. */
 export function forgetCursor(path: string): void {
   cursors.delete(cursorKey(path))
+  renameCredentialForm(cursorKey(path), null)
 }
 
 function buildDoc(path: string, text: string): EditorState {
@@ -1179,7 +1179,7 @@ function applyDoc(v: EditorView, path: string, next: EditorState): boolean {
   if (!memo) return false
   if ((memo.text === null) !== secretMode) {
     // It has become a credentials note, or stopped being one.
-    forgetCursor(path)
+    cursors.delete(cursorKey(path))
     return false
   }
   if (memo.text === null) {
@@ -1571,6 +1571,8 @@ export function showEmpty(): void {
  * prefix (`Projectsx` vs `Projects`) is left alone.
  */
 export function adoptRenamedPath(oldPath: string, newPath: string): void {
+  // A credential can wait in a note that is not open.
+  renameCredentialForm(cursorKey(oldPath), cursorKey(newPath))
   if (!open) return
   let next: string | null = null
   if (open.path === oldPath) next = newPath
