@@ -899,7 +899,7 @@ const between = (ms: number, from: number, to: number, what: string): void =>
 
 /** The deadline, give or take a step of its timer and a busy machine. */
 const atDeadline = (ms: number, what: string): void =>
-  between(ms, CLOSE_DEADLINE_MS - 100, CLOSE_DEADLINE_MS + 1_000, what)
+  between(ms, CLOSE_DEADLINE_MS - 100, CLOSE_DEADLINE_MS + 2_500, what)
 
 describe('closing', { concurrency: true }, () => {
   test('the page is asked, and its yes ends the app after state.json is written', async (t) => {

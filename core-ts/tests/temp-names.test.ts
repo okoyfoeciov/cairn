@@ -152,9 +152,11 @@ test('the sweep takes dead-pid debris on sight and spares live ones', (t) => {
   assert.ok(!shouldSweep(innocent, now))
   assert.ok(!shouldSweep(note, now))
 
-  /* The one-hour rule applies ONLY to a live pid. */
-  assert.ok(!shouldSweep(live, now + HOUR_MS - 1_000))
-  assert.ok(shouldSweep(live, now + HOUR_MS + 1_000))
+  /* The one-hour rule applies ONLY to a live pid. The start of the computer is
+   * given, because the time here is not the real one. */
+  const started = now - HOUR_MS
+  assert.ok(!shouldSweep(live, now + HOUR_MS - 1_000, started))
+  assert.ok(shouldSweep(live, now + HOUR_MS + 1_000, started))
 
   assert.deepEqual([dead, live, innocent, note].map(sweepTemp), [true, false, false, false])
   assert.deepEqual(readdirSync(root).sort(), ['.DS_Store', basename(live), 'Misc.md'].sort())
