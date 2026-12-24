@@ -3815,7 +3815,7 @@ export function writeNote(
     path,
     text: new TextEncoder().encode(text),
     flags,                                        // echoed verbatim from decodeNote()
-    baseMtimeMs: baseMtimeMs === undefined ? null : baseMtimeMs,
+    baseMtimeMs,                                  // missing is refused, never "overwrite"
     create,                                       // B17 — autosave ALWAYS sends false
   })
 }
