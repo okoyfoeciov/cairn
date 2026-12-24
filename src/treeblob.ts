@@ -104,7 +104,9 @@ function bad(msg: string): never {
   throw new TreeBlobError('TreeBlob v1: ' + msg)
 }
 
-const DEC = new TextDecoder('utf-8')
+/** `ignoreBOM`: U+FEFF at the start of a name is a part of it.  Without it two files
+ *  can have the same path here, and a delete takes the other one. */
+const DEC = new TextDecoder('utf-8', { ignoreBOM: true })
 /** §0.38 E85 — only `resolveLink` encodes, and only a link target. */
 const ENC = new TextEncoder()
 /** ASCII case fold, on one byte.  `A`..`Z` -> `a`..`z`, everything else as-is. */
@@ -342,6 +344,23 @@ export class TreeBlob {
     parts.reverse()
     const p = parts.join('/')
     return p + this.extOf(i)
+  }
+
+  /** Is there a file at exactly `path`?  One level after the other, so only the
+   *  names beside it are read. */
+  hasFile(path: string): boolean {
+    const parts = path.split('/')
+    const name = parts.pop()
+    let i = 0
+    let end = this.n
+    for (const folder of parts) {
+      while (i < end && !(this.isDir(i) && this.nameOf(i) === folder)) i += 1 + this.subtree[i]!
+      if (i >= end) return false
+      end = i + 1 + this.subtree[i]!
+      i++
+    }
+    while (i < end && !(!this.isDir(i) && this.nameOf(i) + this.extOf(i) === name)) i += 1 + this.subtree[i]!
+    return i < end
   }
 
   /**

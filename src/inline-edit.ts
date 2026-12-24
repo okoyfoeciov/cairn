@@ -324,6 +324,8 @@ export function attachNameEditor(
   let msgEl: HTMLElement | null = null
 
   input.value = opts.initial
+  // A field drops line ends: what it shows, not `initial`, is what nobody changed.
+  const shown = input.value
   input.setAttribute('spellcheck', 'false')
   input.setAttribute('autocomplete', 'off')
   input.setAttribute('autocapitalize', 'off')
@@ -429,6 +431,7 @@ export function attachNameEditor(
 
   async function commit(): Promise<void> {
     if (closed || busy) return
+    if (input.value === shown && shown !== opts.initial) { cancel(); return }
     const name = input.value + suffix
     const v = validateName(name)
     if (!v.ok) {

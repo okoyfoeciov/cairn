@@ -76,6 +76,23 @@ function editor(value) {
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
 
+/* An `<input>` drops line ends, so its value is not the name it was given. */
+test('name editor: a name with a line end in it, looked at and left, is not renamed', async () => {
+  for (const [typed, commits] of [[null, []], ['new', ['new']]]) {
+    for (const leave of [(i) => i.fire('blur', {}), (i) => i.fire('keydown', keydown('Enter'))]) {
+      const input = fakeInput('')
+      let value = ''
+      Object.defineProperty(input, 'value', { get: () => value, set: (v) => { value = v.replaceAll('\n', '') } })
+      const commit = []
+      const h = I.attachNameEditor(input, { initial: 'two\nlines', onCommit: (name) => { commit.push(name); return { ok: true } } })
+      if (typed !== null) input.value = typed
+      leave(input)
+      await settle()
+      assert.deepEqual([commit, h.closed], [commits, true])
+    }
+  }
+})
+
 for (const [label, extra] of [
   ['isComposing', { isComposing: true, keyCode: 229 }],
   ['keyCode 229 alone', { keyCode: 229 }],

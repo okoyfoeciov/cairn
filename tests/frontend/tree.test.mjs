@@ -433,6 +433,24 @@ test('§3.2 pathOf gives a file its .md back and leaves a folder bare', () => {
   assert.equal(blob.nameOf(2), 'plan', 'nameOf is the DISPLAY name — no .md')
 })
 
+test('hasFile knows every file by its whole path, and nothing else', () => {
+  const blob = B.adopt(buildBlob([
+    dir('A', [dir('B', [file('x')]), file('y')]), dir('a', []), dir('x.md', [file('in')]), file('x'), file('y z'),
+  ]))
+  for (let i = 0; i < blob.n; i++) assert.equal(blob.hasFile(blob.pathOf(i)), !blob.isDir(i) || blob.pathOf(i) === 'x.md', blob.pathOf(i))
+  for (const p of ['', 'A', 'A/', 'A/x.md', 'A/B/y.md', 'a/y.md', 'a/B/x.md', 'x', 'X.md', 'x.MD', 'y.md', 'x.md/x.md', 'B/x.md']) {
+    assert.equal(blob.hasFile(p), false, p)
+  }
+  assert.equal(B.adopt(buildBlob([])).hasFile('x.md'), false)
+})
+
+/* A decoder that swallows U+FEFF gives two files one path, and a delete, a rename
+ * or a click then takes the other file. */
+test('a name that begins with U+FEFF keeps it: two files never have one path', () => {
+  const blob = B.adopt(buildBlob([file('\uFEFFx'), file('x')]))
+  assert.deepEqual([blob.pathOf(0), blob.pathOf(1)], ['\uFEFFx.md', 'x.md'])
+})
+
 /* ══ §0.38 E85 — the wikilink resolver ═══════════════════════════════════
  * It lives on the blob because the blob owns the vault's index and its path
  * arithmetic, and because a resolver in `main.ts` could not be tested without a
