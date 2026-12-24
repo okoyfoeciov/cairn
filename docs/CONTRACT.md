@@ -5076,8 +5076,8 @@ engine's own save dialog. The core does no autosave timing and holds no dirty bu
 hard power cut: **800 ms idle-triggered, 5 s under sustained typing.** There is deliberately no journal
 or WAL. A crash of the page alone loses far less: the main process holds the unsaved text in memory and
 the reloaded page puts it back (§0.64 E117). A difference between two times is taken from
-`performance.now()`, never from the clock, which can be set back. A scroll puts a save off in steps of
-120 ms and never cancels the 5 s.
+`performance.now()`, never from the clock, which can be set back. A scroll puts a save that is due off
+in steps of 120 ms, for as long as it lasts.
 
 **A save that the app starts by itself** has the known base time and `create: false`, runs on the one
 write chain, and looks at the vault and the note again after each wait. So it cannot overwrite another
@@ -5118,7 +5118,8 @@ either writing it or telling the user exactly what would be lost. *Mechanism:* �
 through to the watchdog, and that path logs what it discarded. *Test:* (a) type, ⌘Q, assert the file
 contains the typed text before the process exits; (b) make the destination unwritable (`chmod 000`
 the parent), type, ⌘Q, assert the window is **still open** and the modal is showing; (c) withhold
-the page's answer, ⌘Q, assert the app exits at ~2 s and logs the discard, and with typed text only at the hard cap; (d) hang a write, ⌘Q,
+the page's answer, ⌘Q, assert the app exits at ~2 s and logs the discard, and with typed text only at the hard cap; (d) hang a
+write, ⌘Q,
 assert the app exits at the hard cap and not before.
 
 **3 — Delete the open note while dirty (B17).**
