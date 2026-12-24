@@ -45,6 +45,7 @@ before(async () => {
   const bundle = await buildBundle(`
     export * from './src/editor.ts'
     export { vaultApplied, vaultReleased } from './src/session.ts'
+    export { runScopeHandlers } from '@codemirror/view'
   `, { plugins: [shim, dialogs] })
   installSafariNavigator()
   globalThis.window = { __PIXELTEST__: true, addEventListener() {} }
@@ -507,6 +508,57 @@ test('Keep mine writes nothing for a note, or in a vault, that has gone from the
     assert.deepEqual(copies(ipc).filter((x) => x), [], 'a copy was written into the next vault')
   }
   ED.vaultReleased()
+})
+
+/* ── what no save could take ─────────────────────────────────────────────── */
+
+test('a pasted picture that would make the note too big is not taken, and that is said', async () => {
+  const MB = 1024 * 1024
+  for (const [note, flags, picture, fits] of [
+    ['a\n', 0, 7 * MB, true],
+    ['a\n', 0, 8 * MB, false],
+    ['\u1ec7'.repeat(2 * MB), 0, 2.1 * MB, false],  // one letter, three bytes
+    ['\n'.repeat(2 * MB), 1, 4.1 * MB, false],      // two bytes on the disk each: CRLF
+    ['\n'.repeat(2 * MB), 0, 4.1 * MB, true],
+  ]) {
+    const ipc = makeDisk({ 'a.md': note })
+    ipc.disk.get('a.md').flags = flags
+    await open(ipc)
+    const asked = []
+    ask = (spec) => { asked.push([spec.title, spec.buttons.map((b) => b.label)]); return spec.defaultId }
+    await ED.pastePicture('data:image/png;base64,' + 'A'.repeat(picture))
+    assert.deepEqual(asked, fits ? [] : [['This picture is too big for the note.', ['OK']]])
+    assert.deepEqual([shown().length > note.length, ED.isDirty()], [fits, fits])
+  }
+})
+
+/* The keys that take the line end behind the properties away. */
+test('Backspace stops below the properties, and only there', async () => {
+  const back = (mods = {}) => ED.runScopeHandlers(view(), {
+    key: 'Backspace', keyCode: 8, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false,
+    preventDefault() {}, stopPropagation() {}, ...mods,
+  }, 'editor')
+  const head = '---\ntitle: One\n---\n'
+  for (const [text, caret, left] of [
+    [head, head.length, head],
+    [head + '\nabc', head.length, head + '\nabc'],
+    [head + 'abc', head.length + 1, head + 'bc'],
+    [head + '\nabc', head.length + 1, head + 'abc'],
+    ['---\n- no properties\n---\nabc', 24, '---\n- no properties\n---abc'],
+    ['one\ntwo', 4, 'onetwo'],
+  ]) {
+    await open(makeDisk({ 'a.md': text }))
+    view().dispatch({ selection: { anchor: caret } })
+    back()
+    assert.equal(shown(), left, JSON.stringify([text, caret]))
+  }
+  // A whole word, a whole line: the page of this test is on a Mac.
+  for (const mods of [{ shiftKey: true }, { altKey: true }, { metaKey: true }]) {
+    await open(makeDisk({ 'a.md': head }))
+    view().dispatch({ selection: { anchor: head.length } })
+    back(mods)
+    assert.equal(shown(), head, JSON.stringify(mods))
+  }
 })
 
 /* ── the note, or its vault, is there again ──────────────────────────────── */

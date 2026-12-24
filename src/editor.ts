@@ -63,7 +63,7 @@ import { sameVault, vaultRoot } from './session'
    that keeps the selection out of it.  Both have to be here rather than inside
    `livepreview.ts`: `block: true` decorations may not come from a `ViewPlugin`,
    which is what `livePreview` is. */
-import { properties } from './properties'
+import { modelOf, properties } from './properties'
 /* `openMenu` is THE ONE context-menu primitive (owner 04): the note viewer's
  * Copy/Paste rows (`clipMenu`) and its image row (`imageMenu`) are built by
  * it, never as a second floating list.  `menu.ts` imports only `icons.ts`, so
@@ -773,6 +773,44 @@ function copyPastedImage(img: HTMLImageElement): void {
   })
 }
 
+/** The core saves no longer note, and opens none (`MAX_NOTE_BYTES` in core-ts). */
+const MAX_NOTE_BYTES = 8 * 1024 * 1024
+
+/** Over the selection of the open note.  Not when it would make the note too big:
+ *  no save would work after that. */
+export async function pastePicture(url: string): Promise<void> {
+  if (!view || !open) return
+  const { doc, selection: { main: sel } } = view.state
+  const insert = `![pasted image](${url})`
+  const bytes = utf8Length(doc.toString()) - utf8Length(doc.sliceString(sel.from, sel.to)) + insert.length
+    + (open.flags & 1 ? doc.lines - 1 : 0) + (open.flags & 2 ? 3 : 0) // CRLF line ends, a BOM (§2.4)
+  if (bytes > MAX_NOTE_BYTES) {
+    await openModal({
+      title: 'This picture is too big for the note.',
+      detail: 'With it the note would be over 8 MB, and Cairn could not save it.',
+      buttons: [{ id: 'cancel', label: 'OK' }],
+      defaultId: 'cancel',
+    })
+    return
+  }
+  view.dispatch({
+    changes: { from: sel.from, to: sel.to, insert },
+    scrollIntoView: true,
+    userEvent: 'input.paste-image',
+  })
+}
+
+/**
+ * The line end behind the properties stays.  Without it there is no line below them
+ * to type in, and what is typed next goes into the hidden last line of the block.
+ */
+const keepLineAfterProperties: Command = ({ state }) => {
+  const { empty, head } = state.selection.main
+  if (!empty || head === 0 || state.doc.lineAt(head).from !== head) return false
+  const { end, entries } = modelOf(state.doc)
+  return entries !== null && head === end + 1
+}
+
 const EXTENSIONS: Extension[] = [
   blockIndex,
   livePreview,
@@ -810,15 +848,9 @@ const EXTENSIONS: Extension[] = [
       // F38's shape at paste scale: the read is async and the user may switch
       // notes while it is in flight — the image then belongs to neither note,
       // so it is dropped rather than written into the wrong one.
-      const path = open.path
+      const note = open
       void blobToDataUrl(file).then((url) => {
-        if (currentPath() !== path || v.state.readOnly) return
-        const sel = v.state.selection.main
-        v.dispatch({
-          changes: { from: sel.from, to: sel.to, insert: `![pasted image](${url})` },
-          scrollIntoView: true,
-          userEvent: 'input.paste-image',
-        })
+        if (open === note && !v.state.readOnly) return pastePicture(url)
       }).catch((e: unknown) => {
         console.error('cairn[image-paste]: ' + (e instanceof Error ? e.message : String(e)))
       })
@@ -868,6 +900,9 @@ const EXTENSIONS: Extension[] = [
   EditorView.darkTheme.of(true),
   history({ minDepth: 40, newGroupDelay: 400 }),
   keymap.of([
+    { key: 'Backspace', run: keepLineAfterProperties, shift: keepLineAfterProperties },
+    { key: 'Mod-Backspace', mac: 'Alt-Backspace', run: keepLineAfterProperties },
+    { mac: 'Mod-Backspace', run: keepLineAfterProperties },
     ...historyKeymap,
     ...standardKeymap,
     { key: 'Tab', run: insertIndent, shift: removeIndent, preventDefault: true },
