@@ -225,8 +225,13 @@ test('a save that the disk refuses is told, and tried again every five seconds u
   fakeTime(t)
   const problems = []
   const states = []
+  const logged = []
   const ipc = refusable(makeDisk({ 'a.md': 'alpha\n' }))
-  await open(ipc, 'a.md', { onSaveProblem: (err) => problems.push(err), onNoteStateChanged: (s) => states.push(s) })
+  await open(ipc, 'a.md', {
+    onSaveProblem: (err) => problems.push(err),
+    onNoteStateChanged: (s) => states.push(s),
+    onFlushError: (_reason, err) => logged.push(err),
+  })
   states.length = 0
   ipc.refuse = FULL
   type('one')
@@ -235,6 +240,7 @@ test('a save that the disk refuses is told, and tried again every five seconds u
   assert.deepEqual([ED.currentNoteState(), ED.isDirty(), view().state.readOnly], ['live', true, false], 'a full disk is no conflict')
   await wait(t, 11_000)
   assert.equal(ipc.tried.length, 3)
+  assert.deepEqual(logged, [FULL, FULL, FULL])
   ipc.refuse = null
   await wait(t, 5000)
   assert.equal(ipc.disk.get('a.md').text, 'alpha\none')
