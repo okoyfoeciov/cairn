@@ -117,7 +117,12 @@ function parseScalar(raw: string): unknown {
   if (s === '' || s === 'null' || s === '~' || s === 'Null' || s === 'NULL') return null
   if (s === 'true' || s === 'True' || s === 'TRUE') return true
   if (s === 'false' || s === 'False' || s === 'FALSE') return false
-  if (NUMBER_RE.test(s)) return Number(s)
+  if (NUMBER_RE.test(s)) {
+    const n = Number(s)
+    // More digits than a number can hold: it would be shown rounded, and an edit
+    // would write that into the note.
+    return s.replace(/\D/g, '').length > 15 && String(n) !== s ? s : n
+  }
   if (s.length >= 2 && s.charCodeAt(0) === 34 && s.charCodeAt(s.length - 1) === 34) {
     // A double-quoted YAML scalar and a JSON string agree on every escape YAML
     // uses that JSON also has; `JSON.parse` is therefore right when it succeeds
@@ -189,7 +194,8 @@ export function parseFrontmatter(body: string): Entry[] | null {
     const key = m[1] as string
     if (seen.has(key)) return null
     seen.add(key)
-    const inline = m[2]
+    // As `setProperty` reads the line: a trailing ` # comment` is not the value.
+    const inline = m[2] === undefined ? undefined : splitValueComment(' ' + m[2]).value
     i++
     if (inline !== undefined && inline.trim() !== '') {
       const t = inline.trim()
