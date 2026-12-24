@@ -5058,19 +5058,20 @@ more**: it runs on Debian and on macOS.
    ```
    `baseMtimeMs` is `number | null` on the wire, and the core's thread refuses `undefined`, which is
    what a dropped field arrives as. Another version in step 1 is another time in whole milliseconds,
-   which is all that the page knows. For the last 16 notes that the core has read to the page or saved
-   it also compares the microseconds and the size, because a program that formats a note as soon as it
-   is saved writes within the same millisecond. Step 7 uses `0o644` for a new note — what most editors
-   do — and `0o600` when the first text of a new or empty note is a credentials note. A note that has
-   text keeps the rights that somebody gave it. When the old group cannot be kept, the other one gets
-   no right that not everybody has. A file named `<stem>.conflict-<digits>.md`, or with `-<n>` behind
-   the digits, is the copy that *Keep mine* makes (case 7): nobody may read it who may not read
-   `<stem>.md` in the same folder, and it gets `0o644` at most. Step 7b looks at tmp and not at the note: after the rename that could be another program's file,
-   and the editor would take its time as its own base and overwrite it. Step 7c is there because steps
-   4 to 7 take milliseconds, in which another program can save, delete or create the note; with
-   `baseMtimeMs: null` ("Keep mine") only its absence counts. Step 7d is before the rename because the
-   event for that can arrive at once. Step 8b closes M66: without it the flush in step 6 is half a
-   durability guarantee, because on ext4 the rename is durable only when the journal commits.
+   which is all that the page knows. For the last 16 notes that the core has read to the page or
+   saved it also compares the microseconds and the size, because a program that formats a note as
+   soon as it is saved writes within the same millisecond. Step 7 uses `0o644` for a new note — what
+   most editors do — and `0o600` when the first text of a new or empty note is a credentials note. A
+   note that has text keeps the rights that somebody gave it. When the old group cannot be kept, the
+   other one gets no right that not everybody has. A file named `<stem>.conflict-<digits>.md`, or
+   with `-<n>` behind the digits, is the copy that *Keep mine* makes (case 7): nobody may read it
+   who may not read `<stem>.md` in the same folder, and it gets `0o644` at most. Step 7b looks at
+   tmp and not at the note: after the rename that could be another program's file, and the editor
+   would take its time as its own base and overwrite it. Step 7c is there because steps 4 to 7 take
+   milliseconds, in which another program can save, delete or create the note; with `baseMtimeMs:
+   null` ("Keep mine") only its absence counts. Step 7d is before the rename because the event for
+   that can arrive at once. Step 8b closes M66: without it the flush in step 6 is half a durability
+   guarantee, because on ext4 the rename is durable only when the journal commits.
 3. **Nothing is ever silently overwritten and nothing is ever silently discarded.** Every path below
    resolves to one of: write, refuse-and-tell, or prompt. There is no fourth outcome.
 
@@ -5129,9 +5130,8 @@ either writing it or telling the user exactly what would be lost. *Mechanism:* �
 through to the watchdog, and that path logs what it discarded. *Test:* (a) type, ⌘Q, assert the file
 contains the typed text before the process exits; (b) make the destination unwritable (`chmod 000`
 the parent), type, ⌘Q, assert the window is **still open** and the modal is showing; (c) withhold
-the page's answer, ⌘Q, assert the app exits at ~2 s and logs the discard, and with typed text only at the hard cap; (d) hang a
-write, ⌘Q,
-assert the app exits at the hard cap and not before.
+the page's answer, ⌘Q, assert the app exits at ~2 s and logs the discard, and with typed text only
+at the hard cap; (d) hang a write, ⌘Q, assert the app exits at the hard cap and not before.
 
 **3 — Delete the open note while dirty (B17).**
 *Invariant:* the trashed file is never resurrected, and the buffer is never dropped without a prompt.
