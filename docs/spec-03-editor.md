@@ -734,9 +734,9 @@ Two editor-side rules that follow and that no other document states:
 A bounded LRU of the last **20** notes' caret, `scrollTop`, text and CodeMirror scroll snapshot
 restores the caret and the reading place when you come back to a note. `scrollTop` alone is another
 line each time, because the height of what was never drawn is a guess. The snapshot is used only when
-the text is the same; otherwise the caret is clamped to the new text and `scrollTop` is set. **The text
-of a credentials note is never kept**, only its viewer's `scrollTop`. A note without an entry opens at
-its top.
+the text is the same; otherwise the caret and the line at the top go with the words around them
+(`follow()`, `placeAt()`). **The text of a credentials note is never kept**, only its viewer's
+`scrollTop`. A note without an entry opens at its top.
 
 The journal only hides the editor, and coming back shows it before the note is read again. So
 `showAgain()` goes to the remembered place in the same frame: CodeMirror would look 50 ms after the
