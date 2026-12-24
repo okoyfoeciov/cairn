@@ -223,6 +223,8 @@ test('a credentials note is never searched', () => {
   for (const text of [
     '---\ncairn-type: secrets\n---\nneedle\n',
     '\ufeff---\r\ncairn-type: secrets\r\n---\r\nneedle\r\n',
+    utf16('---\r\ncairn-type: secrets\r\n---\r\nneedle\r\n', false),
+    utf16('---\r\ncairn-type: secrets\r\n---\r\nneedle\r\n', true),
     `---\n${Array.from({ length: 40 }, (_, i) => `k${i}: ${'x'.repeat(120)}\n`).join('')}cairn-type: secrets\n---\nneedle\n`,
   ]) {
     assert.equal(search(text, 'needle'), 'skipped')

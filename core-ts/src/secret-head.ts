@@ -46,9 +46,27 @@ function* editorLines(text: Uint8Array, whole: boolean): Generator<Uint8Array> {
   if (whole) yield text.subarray(start)
 }
 
+/** The text of a file that starts with the mark of UTF-16, as UTF-8. The page opens
+ *  no such note, but another app does, and the search reads it. */
+export function fromUtf16(bytes: Uint8Array): Buffer | undefined {
+  const little = bytes[0] === 0xff && bytes[1] === 0xfe
+  const big = bytes[0] === 0xfe && bytes[1] === 0xff
+  if (!little && !big) return undefined
+  return Buffer.from(new TextDecoder(little ? 'utf-16le' : 'utf-16be').decode(bytes))
+}
+
 /** The verdict on a file that starts with `head`, or `undefined` when the head
  *  ends before the walk can decide. `eof`: `head` is the whole file. */
 export function classifyHead(head: Uint8Array, eof: boolean): boolean | undefined {
+  /* Half a character at the end of a part would be decoded as another one. */
+  const decoded = fromUtf16(eof ? head : head.subarray(0, head.length & ~1))
+  if (decoded !== undefined) {
+    const verdict = startsWith(decoded, FENCE.subarray(0, decoded.length))
+      ? classifyText(normalise(decoded).text, eof)
+      : false
+    decoded.fill(0)
+    return verdict
+  }
   /* Most notes stop here, before anything is copied. */
   if (!startsWith(head, FENCE, startsWith(head, BOM) ? BOM.length : 0)) {
     /* Under 6 bytes a BOM and the fence may both still be arriving. */
