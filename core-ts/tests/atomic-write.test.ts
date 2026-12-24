@@ -25,7 +25,7 @@ import { afterEach, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { Worker } from 'node:worker_threads'
 
-import { atomicWrite, seams, writeNote } from '../src/atomic-write.ts'
+import { atomicWrite, cpRest, seams, writeNote } from '../src/atomic-write.ts'
 import { VaultError } from '../src/error.ts'
 import type { VaultErrorWire } from '../src/error.ts'
 import {
@@ -48,6 +48,7 @@ const IS_ROOT = process.getuid?.() === 0
 const LINUX_ONLY = { skip: process.platform !== 'linux' }
 
 afterEach(() => {
+  cpRest.until = 0
   seams.beforeRecheck = undefined
   seams.afterRename = undefined
 })
@@ -978,9 +979,43 @@ test('a cp that cannot finish is not started a second time', LINUX_ONLY, (t) => 
     chmodSync(abs, 0o660)
     writeNote(abs, args('Note.md', null), bytes('new\n'), new SelfWrites())
     restore()
+    cpRest.until = 0
     assert.equal(started, 1, command)
     assert.equal(mode(abs), 0o600, command)
   }
+})
+
+test('a cp that hung is left alone for five minutes', LINUX_ONLY, (t) => {
+  const { abs } = seed(tempDir(t), 'Note.md', 'old\n')
+  const real = spawnSync
+  let started = 0
+  let command = '/usr/bin/sleep'
+  patchBuiltin(t, childProcess, {
+    spawnSync: ((_: string, cpArgs: string[], options: object) => {
+      started += 1
+      return command === '/usr/bin/sleep'
+        ? real(command, ['60'], { ...options, timeout: 50 })
+        : real(command, cpArgs, options)
+    }) as typeof spawnSync,
+  })
+  const save = (body: string): string => {
+    chmodSync(abs, 0o640)
+    writeNote(abs, args('Note.md', null), bytes(body), new SelfWrites())
+    assert.equal(text(abs), body)
+    return `${started} 0${mode(abs).toString(8)}`
+  }
+  assert.equal(save('1'), '1 0600')
+  assert.equal(save('2'), '1 0600', 'every save waited for it')
+  command = '/usr/bin/cp'
+  t.mock.method(performance, 'now', () => cpRest.until - 1)
+  assert.equal(save('3'), '1 0600')
+  t.mock.method(performance, 'now', () => cpRest.until)
+  assert.equal(save('4'), '2 0640')
+
+  /* One that says no is asked at every save, and answers at once. */
+  command = '/bin/false'
+  assert.equal(save('5'), '4 0600')
+  assert.equal(save('6'), '6 0600')
 })
 
 test('a broken cp is told once, in one line', LINUX_ONLY, (t) => {

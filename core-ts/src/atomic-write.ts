@@ -296,19 +296,28 @@ function copyAttributesMac(src: string, tmp: string, fd: number): void {
   }
 }
 
+const CP_LIMIT_MS = 5_000
+/** After a `cp` that hung. The next one would hang as well, and every command waits
+ *  for a save. */
+const CP_REST_MS = 5 * 60_000
+/** On the clock of `performance.now()`. Tests set it back. */
+export const cpRest = { until: 0 }
+
 /** Returns the exit status, or `null` when `cp` was stopped or never started.
  *
  *  `handles` are 3, 4 and so on in the child. The empty environment matters on
  *  macOS: a COMMAND_MODE of `legacy` makes `cp` delete the destination and create
  *  another file in its place. */
 function runCp(cp: string, args: string[], handles: number[]): number | null {
+  if (performance.now() < cpRest.until) return null
   const { status, signal, error, stderr } = spawnSync(cp, args, {
     env: {},
-    timeout: 5_000,
+    timeout: CP_LIMIT_MS,
     killSignal: 'SIGKILL',
     encoding: 'utf8',
     stdio: ['ignore', 'ignore', 'pipe', ...handles],
   })
+  if (errnoName(error) === 'ETIMEDOUT') cpRest.until = performance.now() + CP_REST_MS
   if (error !== undefined) tellLost(error.message)
   else if (status !== 0) {
     /* A `cp` that got paths would name the note in its own words. */
