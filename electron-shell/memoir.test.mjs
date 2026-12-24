@@ -28,7 +28,7 @@
  */
 
 import { strict as assert } from 'node:assert'
-import { readFileSync } from 'node:fs'
+import { chmodSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
@@ -419,4 +419,56 @@ test('Memoir — a not_general_american card is amber and unstruck; the error ca
   assert.deepEqual(grammar, {
     label: 'GRAMMAR', color: tokens.accent, transform: 'uppercase', strike: 'line-through', wash: tokens.errorWash,
   }, 'the grammar card changed' + at)
+})
+
+/* ── THE JOURNAL SAVES ITSELF ───────────────────────────────────────────────
+ * What the page does about it is tests/frontend/memoir-saves.test.mjs.  Here: the
+ * engine's own timers and `performance.now()`, the real core, and a disk that
+ * refuses for a while.  No AI call. */
+test('Memoir — typing reaches the disk by itself, without a pause and after a refused save', { skip: SKIP }, async () => {
+  const app = await cdpLaunch({ files: { 'Note.md': 'note\n', 'Memoir.md': 'day one\n' }, note: 'Note.md' })
+  try {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+    const disk = () => readFileSync(join(app.vault, 'Memoir.md'), 'utf8')
+    const type = (text) => app.evaluate(`(() => {
+      const e = document.getElementById('mm-editor')
+      e.setRangeText(${JSON.stringify(text)}, e.value.length, e.value.length, 'end')
+      e.dispatchEvent(new Event('input', { bubbles: true }))
+      return 1
+    })()`)
+    /** Milliseconds until the disk has it, or null. */
+    const onDisk = async (text, ms) => {
+      for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(20)) if (disk().includes(text)) return Date.now() - t0
+      return null
+    }
+    await app.evaluate(`(document.querySelector('.tab-strip [data-tab="memoir"]').click(), 1)`)
+    for (let i = 0; !(await app.evaluate(`!document.getElementById('mm-editor')?.readOnly`)); i++) {
+      assert.ok(i < 100, 'the journal did not open')
+      await sleep(50)
+    }
+
+    await type('pause ')
+    assert.notEqual(await onDisk('pause ', 3_000), null, 'a pause did not save')
+
+    // 5 s after the first key, plus the save and a slow computer.
+    const t0 = Date.now()
+    let at = null
+    for (let n = 0; at === null && Date.now() - t0 < 9_000; n++) {
+      await type('k' + n + ' ')
+      await sleep(250)
+      if (disk().includes('k0 ')) at = Date.now() - t0
+    }
+    assert.ok(at !== null && at >= 3_000 && at < 7_500, 'typing without a pause was on the disk after ' + at + ' ms')
+
+    chmodSync(app.vault, 0o555)
+    try {
+      await type('refused ')
+      assert.equal(await onDisk('refused ', 2_000), null, 'fixture: the folder still took the save')
+    } finally {
+      chmodSync(app.vault, 0o755)
+    }
+    assert.notEqual(await onDisk('refused ', 8_000), null, 'the save was not tried again without a key')
+  } finally {
+    await app.close()
+  }
 })

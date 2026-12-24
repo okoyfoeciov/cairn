@@ -74,7 +74,7 @@ import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 
 import { credentialForm } from './credential-form'
-import type { CredentialForm, FormClasses } from './credential-form'
+import type { CredentialForm, FormCaret, FormClasses, FormValues } from './credential-form'
 import { paintIcons } from './icons'
 import { fencedBlocks, formatTotpEntry, parseCommentLine, readSeed, totpBlocks, totpCode } from './totp'
 import type { FencedBlock, TotpBlock, TotpEntry, TotpHost } from './totp'
@@ -332,7 +332,96 @@ export function registerSecretsHost(h: SecretsHost | null): void {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * 3.  The viewer — a full takeover of the note pane, not a widget.
+ * 3.  What was typed into a form and not sent.  The viewer is built anew at every
+ *     change of the document and for every other note, so the text of a form has
+ *     to live outside it.
+ *
+ *     IN MEMORY ONLY.  It is a credential: it goes to no file, no log, no crash
+ *     text and not to the main process.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+type FormKind = 'totp' | 'secret'
+
+interface Unsent {
+  readonly kind: FormKind
+  /** The lines of the entry that is edited, or null for a new entry. */
+  entry: string | null
+  values: FormValues
+  caret: FormCaret | null
+  /** The form that shows it now. */
+  form: CredentialForm | null
+}
+
+/** By the key that `renderSecrets` is given. */
+const unsent = new Map<string, Unsent[]>()
+/** The note in the viewer. */
+let shownKey = ''
+let renders = 0
+
+function forget(u: Unsent | null): void {
+  for (const [key, list] of unsent) {
+    const left = list.filter((x) => x !== u)
+    if (left.length > 0) unsent.set(key, left)
+    else unsent.delete(key)
+  }
+}
+
+/** What a form tells, for `credentialForm` and for its own `submit`. */
+interface FormMemory {
+  onText(v: FormValues | null): void
+  /** Before the entry goes into the document: that builds the viewer anew. */
+  sent(): void
+}
+
+/** A form that comes back with its text.  `entry`: see `Unsent`. */
+function keptForm(kind: FormKind, entry: string | null, make: (m: FormMemory) => CredentialForm): CredentialForm {
+  const render = renders
+  let mine: Unsent | null = null
+  const here = (): Unsent[] => unsent.get(shownKey) ?? []
+  const show = (): void => {
+    mine = here().find((u) => u.kind === kind && u.entry === entry && u.form === null) ?? null
+    if (mine === null) return
+    mine.form = form
+    form.restore(mine.values, mine.caret)
+  }
+  const sent = (): void => {
+    if (mine !== null) forget(mine)
+    mine = null
+  }
+  const form = make({
+    sent,
+    onText(v) {
+      if (v === null) {
+        sent()
+        // Another one can wait for this form: an edit whose entry is gone.
+        if (form.el.hidden && render === renders) show()
+      } else if (mine !== null && here().includes(mine)) mine.values = v
+      else if (shownKey !== '') {
+        mine = { kind, entry, values: v, caret: null, form }
+        unsent.set(shownKey, [...here(), mine])
+      }
+    },
+  })
+  show()
+  return form
+}
+
+/** Is there text in the form of any note that was neither sent nor cancelled? */
+export function hasUnsentCredential(): boolean {
+  return unsent.size > 0
+}
+
+/** The note of the form is called `to` now; null when it is gone. */
+export function renameCredentialForm(from: string, to: string | null): void {
+  const list = unsent.get(from)
+  unsent.delete(from)
+  if (to === null) return
+  if (shownKey === from) shownKey = to
+  if (list) unsent.set(to, [...(unsent.get(to) ?? []), ...list])
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 4.  The viewer — a full takeover of the note pane, not a widget.
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 const COPIED_MS = 1200
@@ -587,49 +676,57 @@ const TEXT_EDIT: FormClasses = { ...TEXT_ADD, form: 'nc-secrets-form nc-secrets-
  * IT — E94's rule, and the validation is the REAL decoder, not a regex.
  */
 function totpAddForm(view: EditorView, blocks: readonly TotpBlock[], addBtn: HTMLElement): CredentialForm {
-  return credentialForm({
+  return keptForm('totp', null, (memory) => credentialForm({
     classes: SEED_ADD,
     hint: 'GitHub',
     field: 'seed',
     addBtn,
+    onText: memory.onText,
     submit: ({ label, comment, secret }) => {
       // The seed before the label: a URI may bring the label.
       const read = readSeed(secret)
       if ('problem' in read) return read.problem
       const name = label || read.uriLabel
       if (!name) return 'Enter a label.'
+      memory.sent()
       appendEntry(view, blocks, 'totp', formatTotpEntry(name, comment, read.line))
       return null
     },
-  })
+  }))
 }
 
 function secretAddForm(view: EditorView, blocks: readonly SecretBlock[], addBtn: HTMLElement): CredentialForm {
-  return credentialForm({
+  return keptForm('secret', null, (memory) => credentialForm({
     classes: TEXT_ADD,
     hint: 'Stripe API key',
     field: 'text',
     addBtn,
+    onText: memory.onText,
     submit: ({ label, comment, secret }) => {
       if (!label) return 'Enter a label.'
       const read = readSecretText(secret)
       if ('problem' in read) return read.problem
+      memory.sent()
       appendEntry(view, blocks, 'secret', formatSecretEntry(label, comment, read.secret))
       return null
     },
-  })
+  }))
 }
 
 /**
  * The per-row Edit form.  Prefilled from the entry; Save validates like Add and
  * then REPLACES the entry's own lines (`replaceEntry`), so the neighbouring
  * entries cannot move and nothing is re-serialised.
+ *
+ * It comes back as the edit of exactly these lines and of no others, so that it
+ * never writes over an entry that has taken their place.
  */
 function totpEditForm(view: EditorView, e: TotpEntry): CredentialForm {
-  return credentialForm({
+  return keptForm('totp', view.state.doc.sliceString(e.from, e.to), (memory) => credentialForm({
     classes: SEED_EDIT,
     hint: 'GitHub',
     field: 'seed',
+    onText: memory.onText,
     prefill: () => {
       // Read the document NOW, not from the render-time entry: an otpauth URI
       // line is kept verbatim (the parsed entry holds only its seed, and
@@ -653,26 +750,29 @@ function totpEditForm(view: EditorView, e: TotpEntry): CredentialForm {
       if ('problem' in read) return read.problem
       // The label travels on its own `#` line: the parser attaches a pending
       // label to a URI instead of erroring, so this round-trips to one row.
+      memory.sent()
       replaceEntry(view, e.from, e.to, formatTotpEntry(label, comment, read.line))
       return null
     },
-  })
+  }))
 }
 
 function secretEditForm(view: EditorView, e: SecretEntry): CredentialForm {
-  return credentialForm({
+  return keptForm('secret', view.state.doc.sliceString(e.from, e.to), (memory) => credentialForm({
     classes: TEXT_EDIT,
     hint: 'Stripe API key',
     field: 'text',
+    onText: memory.onText,
     prefill: () => ({ label: e.label, comment: e.comment, secret: e.secret }),
     submit: ({ label, comment, secret }) => {
       if (!label) return 'Enter a label.'
       const read = readSecretText(secret)
       if ('problem' in read) return read.problem
+      memory.sent()
       replaceEntry(view, e.from, e.to, formatSecretEntry(label, comment, read.secret))
       return null
     },
-  })
+  }))
 }
 
 /**
@@ -706,6 +806,7 @@ function appendEntry(
 }
 
 function section(
+  kind: FormKind,
   title: string,
   count: number,
   addLabel: string,
@@ -727,6 +828,10 @@ function section(
   const rows = el('div', 'nc-secrets-rows')
   wrap.appendChild(rows)
   fill(rows)
+  // An edit whose entry is not there any more goes into the Add form.
+  for (const u of unsent.get(shownKey) ?? []) {
+    if (u.kind === kind && u.form === null) u.entry = null
+  }
   const form = makeForm(add)
   wrap.appendChild(form.el)
   add.addEventListener('click', (ev) => {
@@ -739,17 +844,26 @@ function section(
 /**
  * Re-render the whole viewer from the document.  Called when entering secret
  * mode and on every document change while in it — which re-masks every shown
- * secret, the safe direction.  Open add-forms survive because typing in them
- * never touches the document; only a commit (which closes the form) does.
+ * secret, the safe direction.
+ *
+ * `key` names the note: a form with text in it comes back at the next drawing
+ * with the same key.  Without a key no form is remembered.
  */
-export function renderSecrets(root: HTMLElement, view: EditorView): void {
+export function renderSecrets(root: HTMLElement, view: EditorView, key = ''): void {
+  shownKey = key
+  renders++
+  // Before the old forms go: a caret in a removed field is nowhere.
+  for (const u of unsent.get(key) ?? []) {
+    u.caret = u.form?.caret() ?? null
+    u.form = null
+  }
   root.textContent = ''
   const { totps, secrets } = parseSecretFile(view.state)
   const totpEntries: TotpEntry[] = totps.flatMap((b) => [...b.entries])
   const secretEntries = secrets.flatMap((b) => [...b.entries])
 
   root.appendChild(
-    section('code', totpEntries.length, 'Add TOTP secret', (addBtn) => (
+    section('totp', 'code', totpEntries.length, 'Add TOTP secret', (addBtn) => (
       totpAddForm(view, totps, addBtn)
     ), (rows) => {
       if (totpEntries.length === 0) {
@@ -759,7 +873,7 @@ export function renderSecrets(root: HTMLElement, view: EditorView): void {
     })
   )
   root.appendChild(
-    section('secret text', secretEntries.length, 'Add secret text', (addBtn) => (
+    section('secret', 'secret text', secretEntries.length, 'Add secret text', (addBtn) => (
       secretAddForm(view, secrets, addBtn)
     ), (rows) => {
       if (secretEntries.length === 0) {

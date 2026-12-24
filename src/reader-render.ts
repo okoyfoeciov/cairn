@@ -61,6 +61,8 @@ interface RenderContext {
   chapterHref: string
   ids: Map<string, string>
   usedIds: Set<string>
+  /** An id that the book uses more than once -> the number of its last copy. */
+  lastNumber: Map<string, number>
 }
 
 function isExternalUrl(href: string): boolean {
@@ -109,12 +111,15 @@ export function imagePaths(book: EpubBook): string[] {
 
 function nameId(ctx: RenderContext, raw: string): string {
   const first = anchorId(ctx.chapter, raw)
-  let out = first
-  let n = 2
-  while (ctx.usedIds.has(out)) {
-    out = first + '-' + n
+  // An id is never given back, so every number up to the last one is still taken.
+  // Counting from 1 each time freezes the page on a book with one id everywhere.
+  let n = ctx.lastNumber.get(first) ?? 0
+  let out: string
+  do {
     n++
-  }
+    out = n === 1 ? first : first + '-' + n
+  } while (ctx.usedIds.has(out))
+  ctx.lastNumber.set(first, n)
   ctx.usedIds.add(out)
   ctx.ids.set(raw, out)
   return out
@@ -339,6 +344,7 @@ export function renderChapters(doc: Document, book: EpubBook, images: BookImages
       chapterHref: chapter.href,
       ids: new Map<string, string>(),
       usedIds: new Set<string>(),
+      lastNumber: new Map<string, number>(),
     }
     for (const child of chapter.body.children) appendNode(ctx, child, section)
     return section

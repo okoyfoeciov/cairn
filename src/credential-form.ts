@@ -27,10 +27,21 @@ export interface FormValues {
   readonly secret: string
 }
 
+/** Where the caret is: 0 the label, 1 the comment, 2 the secret. */
+export interface FormCaret {
+  readonly field: number
+  readonly from: number
+  readonly to: number
+}
+
 export interface CredentialForm {
   readonly el: HTMLElement
   open(): void
   close(): void
+  /** Null when the caret is not in this form. */
+  caret(): FormCaret | null
+  /** Open with what was typed before, in a form that is gone. */
+  restore(v: FormValues, caret: FormCaret | null): void
 }
 
 const EMPTY: FormValues = { label: '', comment: '', secret: '' }
@@ -49,6 +60,9 @@ export function credentialForm(o: {
   /** Write the entry and answer null, or answer why not: the message is shown
    *  and the form stays open. */
   submit: (v: FormValues) => string | null
+  /** What was typed, at every change of a field.  Null: nothing that could be
+   *  lost, also because the form was sent or cancelled. */
+  onText?: (v: FormValues | null) => void
 }): CredentialForm {
   const el = document.createElement('div')
   el.className = o.classes.form
@@ -97,17 +111,27 @@ export function credentialForm(o: {
     secret.value = v.secret
     msg.textContent = ''
   }
-  const open = (): void => {
+  const values = (): FormValues => ({ label: label.value, comment: comment.value, secret: secret.value })
+  /** The fields as the form opened, before anything was typed. */
+  let start = EMPTY
+  const unfold = (): void => {
     fill(o.prefill?.() ?? EMPTY)
+    // Read back: a field can change the line ends of what it is given.
+    start = values()
     el.hidden = false
     if (o.addBtn) o.addBtn.hidden = true
+  }
+  const open = (): void => {
+    unfold()
     label.focus()
   }
   const close = (): void => {
     el.hidden = true
-    if (!o.addBtn) return
-    o.addBtn.hidden = false
-    fill(EMPTY)
+    if (o.addBtn) {
+      o.addBtn.hidden = false
+      fill(EMPTY)
+    }
+    o.onText?.(null)
   }
   const commit = (): void => {
     const problem = o.submit({ label: label.value.trim(), comment: comment.value.trim(), secret: secret.value })
@@ -117,8 +141,14 @@ export function credentialForm(o: {
 
   save.addEventListener('click', (ev) => { ev.preventDefault(); commit() })
   cancel.addEventListener('click', (ev) => { ev.preventDefault(); close() })
-  const inputs: HTMLElement[] = [label, comment, secret]
-  for (const input of inputs) {
+  const inputs = [label, comment, secret]
+  for (const input of inputs as HTMLElement[]) {
+    input.addEventListener('input', () => {
+      const v = values()
+      const none = v.label + v.comment + v.secret === ''
+      const same = v.label === start.label && v.comment === start.comment && v.secret === start.secret
+      o.onText?.(none || same ? null : v)
+    })
     const text = input === secret && o.field === 'text'
     input.addEventListener('keydown', (ev) => {
       // F79: the Return or Escape that ends an IME composition belongs to the IME.
@@ -130,7 +160,25 @@ export function credentialForm(o: {
     })
   }
 
-  return { el, open, close }
+  const caret = (): FormCaret | null => {
+    const field = inputs.findIndex((i) => i === document.activeElement)
+    const at = inputs[field]
+    return at ? { field, from: at.selectionStart ?? 0, to: at.selectionEnd ?? 0 } : null
+  }
+  const restore = (v: FormValues, at: FormCaret | null): void => {
+    unfold()
+    fill(v)
+    const input = at && inputs[at.field]
+    if (!input) return
+    input.focus()
+    try {
+      input.setSelectionRange(at.from, at.to)
+    } catch {
+      /* a shim field may not implement selection */
+    }
+  }
+
+  return { el, open, close, caret, restore }
 }
 
 function button(cls: string, text: string): HTMLButtonElement {
