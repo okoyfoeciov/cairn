@@ -574,6 +574,23 @@ describe('a dead disk', { concurrency: true, timeout: 30_000 }, () => {
     assert.equal(nas.text('b.epub'), 'a book')
   })
 
+  test('while a note is saved a disk that is only slow is not called lost', async () => {
+    const nas = newDisk('nas')
+    const app = await App.start({ recents: [nas.vault] })
+    await app.client.openVault(nas.vault)
+    app.log.length = 0
+    nas.die()
+    const save = app.end('save', app.save('Top.md', 'a slow save\n'))
+    const list = app.end('list', app.client.recentVaults())
+    await until('the disk was asked', () => asked.includes(nas.vault))
+    await sleep(3 * DISK_ANSWER_MS)
+    assert.deepEqual(app.log, [])
+    nas.revive()
+    await Promise.all([save, list])
+    assert.deepEqual(app.log, ['save done', 'list done'])
+    assert.equal(nas.text('Top.md'), 'a slow save\n')
+  })
+
   test('a vault that does not open leaves the list of the others usable', async () => {
     const nas = newDisk('nas')
     const local = newDisk('local')

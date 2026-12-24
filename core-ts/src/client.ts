@@ -23,7 +23,7 @@ const CLOSE_POLL_MS = 50
  *  the page had none either. */
 const STOOD_STILL_MS = 500
 /** How long the last `state.json` write may take, which first waits for what the
- *  core is doing. */
+ *  core is doing. On a disk that answers it gets the time that the close has left. */
 export const LAST_FLUSH_MS = 2_000
 /** How long the threads may take to end. */
 const THREADS_END_MS = 500
@@ -35,6 +35,9 @@ export const DISK_ANSWER_MS = 2_000
 /** The same while a book is imported. A slow network first has to send what is
  *  still on its way, and the answer comes after that. */
 const IMPORT_ANSWER_MS = 30_000
+/** And during any other change: a network disk that wakes up, or is busy with the
+ *  flush of a note, keeps every question waiting. */
+const CHANGE_ANSWER_MS = 8_000
 /** How long the core may wait for one answer, of a disk that is alive, while the
  *  user wants to get to another vault. A disk may have to start turning first. */
 const ONE_WAIT_MS = 15_000
@@ -71,6 +74,15 @@ function canDoWithout(root: string | undefined, { method, args }: Call): boolean
   if (method === 'openVault') return args[0] !== root
   return FREE_OF_THE_VAULT.has(method) || method === 'saveUiState'
 }
+
+/** How long the disk may take to say that it is alive. */
+function answerMs(atWork: Call | undefined): number {
+  if (atWork?.method === 'importEpub') return IMPORT_ANSWER_MS
+  return isChange(atWork) ? CHANGE_ANSWER_MS : DISK_ANSWER_MS
+}
+
+const isChange = (call: Call | undefined): boolean =>
+  call !== undefined && MUTATIONS.has(call.method)
 
 /** The vault that a thread has open, or was just opening. */
 function vaultOf({ atWork, root }: CoreThread): string | undefined {
@@ -194,10 +206,8 @@ class CoreClient {
       if (atWork === call) continue
       const root = vaultOf(thread)
       if (root === undefined) continue
-      const isChange = atWork !== undefined && MUTATIONS.has(atWork.method)
-      const isStuck = thread.msInOneWait() >= this.#oneWaitMs && !isChange
-      const ms = atWork?.method === 'importEpub' ? IMPORT_ANSWER_MS : DISK_ANSWER_MS
-      if (!isStuck && (await diskAnswers(root, ms))) continue
+      const isStuck = thread.msInOneWait() >= this.#oneWaitMs && !isChange(atWork)
+      if (!isStuck && (await diskAnswers(root, answerMs(atWork)))) continue
       const stillHeld = thread.waitsFor(call) && thread.atWork === atWork
       if (stillHeld) this.#giveUpThread(root)
     }

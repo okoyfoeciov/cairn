@@ -1032,9 +1032,11 @@ nothing can end it. When the user turns to another vault, the core asks `df`, gi
 up and starts a new one; the vault is then reported lost, with the bar of CONTRACT §7.3 case 8. What
 that leaves:
 
-- **It takes a moment:** about 4 s after opening another vault, about 30 s while a book is being
-  imported, because a slow import must not be taken for a dead disk, and 15 s when only one file does
-  not answer and its disk does (Linux only).
+- **It takes a moment:** about 4 s after opening another vault, 10 s when a save or another change was
+  at work, 30 s while a book is being imported, and 15 s when only one file does not answer and its disk
+  does (Linux only). A disk that wakes up, or that has a flush to do, must not be taken for a dead one:
+  one that needs more than 8 s to say how much room it has is still reported lost during a save. The
+  text is safe in the page then, and *Re-open* brings the vault back.
 - **A save sent to the dead disk is refused,** and the page keeps its text.
 - **Until the old thread ends, saves of other vaults lose Finder tags, extended attributes and
   access lists** (one line in the log says so). The attributes are copied by `cp`, and starting a
