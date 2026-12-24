@@ -157,6 +157,10 @@ interface CheckResult {
 /* ── the view ───────────────────────────────────────────────────────────── */
 
 const SAVE_IDLE_MS = 700 // memoir's own autosave beat (the note editor's is 800, editor.ts)
+/** §7.2: the longest that typing without a pause can put a save off. */
+const SAVE_MAX_MS = 5000
+/** Saves that one `flush` makes while somebody goes on typing. */
+const FLUSH_ROUNDS = 4
 
 function el(tag: string, cls: string, text?: string): HTMLElement {
   const e = document.createElement(tag)
@@ -236,6 +240,9 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   let flags = 0
   let dirty = false
   let saveTimer: number | null = null
+  /** When the first key came that no save has taken yet.  `performance.now()`: the
+   *  clock of the computer can be set back. */
+  let unsavedSince: number | null = null
   let inFlight = false
   let queued = false
   // F50: the session token. A load or write that is still running when the
@@ -408,6 +415,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   async function flushSave(): Promise<void> {
     if (!loaded || inFlight || !dirty) return
+    unsavedSince = null
     setDirty(false)
     inFlight = true
     setStatus('Saving…')
@@ -441,6 +449,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   function scheduleSave(ms: number): void {
     if (saveTimer !== null) window.clearTimeout(saveTimer)
+    const limit = unsavedSince === null ? ms : unsavedSince + SAVE_MAX_MS - performance.now()
     saveTimer = window.setTimeout(() => {
       saveTimer = null
       if (!loaded) return
@@ -451,10 +460,11 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       void flushSave().catch(() => {
         /* reported inside; the buffer stays dirty for the next beat */
       })
-    }, ms)
+    }, Math.max(0, Math.min(ms, limit)))
   }
 
   editor.addEventListener('input', () => {
+    unsavedSince ??= performance.now()
     setDirty(true)
     drafts.touch()
     setStatus('Editing')
@@ -789,11 +799,17 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       // for bytes that may still fail. No time cap: the §1.6 watchdog bounds
       // the quit handshake, and a bounded wait here is what cleared a buffer
       // under its own write.
-      while (inFlight) {
-        await new Promise((res) => setTimeout(res, 50))
+      //
+      // More than once, because a key that comes during a save is not in it, and
+      // that is no refusal.  A refused save ends this at once: it throws.
+      for (let i = 0; i < FLUSH_ROUNDS; i++) {
+        while (inFlight) {
+          await new Promise((res) => setTimeout(res, 50))
+        }
+        await flushSave()
+        if (!dirty) return
       }
-      await flushSave()
-      if (dirty) throw { kind: 'conflict', message: 'the journal was not saved' }
+      throw { kind: 'conflict', message: 'the journal was not saved' }
     },
     isDirty: () => dirty,
     unsaved: () => dirty || inFlight,
@@ -807,6 +823,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       flags = d.flags
       loaded = true
       editor.readOnly = false
+      unsavedSince = performance.now()
       setDirty(true)
       drafts.touch()
       setStatus('Editing')
@@ -835,6 +852,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       // discards the landing, and no timer must revive it.
       inFlight = false
       queued = false
+      unsavedSince = null
       // F49: a switch that leaves the page visible strands a dead page (and a
       // dead tab) in the new vault — `openMemoir` early-returns on visible.
       host.hidden = true

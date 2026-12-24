@@ -15,6 +15,7 @@ import { installGlobals, AElement, ADocument } from './_minidom.mjs'
 const PAUSE = 1_000
 /** `FLAG_CRLF`: any value but 0 shows that it is passed on. */
 const FLAGS = 2
+const EIO = { kind: 'io', message: 'EIO: i/o error' }
 
 /** The one dialog of this page: a test answers it by `page.answer`. */
 const askTest = {
@@ -55,6 +56,8 @@ async function journal(t, text = 'day one\n') {
     /** Another program writes the journal. */
     outside(body) { disk.text = body; disk.mtimeMs += 100 },
     async tick(ms) { t.mock.timers.tick(ms); await beats() },
+    /** Time goes by in small steps, so that a timer set on the way fires too. */
+    async wait(ms) { for (; ms > 0; ms -= 100) await page.tick(Math.min(ms, 100)) },
     async type(more) { page.editor.value += more; page.editor.dispatch('input', {}); await beats() },
   }
   const wait = async () => { const g = page.gate; page.gate = null; if (g) await g }
@@ -360,4 +363,60 @@ test('nothing of the last vault is saved or sent after a switch', async (t) => {
   await j.tick(5 * PAUSE)
   assert.equal(j.log.writes.length, before)
   assert.deepEqual([j.editor.value, j.editor.readOnly, j.view.isDirty(), j.view.visible()], ['', true, false, false])
+})
+
+/* ═══ Typing without a pause (§7.2) ═══════════════════════════════════════ */
+
+test('typing without a pause is saved at the latest 5 s after the first unsaved key', async (t) => {
+  const j = await journal(t)
+  const at = []
+  let seen = 0
+  for (let ms = 0; ms < 15_000; ms += 300) {
+    await j.type('x')
+    await j.tick(300)
+    if (j.log.writes.length > seen) { seen = j.log.writes.length; at.push(ms + 300) }
+  }
+  assert.deepEqual(at, [5_100, 10_200], 'the limit counts again from the first key after each save')
+  assert.deepEqual(j.log.errors, [])
+  await j.tick(PAUSE)
+  assert.equal(j.disk.text, j.editor.value)
+})
+
+test('a clock that is set back does not put the save off', async (t) => {
+  const j = await journal(t)
+  let mono = 0
+  t.mock.method(performance, 'now', () => mono)
+  t.mock.method(Date, 'now', () => 1_000_000 - 100 * mono)
+  for (; mono < 6_000; mono += 300) { await j.type('x'); await j.tick(300) }
+  assert.equal(j.log.writes.length, 1)
+})
+
+/* ═══ A quit while somebody types (§1.6) ══════════════════════════════════ */
+
+test('flush saves what was typed during its save, up to four times, and stops at a refusal', async (t) => {
+  for (const [rounds, want] of [[3, 'saved'], [4, 'not saved']]) {
+    const j = await journal(t)
+    await j.type('0 ')
+    let slow = later()
+    j.gate = slow.p
+    const flushed = j.view.flush().then(() => 'saved', () => 'not saved')
+    for (let i = 1; i <= rounds; i++) {
+      await beats()
+      await j.type(i + ' ')
+      const next = later()
+      const open = slow.open
+      if (i < rounds) { slow = next; j.gate = next.p }
+      open()
+    }
+    assert.equal(await flushed, want)
+    assert.equal(j.log.writes.length, 4)
+    assert.equal(j.view.unsaved(), want === 'not saved')
+    assert.deepEqual(j.log.errors, [], 'nothing was refused')
+    t.mock.timers.reset()
+  }
+  const j = await journal(t)
+  await j.type('0 ')
+  j.refuse = EIO
+  assert.equal(await j.view.flush().then(() => 'saved', (e) => e.kind), 'io')
+  assert.equal(j.log.writes.length, 1)
 })
