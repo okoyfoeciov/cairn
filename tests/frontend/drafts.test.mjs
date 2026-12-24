@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fakeTime } from './_clock.mjs'
 import { askAfterCrashLoop, createCrashLoop, createDraftStore } from '../../electron-shell/drafts.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
@@ -178,7 +179,7 @@ before(async () => {
 })
 
 test('the first change goes out at once, a burst is spaced, and the last text always goes', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  fakeTime(t)
   let text = ''
   const sent = []
   const s = D.createDraftSender({ snapshot: () => draft({ text }), send: (d) => sent.push(d && d.text) })
@@ -191,7 +192,7 @@ test('the first change goes out at once, a burst is spaced, and the last text al
 })
 
 test('a copy that is slow to send is sent less often', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  fakeTime(t)
   let n = 0
   const s = D.createDraftSender({ snapshot: () => draft(), send: () => { n++; t.mock.timers.setTime(Date.now() + 40) } })
   s.touch(); t.mock.timers.tick(0)
@@ -201,8 +202,19 @@ test('a copy that is slow to send is sent less often', (t) => {
   assert.equal(n, 2)
 })
 
+test('a clock that is set back holds no copy up', (t) => {
+  fakeTime(t)
+  let n = 0
+  const s = D.createDraftSender({ snapshot: () => draft(), send: () => { n++ } })
+  s.touch(); t.mock.timers.tick(0)
+  const now = Date.now() - 60_000
+  t.mock.method(Date, 'now', () => now)
+  s.touch(); t.mock.timers.tick(250)
+  assert.equal(n, 2)
+})
+
 test('a clear cancels a waiting send, and says nothing when nothing was sent', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  fakeTime(t)
   const sent = []
   const s = D.createDraftSender({ snapshot: () => draft(), send: (d) => sent.push(d && d.text) })
   s.touch(); s.clear(); t.mock.timers.tick(1000)
@@ -213,7 +225,7 @@ test('a clear cancels a waiting send, and says nothing when nothing was sent', (
 })
 
 test('the copy waits for a scroll to end', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  fakeTime(t)
   let busy = true
   const sent = []
   const s = D.createDraftSender({ snapshot: () => draft(), send: (d) => sent.push(d), busy: () => busy })

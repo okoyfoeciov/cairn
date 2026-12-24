@@ -890,7 +890,7 @@ export function mountEditor(host: HTMLElement): void {
   // layout-forcing read here would cost a frame on every frame of every fling.
   view.scrollDOM.addEventListener(
     'scroll',
-    () => { scrollingUntil = Date.now() + SCROLL_QUIET_MS },
+    () => { scrollingUntil = performance.now() + SCROLL_QUIET_MS },
     { passive: true }
   )
 
@@ -1507,8 +1507,9 @@ function cancelTimers(): void {
   if (maxTimer !== null) { clearTimeout(maxTimer); maxTimer = null }
 }
 
+/** Not `Date`: with the clock set back, a scroll would seem to go on for hours. */
 function scrollBusy(): boolean {
-  return Date.now() < scrollingUntil
+  return performance.now() < scrollingUntil
 }
 
 function scheduleAutosave(): void {
@@ -1528,7 +1529,9 @@ function scheduleAutosave(): void {
  */
 function timerFired(reason: FlushReason): void {
   if (scrollBusy()) {
-    idleTimer = setTimeout(() => { idleTimer = null; timerFired(reason) }, SCROLL_QUIET_MS)
+    // The ceiling waits on its own timer: the next key takes the idle one away.
+    if (reason === 'max') maxTimer = setTimeout(() => { maxTimer = null; timerFired('max') }, SCROLL_QUIET_MS)
+    else idleTimer = setTimeout(() => { idleTimer = null; timerFired(reason) }, SCROLL_QUIET_MS)
     return
   }
   void backgroundFlush(reason)
