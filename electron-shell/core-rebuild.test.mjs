@@ -22,6 +22,7 @@ import process from 'node:process'
 import { test } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as esbuild from 'esbuild'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CORE = join(HERE, 'core')
@@ -46,6 +47,21 @@ process.stdin.once('data', async () => {
   process.exit(0)
 })
 `
+
+// The threads are started from the text of these files, not from their paths: an
+// import of a file beside them would have nothing to start from.
+test('each file of the core stands alone: it imports nothing but Node itself', async () => {
+  execFileSync(process.execPath, [BUILD], { stdio: 'pipe' })
+  for (const f of ['client.mjs', 'worker.mjs', 'search-worker.mjs']) {
+    const { metafile } = await esbuild.build({
+      entryPoints: [join(CORE, f)], bundle: true, format: 'esm', platform: 'neutral',
+      external: ['*'], metafile: true, write: false, logLevel: 'silent',
+    })
+    const imports = Object.values(metafile.inputs).flatMap((i) => i.imports.map((x) => x.path))
+    assert.notDeepEqual(imports, [], `${f}: the test sees no import at all`)
+    assert.deepEqual(imports.filter((path) => !path.startsWith('node:')), [], f)
+  }
+})
 
 test('a rebuild takes no file of the core away, and a core that runs goes on working', { timeout: 60_000 }, async () => {
   // Once before, so that the second build writes the same bytes and a size can be compared.

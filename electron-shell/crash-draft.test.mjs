@@ -14,7 +14,11 @@ import { strict as assert } from 'node:assert'
 import { existsSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { launch, SKIP, sleep } from './cdp-drive.mjs'
+import { launch, SKIP as NO_APP, sleep } from './cdp-drive.mjs'
+import { noInotify } from './have-inotify.mjs'
+
+// Three apps at a time, three instances each.
+const SKIP = NO_APP || await noInotify(9)
 
 const NOTE = 'Note.md'
 const DISK = 'first line\n'
