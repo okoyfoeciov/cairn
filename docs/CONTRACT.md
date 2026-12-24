@@ -5037,7 +5037,7 @@ more**: it runs on Debian and on macOS.
    rename in step 8.
 2. **The atomic write sequence is fixed:**
    ```
-   1  conflict check: if baseMtimeMs is present and disk mtime != it -> Conflict{diskMtimeMs}
+   1  conflict check: if baseMtimeMs is a number and the disk holds another version -> Conflict{diskMtimeMs}
    1b if create == false and the destination does not exist         -> NotFound       [B17]
    1c if create == true  and the destination DOES exist             -> AlreadyExists  [X16]
    2  denormalise(text, flags) in the CORE; more than 8 MiB of it   -> TooLarge       [M51]
@@ -5057,7 +5057,10 @@ more**: it runs on Debian and on macOS.
    11 on any error between step 4 and step 8: delete tmp
    ```
    `baseMtimeMs` is `number | null` on the wire, and the core's thread refuses `undefined`, which is
-   what a dropped field arrives as. Step 7 uses `0o644` for a new note — what most editors
+   what a dropped field arrives as. Another version in step 1 is another time in whole milliseconds,
+   which is all that the page knows. For the last 16 notes that the core has read to the page or saved
+   it also compares the microseconds and the size, because a program that formats a note as soon as it
+   is saved writes within the same millisecond. Step 7 uses `0o644` for a new note — what most editors
    do — and `0o600` when the first text of a new or empty note is a credentials note. A note that has
    text keeps the rights that somebody gave it. When the old group cannot be kept, the other one gets
    no right that not everybody has. A file named `<stem>.conflict-<digits>.md`, or with `-<n>` behind
