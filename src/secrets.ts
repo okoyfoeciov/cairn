@@ -411,13 +411,18 @@ export function hasUnsentCredential(): boolean {
   return unsent.size > 0
 }
 
-/** The note of the form is called `to` now; null when it is gone. */
+/** The note of the form, or a folder above it, is called `to` now; null when it is
+ *  gone. */
 export function renameCredentialForm(from: string, to: string | null): void {
-  const list = unsent.get(from)
-  unsent.delete(from)
-  if (to === null) return
-  if (shownKey === from) shownKey = to
-  if (list) unsent.set(to, [...(unsent.get(to) ?? []), ...list])
+  const goesToo = (key: string): boolean => key === from || key.startsWith(from + '/')
+  if (to !== null && goesToo(shownKey)) shownKey = to + shownKey.slice(from.length)
+  for (const [key, list] of [...unsent]) {
+    if (!goesToo(key)) continue
+    unsent.delete(key)
+    if (to === null) continue
+    const next = to + key.slice(from.length)
+    unsent.set(next, [...(unsent.get(next) ?? []), ...list])
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

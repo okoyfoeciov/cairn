@@ -268,6 +268,34 @@ test('a rename takes the text along, also while the form is open; a deleted note
   assert.equal(v.opened(), 0)
 })
 
+test('a renamed folder takes the text of the notes in it along, and a deleted one takes it away', () => {
+  const v = viewer('v\nDir/Sub/Keys.md')
+  v.add(1).open()
+  v.add(1).type('name', 'New')
+  v.show('v\nDirt/Keys.md')
+  v.add(1).open()
+  v.add(1).type('name', 'Beside it')
+  for (const key of ['v\nNew/Sub/Keys.md', 'v\nNew']) used.add(key)
+  M.renameCredentialForm('v\nDir', 'v\nNew')
+  v.show('v\nDir/Sub/Keys.md')
+  assert.equal(v.opened(), 0)
+  v.show('v\nNew/Sub/Keys.md')
+  assert.deepEqual(v.add(1).seen, ['New', '', ''])
+
+  // The note on the screen, and a form that nobody has typed into yet.
+  M.renameCredentialForm('v\nNew', 'v\nDir')
+  v.add(0).open()
+  v.add(0).type('name', 'Later')
+  v.show('v\nDir/Sub/Keys.md')
+  assert.deepEqual([v.add(0).seen, v.add(1).seen], [['Later', '', ''], ['New', '', '']])
+
+  M.renameCredentialForm('v\nDir', null)
+  v.show('v\nDir/Sub/Keys.md')
+  assert.equal(v.opened(), 0)
+  v.show('v\nDirt/Keys.md')
+  assert.deepEqual(v.add(1).seen, ['Beside it', '', ''], 'a name that only begins alike')
+})
+
 test('words typed after they were forgotten are remembered again', () => {
   const v = viewer()
   v.add(1).open()
