@@ -92,7 +92,7 @@ export function coreCommands(core) {
     write_note: ({ path, text, flags, baseMtimeMs, create }) =>
       core.writeNote(path, text, flags, baseMtimeMs, create),
 
-    create_note: ({ parent, name }) => core.createNote(parent, name ?? null),
+    create_note: ({ parent, name, text }) => core.createNote(parent, name ?? null, text ?? null),
     create_folder: ({ parent, name }) => core.createFolder(parent, name ?? null),
     rename_entry: ({ path, new_name }) => core.renameEntry(path, new_name),
     delete_entry: ({ path, permanent }) => core.deleteEntry(path, permanent),

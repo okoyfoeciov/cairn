@@ -444,6 +444,7 @@ test('an argument of the wrong type is a mistake in the page, and nothing is don
     ['writeNote', ['New.md', body, 0, null, 1]],
     ['createNote', [undefined, 'x']],
     ['createNote', ['', 7]],
+    ['createNote', ['', 'x', 7]],
     ['createFolder', ['', false]],
     ['importEpub', [undefined, '']],
     ['importEpub', ['/x.epub', undefined]],

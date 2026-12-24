@@ -93,7 +93,7 @@ test('a held journal text goes to the journal, and does not keep the last note f
   assert.deepEqual(calls.argsOf('openNote').map((a) => a[0]), ['Last.md'])
 })
 
-test('the secret template goes into no other note when the new file does not open', async () => {
+test('a secret file is made with its template in it, by one command, and then opened', async () => {
   for (const ok of [true, false]) {
     const { calls, got, apply } = await bootMain({
       './ipc:createNote': () => Promise.resolve({ path: 'New.md' }),
@@ -105,7 +105,12 @@ test('the secret template goes into no other note when the new file does not ope
     got.treeHost.onContextMenu({ clientX: 1, clientY: 1 }, null, false)
     calls.argsOf('emptySpaceMenu')[0][0].newSecret()
     await quietly(async () => { await calls.argsOf('beginCreate')[0][1].onCommit('New.md'); await drain() })
-    assert.equal(calls.countOf('fillEmptyNote'), ok ? 1 : 0)
+    const [[parent, name, text], ...more] = calls.argsOf('createNote')
+    assert.deepEqual([parent, name, more.length], ['', 'New.md', 0])
+    // The page's other modules are stand-ins here, with the names of the real ones.
+    assert.equal(text?.name, 'SECRET_TEMPLATE')
+    assert.deepEqual(calls.argsOf('openNote').map((a) => a[0]), ['New.md'])
+    assert.equal(calls.countOf('writeNote') + calls.countOf('flushNow'), 0)
   }
 })
 

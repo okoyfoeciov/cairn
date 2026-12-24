@@ -325,9 +325,10 @@ export function writeNote(
  * payload on one code path (§1.3).
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/** §1.3 command 10.  `parent` is "" for the vault root (§1.1). */
-export function createNote(parent: VaultPath, name?: string): Promise<CreateResult> {
-  return call<CreateResult>('create_note', { parent, name: name ?? null })
+/** §1.3 command 10.  `parent` is "" for the vault root (§1.1).  With `text` the
+ *  file never exists without it. */
+export function createNote(parent: VaultPath, name?: string, text?: string): Promise<CreateResult> {
+  return call<CreateResult>('create_note', { parent, name: name ?? null, text: text ?? null })
 }
 
 /** §1.3 command 11. */

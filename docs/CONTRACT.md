@@ -3388,7 +3388,7 @@ a dated record of a ruling that added none.
 | 7 | `set_sort` | `setSort(sort: SortMode \| number): Promise<number>` → new epoch | JSON |
 | 8 | `read_note` | `readNote(path: VaultPath, claimOpen?: boolean): Promise<NoteRead>` | **raw out**, §2 frame; `claimOpen: false` reads without making the note the §1.4 open-note filter's subject; a non-`.md` path is `invalidPath` (§0.59 E112) |
 | 9 | `write_note` | `writeNote(path, text, flags, baseMtimeMs: number \| null, create: boolean): Promise<WriteReceipt>` | **raw in**, typed args; a non-`.md` path is `invalidPath` (§0.59 E112) |
-| 10 | `create_note` | `createNote(parent: VaultPath, name?: string): Promise<CreateResult>` | JSON |
+| 10 | `create_note` | `createNote(parent: VaultPath, name?: string, text?: string): Promise<CreateResult>` | JSON; with `text` the file never exists without it (§7.3 case 18) |
 | 11 | `create_folder` | `createFolder(parent: VaultPath, name?: string): Promise<CreateResult>` | JSON |
 | 12 | `rename_entry` | `renameEntry(path: VaultPath, newName: string): Promise<RenameResult>` | JSON |
 | 13 | `delete_entry` | `deleteEntry(path: VaultPath, permanent: boolean): Promise<DeleteResult>` | JSON |
@@ -5414,6 +5414,11 @@ through the modal-confirmed **Delete secret** dialog, which has NO Trash and the
 (Return lands on Cancel). *Test:* a vault holding a secret file and a plain note with the same text;
 assert a content search hits only the plain note, and that a secret-entry delete writes the block
 away only after the confirm.
+*Creating one:* an empty file is an ordinary note, and a credential typed into it would be visible and
+searched. So `create_note` gets the template as its `text`: the core writes and flushes it beside the
+name, `0o600`, and then gives it the name with a hard link, which replaces nothing. On a disk without
+hard links the name is claimed first, by an empty file that a rename replaces at once. *Test:* close
+the app while the name of a new secret file is still being typed; the file has its template.
 
 **19 — The delete confirm, and a multi-delete.**
 *Invariant:* a non-dirty delete is still confirmed, and a shift-selection of N entries asks N times.

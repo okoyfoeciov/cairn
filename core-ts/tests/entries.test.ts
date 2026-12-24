@@ -22,7 +22,7 @@ import fs, {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { constants as os, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
@@ -187,6 +187,85 @@ test('a conflict copy can be read by nobody who may not read the note', (t) => {
   const { abs } = createNote(dir, 'Group.conflict-2', new SelfWrites())
   assert.equal(statSync(abs).gid, other)
   assert.equal(statSync(abs).mode & 0o777, 0o640)
+})
+
+const SECRET = '---\ncairn-type: secrets\n---\n\n```secret\n```\n'
+
+/* The app can end at any moment, and an empty file is an ordinary note. */
+test('a secret file has its text from the moment it has its name', (t) => {
+  const dir = tempDir(t)
+  const sw = new SelfWrites()
+  const abs = join(dir, 'Bank.md')
+  const real = { ...fs }
+  const seen: string[] = []
+  const look = (): void => {
+    const now = existsSync(abs) ? read(abs) : 'no file'
+    if (seen.at(-1) !== now) seen.push(now)
+  }
+  const changes = ['openSync', 'writeSync', 'closeSync', 'fchmodSync', 'linkSync', 'renameSync', 'unlinkSync'] as const
+  const watched = changes.map((name) => [
+    name,
+    (...args: never[]) => {
+      const result = (real[name] as (...a: never[]) => unknown)(...args)
+      look()
+      return result
+    },
+  ])
+  const restore = patchBuiltin(t, fs, Object.fromEntries(watched))
+  const made = createNote(dir, 'Bank', sw, SECRET)
+  restore()
+  assert.deepEqual(seen, ['no file', SECRET])
+  assert.deepEqual(made, { abs, name: 'Bank.md' })
+  assert.equal(statSync(abs).mode & 0o7777, 0o600)
+  assert.equal(statSync(abs).nlink, 1)
+  assert.ok(matchesOnDisk(sw, abs))
+  assert.deepEqual(entries(dir), ['Bank.md'])
+  assert.deepEqual([1, 2].map(() => createNote(dir, null, sw, SECRET).name), ['Untitled.md', 'Untitled 1.md'])
+})
+
+test('a note made with a text has the rights of any new note, unless it is secret', (t) => {
+  const dir = tempDir(t)
+  const plain = statSync(createNote(dir, 'Empty', new SelfWrites()).abs).mode
+  assert.equal(statSync(createNote(dir, 'Text', new SelfWrites(), 'text\n').abs).mode, plain)
+})
+
+test('a secret file never takes a name that something has, also not at the last moment', (t) => {
+  const dir = tempDir(t)
+  const sw = new SelfWrites()
+  write(join(dir, 'Taken.md'), 'mine')
+  symlinkSync(join(dir, 'gone'), join(dir, 'Link.md'))
+  const before = entries(dir)
+  for (const name of ['Taken', 'Taken.md', 'Link']) {
+    const { wire } = refused(() => createNote(dir, name, sw, SECRET))
+    assert.deepEqual(wire, refused(() => createNote(dir, name, sw)).wire, name)
+  }
+  assert.deepEqual([entries(dir), read(join(dir, 'Taken.md')), sw.size], [before, 'mine', 0])
+
+  const restore = patchBuiltin(t, fs, {
+    linkSync: (from, to) => {
+      write(String(to), 'theirs')
+      linkSync(from, to)
+    },
+  })
+  const { wire } = refused(() => createNote(dir, 'Late', sw, SECRET))
+  restore()
+  assert.deepEqual(wire, { kind: 'alreadyExists', path: 'Late.md' })
+  assert.deepEqual([entries(dir), read(join(dir, 'Late.md'))], [[...before, 'Late.md'].sort(), 'theirs'])
+})
+
+test('a secret file that cannot be written leaves nothing behind', (t) => {
+  const dir = tempDir(t)
+  const full = Object.assign(new Error('ENOSPC'), { code: 'ENOSPC', errno: -os.errno.ENOSPC })
+  const restore = patchBuiltin(t, fs, {
+    writeSync: () => {
+      throw full
+    },
+  })
+  const { wire } = refused(() => createNote(dir, 'Bank', new SelfWrites(), SECRET))
+  restore()
+  assert.equal(wire.kind, 'io')
+  assert.match(String((wire as { message?: string }).message), /^No space left on device/)
+  assert.deepEqual(entries(dir), [])
 })
 
 test('folders do not get .md', (t) => {

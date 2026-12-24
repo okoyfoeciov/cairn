@@ -1437,19 +1437,6 @@ export function restoreDraft(d: DraftBody): boolean {
 }
 
 /**
- * Secret-file creation's second half (`entry-flows.ts` does the `createNote`): fill
- * a fresh EMPTY note with the template.  Refuses anything else — overwriting
- * a non-empty document from a creation gesture would be data loss wearing a
- * template's clothes.  The dispatch flips secret mode on through `onUpdate`.
- */
-export function fillEmptyNote(text: string): boolean {
-  if (!view || !open || secretMode) return false
-  if (view.state.doc.length !== 0) return false
-  view.dispatch({ changes: { from: 0, insert: text }, userEvent: 'input.secret-template' })
-  return true
-}
-
-/**
  * Clicking a search result opens the note and SELECTS the match (spec-05 §9,
  * `SearchDeps.openResult(rel, line, col, len)`).  This is the second half, and
  * it is here because the CM6 `EditorView` is module-private and there is

@@ -148,7 +148,8 @@ const COMMANDS: Record<string, (a: Args) => unknown> = {
       },
       bytes(body)
     ),
-  createNote: ([parent, name]) => core.createNote(string(parent), stringOrNull(name)),
+  createNote: ([parent, name, text]) =>
+    core.createNote(string(parent), stringOrNull(name), stringOrNull(text)),
   createFolder: ([parent, name]) => core.createFolder(string(parent), stringOrNull(name)),
   importEpub: ([source, parent]) => core.importEpub(string(source), string(parent)),
   renameEntry: ([path, newName]) => core.renameEntry(string(path), string(newName)),

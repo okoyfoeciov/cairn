@@ -369,17 +369,11 @@ test('New secret file names through the inline row, with the dialog fallback', a
     'the commit of the row, or of the dialog, does not reach the shared second half')
 })
 
-test('New secret file refreshes after the template write, so the row turns blue now', async () => {
-  // The reported defect: the create-time refresh ran while the file was still
-  // empty (ordinary), and `Node.mtime` is whole seconds, so the template write
-  // in that same second did not move the secret cache's key.  The row only
-  // turned blue after a later refresh or a restart.  The writer must ask again
-  // AFTER the flush; the core's half invalidates the cached verdict.
+test('New secret file refreshes once the template is in the file, so the row turns blue now', async () => {
   const body = functionSource(read('src/entry-flows.ts'), 'createSecretNote', 'entry-flows.ts')
-  const flush = body.indexOf("await editorFlush('manual')")
-  const refresh = body.indexOf('await refreshTree()', flush)
-  assert.ok(flush >= 0, 'the template is never flushed')
-  assert.ok(refresh > flush, 'the secret mark is not re-read after the template lands')
+  const made = body.indexOf('await createNote(parent, name, SECRET_TEMPLATE)')
+  assert.ok(made >= 0, 'the file is made without its template')
+  assert.ok(body.indexOf('await refreshTree()', made) > made, 'the secret mark is not read after that')
 })
 
 test('Delete applies to the whole shift-selection: one confirm PER file, in order', async () => {

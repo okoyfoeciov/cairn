@@ -325,10 +325,12 @@ export class Core {
     return receipt
   }
 
-  createNote(parent: string, name: string | null): CreateResult {
+  /** `text` is in the file from the start, or there is no file. */
+  createNote(parent: string, name: string | null, text: string | null = null): CreateResult {
     const { abs } = this.#resolve(parent)
-    const made = createNote(abs, name, this.#selfWrites)
-    return { path: joinRel(parent, made.name), epoch: this.#repairAndEmit() }
+    const path = joinRel(parent, createNote(abs, name, this.#selfWrites, text).name)
+    this.#vault?.invalidateSecret(path)
+    return { path, epoch: this.#repairAndEmit() }
   }
 
   createFolder(parent: string, name: string | null): CreateResult {

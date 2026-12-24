@@ -1133,7 +1133,6 @@ test('a vault switch while a note, a secret file or a book is being made opens n
         './ipc:createNote': make,
         './ipc:importEpub': make,
         './ipc:treeSnapshot': () => (making && wait === 'refresh' ? held('tree') : Promise.resolve('tree')),
-        './editor:fillEmptyNote': () => true,
         './menu:emptySpaceMenu': (a) => a[0],
         'tree:beginCreate': () => ({}),
         './vaultbar:createVaultBar': (a) => { release = a[0].releaseVault; return new Proxy({}, { get: () => () => undefined }) },
@@ -1157,8 +1156,6 @@ test('a vault switch while a note, a secret file or a book is being made opens n
         }
       })
       assert.equal(opened(), wait === null ? 1 : 0, `${what}, switched during: ${wait}`)
-      assert.equal(calls.countOf('fillEmptyNote'), wait === null && what === 'newSecret' ? 1 : 0,
-        `${what}, switched during: ${wait}: the template went into a note of the new vault`)
     }
   }
 })

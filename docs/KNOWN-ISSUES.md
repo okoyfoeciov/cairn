@@ -1093,6 +1093,9 @@ notes lets others run in between. What it costs:
   `VaultInfo.watching` still says `true` meanwhile.
 - **Between the last look at a note and the rename over it lie 50 to 90 microseconds** (measured). What
   another program writes in them is overwritten. Two Cairns on one vault are such programs for each other.
+- **On a disk without hard links** (exFAT, some network shares) a kill or power cut between two steps of `New
+  secret file` can leave an empty note with that name. The other choice there is to replace a file that
+  another program made at that moment.
 - **A lone `\r` becomes a line ending** at the first save of a note that has one (CONTRACT §2.4.1).
 - **A conflict copy of a private note can be readable for others.** It takes the rights of the note
   beside it, which it finds by its own name; when that had to be shortened to fit 255 bytes, it gets

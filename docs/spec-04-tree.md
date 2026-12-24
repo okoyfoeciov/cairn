@@ -569,7 +569,7 @@ gesture, measured. There is no dialog and no second rename path.
 
 **New folder** and **New secret file** reserve an inline create row under the target folder with the
 name selected; the file or folder is created on commit, through the same shared editor and validator
-as a rename.
+as a rename. A secret file is created with its template in it (CONTRACT §7.3 case 18).
 
 Target folder, in order:
 1. the folder the gesture was made on (the folder row's menu, or a right-click in its body);

@@ -12,7 +12,7 @@
 
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -178,6 +178,31 @@ describe('the system ends the app', { concurrency: 2 }, () => {
       assert.deepEqual(readdirSync(app.vault).filter((f) => f.endsWith('.md')).sort(), ['New name.md', NOTE])
     } finally { await app.close() }
   })
+
+  // An empty file under that name would be an ordinary note, which shows a credential
+  // typed into it and is searched.
+  for (const how of ['SIGTERM', 'the X']) {
+    test(`the name of a new secret file is taken with its template: ${how}`, { skip: SKIP }, async () => {
+      const app = await start({ files: { [NOTE]: DISK, 'Dir/One.md': 'one\n' } })
+      const centre = (find) => app.evaluate(`(() => { const r = ${find}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()`)
+      try {
+        const [x, y] = await centre(`[...document.querySelectorAll('.tr')].find((r) => r.textContent.trim() === 'Dir')`)
+        for (const type of ['mousePressed', 'mouseReleased']) await app.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 })
+        const item = `[...document.querySelectorAll('[role=menuitem]')].find((e) => e.textContent.trim() === 'New secret file')`
+        await until('the menu is open', () => app.evaluate(`!!${item}`))
+        await app.click(...await centre(item))
+        await until('the field is open', () => app.evaluate(`document.activeElement.classList.contains('inline-edit-input')`))
+        await app.send('Input.insertText', { text: 'Bank' })
+        if (how === 'SIGTERM') process.kill(app.pid, 'SIGTERM')
+        else app.click(...await centre(`document.querySelector('.win-close')`)).catch(() => {})
+        assert.equal(await ending(app), 0)
+        const made = join(app.vault, 'Dir', 'Bank.md')
+        assert.match(readFileSync(made, 'utf8'), /^---\ncairn-type: secrets\n---\n/)
+        assert.equal(statSync(made).mode & 0o777, 0o600)
+        assert.deepEqual(readdirSync(join(app.vault, 'Dir')).sort(), ['Bank.md', 'One.md'])
+      } finally { await app.close() }
+    })
+  }
 
   test('SIGTERM saves, also the second one after "Keep editing"', { skip: SKIP }, async () => {
     const app = await start()

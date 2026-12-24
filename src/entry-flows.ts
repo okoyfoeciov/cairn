@@ -17,8 +17,6 @@ import { writeClipboard } from './clip'
 import {
   adoptRenamedPath,
   currentPath,
-  fillEmptyNote,
-  flushNow as editorFlush,
   forgetCursor,
   guardDeleteOfOpenNote,
   isDirty,
@@ -223,34 +221,17 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
   }
 
   /**
-   * The second half of both secret-file creation paths: exact-name create,
-   * open, and template fill through the ordinary dispatch + flush path, so a
-   * failure here is a reported flush error and not a half-created file.  There
-   * is no inline title to focus: in secret mode the editor is not an editable
-   * surface.
+   * The second half of both secret-file creation paths: exact-name create, and
+   * open.  The core makes the file with the template in it: the app can end at
+   * any moment, and an empty file would be an ordinary note under the name of a
+   * secret one.  There is no inline title to focus: in secret mode the editor is
+   * not an editable surface.
    */
-  async function createSecretNote(parent: string, name?: string): Promise<void> {
+  async function createSecretNote(parent: string, name: string): Promise<void> {
     const here = stillIn()
-    // `name: undefined` asks the backend for its own unique default, so two
-    // rapid invocations cannot collide on one name.
-    const r = await createNote(parent, name)
+    const r = await createNote(parent, name, SECRET_TEMPLATE)
     await refreshTree()
-    // The template must not go into a note of the same name in another vault.
-    if (!here()) return
-    if (!await openNoteAt(r.path)) return
-    if (fillEmptyNote(SECRET_TEMPLATE)) {
-      // The first refresh happened while the file was still empty, so it cached
-      // an ordinary verdict — and `Node.mtime` is whole seconds, so a write in
-      // that same second would not move the cache key.  The write path
-      // invalidates the verdict; this second refresh is what asks again, so the
-      // row turns secret when the template lands, not on a later restart.
-      try {
-        await editorFlush('manual')
-        await refreshTree()
-      } catch {
-        /* the flush error is already reported through `onFlushError` */
-      }
-    }
+    if (here()) await openNoteAt(r.path)
   }
 
   /**

@@ -4,7 +4,7 @@
 // real app tested: which text goes to the main process for a crash, how it comes
 // back, and that no open drops text that could not be saved.
 
-import { test, before } from 'node:test'
+import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildBundle } from './_bundle.mjs'
 import { fakeTime } from './_clock.mjs'
@@ -19,6 +19,8 @@ before(async () => {
   globalThis.document = { hidden: false, documentElement: { style: {} }, addEventListener() {} }
   ED = await import(bundle)
 })
+// The timers of a note with unsaved text would keep this process alive.
+after(() => ED.showEmpty())
 
 /** Refuses a write as the core does: another base time, or no file. */
 function makeDisk(files) {
@@ -165,16 +167,4 @@ test('a note that stops saving while the next one is read stays open with its te
   const r = await opening
   assert.equal(r.ok, false)
   assert.deepEqual([shown(), ED.currentPath(), ED.isDirty()], ['alpha\ntyped', 'a.md', true])
-})
-
-test('the template of a secret file goes only into a note that is empty', async () => {
-  const ipc = makeDisk({ 'full.md': 'x', 'empty.md': '' })
-  mount(ipc)
-  assert.equal(ED.fillEmptyNote('T\n'), false, 'no note is open')
-  await ED.openNote('full.md')
-  assert.equal(ED.fillEmptyNote('T\n'), false)
-  assert.equal(shown(), 'x')
-  await ED.openNote('empty.md')
-  assert.equal(ED.fillEmptyNote('T\n'), true)
-  assert.deepEqual([shown(), ED.isDirty()], ['T\n', true])
 })

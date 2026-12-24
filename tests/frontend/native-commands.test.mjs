@@ -32,11 +32,15 @@ test('a read to copy a note does not make it the open note', async () => {
   assert.deepEqual(calls.map((c) => c[2]), [false, true, true])
 })
 
-test('a new entry gets the name that was typed, or null for a free one', async () => {
+test('a new entry gets the name and the text that were given, or null', async () => {
   const { calls, commands } = shell()
   await commands.create_note({ parent: 'P', name: 'N' })
   await commands.create_note({ parent: 'P' })
+  await commands.create_note({ parent: 'P', name: 'N', text: 'T' })
   await commands.create_folder({ parent: 'P', name: 'F' })
   await commands.create_folder({ parent: 'P' })
-  assert.deepEqual(calls, [['createNote', 'P', 'N'], ['createNote', 'P', null], ['createFolder', 'P', 'F'], ['createFolder', 'P', null]])
+  assert.deepEqual(calls, [
+    ['createNote', 'P', 'N', null], ['createNote', 'P', null, null], ['createNote', 'P', 'N', 'T'],
+    ['createFolder', 'P', 'F'], ['createFolder', 'P', null],
+  ])
 })

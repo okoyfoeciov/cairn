@@ -29,7 +29,7 @@ import type { TestContext } from 'node:test'
 
 import { seams, writeNote } from '../src/atomic-write.ts'
 import { copyWhole } from '../src/copy-file.ts'
-import { publishNoReplace, renameEntry } from '../src/entries.ts'
+import { createNote, publishNoReplace, renameEntry } from '../src/entries.ts'
 import { VaultError } from '../src/error.ts'
 import type { VaultErrorWire } from '../src/error.ts'
 import { SelfWrites } from '../src/self-writes.ts'
@@ -290,6 +290,11 @@ for (const code of ['EPERM', 'ENOTSUP']) {
     assert.equal(publishNoReplace(tmp, dst), true)
     assert.equal(read(dst), 'new')
     assert.deepEqual(entries(dir), ['Book.epub'])
+
+    const secret = '---\ncairn-type: secrets\n---\n'
+    const { abs } = createNote(dir, 'Bank', new SelfWrites(), secret)
+    assert.deepEqual([read(abs), statSync(abs).mode & 0o777], [secret, 0o600])
+    assert.deepEqual(entries(dir), ['Bank.md', 'Book.epub'])
   })
 }
 

@@ -558,6 +558,17 @@ test('a note is marked as secret right after the save that makes it one', async 
   assert.deepEqual(await core.secretNotes(), [])
 })
 
+test('a note made with the text of a secret file is marked, whatever had its name before', async (t) => {
+  const root = tempDir(t)
+  const { core } = open(t, root)
+  core.createNote('', 'Creds')
+  assert.deepEqual(await core.secretNotes(), [])
+  core.deleteEntry('Creds.md', true)
+  assert.equal(core.createNote('', 'Creds', SECRET).path, 'Creds.md')
+  assert.equal(readFileSync(join(root, 'Creds.md'), 'utf8'), SECRET)
+  assert.deepEqual(await core.secretNotes(), ['Creds.md'])
+})
+
 /* ── paths ────────────────────────────────────────────────────────────────── */
 
 /** Every command that takes a path of the vault, with that path left open. */

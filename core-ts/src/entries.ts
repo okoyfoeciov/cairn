@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process'
 import {
   closeSync,
   fchmodSync,
+  fdatasyncSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -25,11 +26,12 @@ import {
 import type { BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
-import { copyWhole, forGroup, inFolder } from './copy-file.ts'
+import { copyWhole, forGroup, inFolder, writeAll } from './copy-file.ts'
 import { about, errnoName, errorText, orIo, quietly, VaultError } from './error.ts'
 import { asciiLower, fileExt, fileStem, isEpub, isMd, validateName } from './path.ts'
 import { MAX_BOOK_BYTES, withRegular } from './read.ts'
 import { removeTree } from './remove-tree.ts'
+import { isSecretHead } from './secret-head.ts'
 import type { SelfWrites } from './self-writes.ts'
 import { isFolder, lstatIfAny, lstatOrUndefined, sameFile } from './stat.ts'
 import { renameTmpPath, tempPath } from './temp-names.ts'
@@ -145,7 +147,8 @@ const UNTITLED = 'Untitled'
 export function createNote(
   parentAbs: string,
   name: string | null,
-  sw: SelfWrites
+  sw: SelfWrites,
+  text: string | null = null
 ): { abs: string; name: string } {
   requireFolder(parentAbs)
   const fileName = name === null ? firstFree(parentAbs, UNTITLED, '.md') : withMd(name)
@@ -153,8 +156,27 @@ export function createNote(
 
   const abs = join(parentAbs, fileName)
   const original = originalOf(parentAbs, fileName)
-  about(fileName, () => makeEmpty(abs, original))
+  if (text === null) about(fileName, () => makeNote(abs, original))
+  else makeWhole(abs, original, Buffer.from(text))
   return created(abs, sw)
+}
+
+/** For text that must be in the file from the start: an empty secret file is an
+ *  ordinary note. So the file is complete before it gets its name. */
+function makeWhole(abs: string, original: BigIntStats | undefined, text: Uint8Array): void {
+  const name = basename(abs)
+  if (isTaken(abs)) throw VaultError.alreadyExists(name)
+  const tmp = tempPath(dirname(abs), name)
+  inFolder(dirname(abs), (folder) => {
+    try {
+      about(name, () => makeNote(tmp, original, text))
+      if (!publishNoReplace(tmp, abs)) throw VaultError.alreadyExists(name)
+    } catch (e) {
+      folder.drop(basename(tmp))
+      throw e
+    }
+    quietly(() => folder.sync())
+  })
 }
 
 /** The form of the name is that of `src/conflict-copy.ts`. */
@@ -174,14 +196,21 @@ function originalOf(dir: string, fileName: string): BigIntStats | undefined {
   return names.map((name) => lstatOrUndefined(join(dir, name))).find((st) => st?.isFile())
 }
 
-/** Nobody may read the file who may not read `original`. */
-function makeEmpty(abs: string, original: BigIntStats | undefined): void {
-  const mode = original === undefined ? 0o644 : 0o600 | (Number(original.mode) & 0o044)
+/** Nobody may read the file who may not read `original`, and a secret file is for
+ *  its owner only. */
+function makeNote(abs: string, original: BigIntStats | undefined, text?: Uint8Array): void {
+  let mode = original === undefined ? 0o644 : 0o600 | (Number(original.mode) & 0o044)
+  if (text !== undefined && isSecretHead(text)) mode &= 0o600
   const fd = openSync(abs, 'wx', mode)
   try {
-    if (original === undefined) return
-    const allowed = forGroup(fd, Number(original.gid), mode)
-    if (allowed !== mode) fchmodSync(fd, allowed)
+    if (original !== undefined) {
+      const allowed = forGroup(fd, Number(original.gid), mode)
+      if (allowed !== mode) fchmodSync(fd, allowed)
+    }
+    if (text !== undefined) {
+      writeAll(fd, text)
+      fdatasyncSync(fd)
+    }
   } finally {
     closeSync(fd)
   }
