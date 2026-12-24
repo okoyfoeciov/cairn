@@ -86,6 +86,20 @@ async function conflict(app) {
 const hang = (app, ms) => app.evaluate(`(setTimeout(() => { const end = performance.now() + ${ms}; while (performance.now() < end); }, 0), 1)`)
 
 describe('a close that the page does not answer', { concurrency: 2 }, () => {
+  test('a page that is only slow gets the time to save what is typed', { skip: SKIP }, async () => {
+    const app = await start()
+    try {
+      await type(app, 'last words\n')
+      await sleep(100)
+      await hang(app, 4000)
+      await sleep(100)
+      assert.equal(disk(app), DISK, 'precondition: autosave has not run yet')
+      process.kill(app.pid, 'SIGTERM')
+      assert.equal(await ending(app, 12_000), 0)
+      assert.equal(disk(app), DISK + 'last words\n')
+    } finally { await app.close() }
+  })
+
   test('with nothing typed the app does not wait for it', { skip: SKIP }, async () => {
     const app = await start()
     try {

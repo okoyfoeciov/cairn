@@ -20,6 +20,8 @@ import { loadCore } from './native.mjs'
 
 const SCENARIO = process.argv[2]
 const SENTINEL = 'CLOSE-HANDSHAKE-SENTINEL'
+/** In place of the 15 s of the app: long after the deadline, and not 15 s. */
+const HARD_CAP_MS = 4000
 
 const work = mkdtempSync(join(tmpdir(), 'cairn-close-'))
 /* Safe to delete on exit: the parent reads this child's STDOUT `RESULT` line and
@@ -40,7 +42,9 @@ const stateNow = () => (existsSync(statePath) ? readFileSync(statePath, 'utf8') 
 core.start(
   (event, payload) => events.push({ event, payload, at: Date.now() }),
   (code) => quits.push({ code, at: Date.now(), state: stateNow() }),
-  statePath
+  statePath,
+  // The shell still holds text that the page has not saved.
+  SCENARIO === 'held' ? { held: () => true, closeHardCapMs: HARD_CAP_MS } : {}
 )
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -149,6 +153,20 @@ if (SCENARIO === 'watchdog') {
     stateAtQuit: quits.length > 0 ? quits[0].state : null,
     sentinelBeforeIt: (stateBeforeSentinel ?? '').includes(SENTINEL),
     sentinelAtQuit: (quits.length > 0 ? (quits[0].state ?? '') : '').includes(SENTINEL),
+  })
+}
+
+if (SCENARIO === 'held') {
+  const armedAt = Date.now()
+  const armed = core.beginClose()
+  const until = Date.now() + 8000
+  while (quits.length === 0 && Date.now() < until) await sleep(20)
+  done({
+    scenario: 'held',
+    armed,
+    hardCapMs: HARD_CAP_MS,
+    quits: quits.map((q) => q.code),
+    msFromArmToQuit: quits.length > 0 ? quits[0].at - armedAt : null,
   })
 }
 
