@@ -65,7 +65,8 @@ describe('the sidebar, real engine', { skip: SKIP }, () => {
     const s = getComputedStyle(svg)
     const r = row.getBoundingClientRect()
     const p = svg.querySelector('path').getBoundingClientRect()
-    const near = (n) => Math.round(n * 100) / 100
+    // Boxes are laid out in 64ths of a pixel, and a centred glyph can be half of one off.
+    const near = (n) => Math.floor(n * 64) / 64
     return {
       look: {
         path: svg.querySelector('path').getAttribute('d'),
@@ -138,7 +139,9 @@ describe('the sidebar, real engine', { skip: SKIP }, () => {
       const a = await ink(found[state])
       const b = treeInk[state]
       t.diagnostic(`${state}: ink ${a.sum} against the tree's ${b.sum}, its middle ${(a.x - b.x).toFixed(2)}, ${(a.y - b.y).toFixed(2)} px away`)
-      assert.ok(Math.abs(a.x - b.x) < 0.25 && Math.abs(a.y - b.y) < 0.25 && Math.abs(a.sum / b.sum - 1) < 0.25,
+      // The rows start at fractions of a pixel, and each arrow is painted on whole ones:
+      // up to half a pixel away from its place, which `glyph` has compared.
+      assert.ok(Math.abs(a.x - b.x) < 0.25 && Math.abs(a.y - b.y) < 1 && Math.abs(a.sum / b.sum - 1) < 0.25,
         `the ${state} arrow is not the tree's: ` + JSON.stringify([a, b]))
     }
     // The closed arrow's tip, so the press lands on the drawn line itself.
