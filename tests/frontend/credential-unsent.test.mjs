@@ -149,6 +149,9 @@ test('an open form that holds nothing new is not remembered', () => {
   v.edit('Bank').type('field', 'other')
   v.edit('Bank').type('field', 'old words')
   assert.equal(M.hasUnsentCredential(), false)
+  v.edit('Bank').type('name', '')
+  v.edit('Bank').type('field', '')
+  assert.equal(M.hasUnsentCredential(), false)
   v.draw()
   assert.equal(v.opened(), 0)
 })
@@ -163,6 +166,20 @@ test('an edit comes back as the edit of the same entry, wherever it is now', () 
   v.edit('Bank').send()
   assert.equal(v.text, file(CODES, ['# Aaa', 'first', '# Stripe', '# comment: test mode', 'sk-one', '# Bank', 'new words']))
   assert.equal(M.hasUnsentCredential(), false)
+  assert.equal(v.opened(), 0, 'what was sent does not come back as a new entry')
+  v.edit('GitHub').open()
+  v.edit('GitHub').type('note', 'work')
+  v.edit('GitHub').send()
+  assert.deepEqual([v.text.includes('# comment: work'), v.opened()], [true, 0])
+})
+
+test('a code that was sent does not come back', () => {
+  const v = viewer()
+  v.add(0).open()
+  v.add(0).type('name', 'New')
+  v.add(0).type('field', SEED)
+  v.add(0).send()
+  assert.deepEqual([v.text.split('# New').length, v.opened()], [2, 0])
 })
 
 test('an edit whose entry was changed or removed comes back as a new entry, and writes over nothing', () => {
@@ -203,6 +220,25 @@ test('several open forms all come back; two for one place come one after the oth
   assert.deepEqual([v.add(0).seen?.[0], v.edit('Stripe').seen?.[1]], ['A code', 'live'])
 })
 
+test('what waits for a form gets the one on the screen, and never one with text or an old one', () => {
+  const v = viewer()
+  v.add(1).open()
+  v.add(1).type('name', 'New')
+  v.add(1).type('field', 'words')
+  for (const label of ['Stripe', 'Bank']) {
+    v.edit(label).open()
+    v.edit(label).type('field', 'new ' + label)
+  }
+  v.outside(file(CODES, ['# Else', 'x']))
+  assert.equal(v.add(1).seen?.[0], 'New')
+  v.add(1).send()
+  assert.deepEqual(v.add(1).seen, ['Stripe', 'test mode', 'new Stripe'])
+  for (const what of ['name', 'note', 'field']) v.add(1).type(what, '')
+  assert.deepEqual(v.add(1).seen, ['', '', ''], 'an open form is not filled under the hand')
+  v.add(1).cancel()
+  assert.deepEqual(v.add(1).seen, ['Bank', '', 'new Bank'])
+})
+
 test('sending one form leaves the text of the others', () => {
   const v = viewer()
   v.edit('Stripe').open()
@@ -230,6 +266,16 @@ test('a rename takes the text along, also while the form is open; a deleted note
   assert.equal(M.hasUnsentCredential(), false)
   v.draw()
   assert.equal(v.opened(), 0)
+})
+
+test('words typed after they were forgotten are remembered again', () => {
+  const v = viewer()
+  v.add(1).open()
+  v.add(1).type('name', 'New')
+  M.renameCredentialForm('v\nKeys.md', null)
+  v.add(1).type('field', 'words')
+  v.draw()
+  assert.deepEqual(v.add(1).seen, ['New', '', 'words'])
 })
 
 test('a form first typed into after a rename belongs to the new name', () => {

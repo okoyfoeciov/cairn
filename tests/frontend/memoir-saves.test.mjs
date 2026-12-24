@@ -49,8 +49,9 @@ async function journal(t, text = 'day one\n') {
     disk, log,
     /** The copies beside the journal: name -> text. */
     copies: new Map(),
-    /** A test may put a promise here: the next read or write waits for it. */
-    gate: null, refuse: null, readFails: null, noCopies: null, createFails: null, answer: 'cancel',
+    /** A test may put a promise here: the next read or write waits for it, or
+     *  every write of the journal. */
+    gate: null, writeGate: null, refuse: null, readFails: null, noCopies: null, createFails: null, answer: 'cancel',
     /** Runs once Memoir.md was made. */
     created: () => {},
     /** The states that the page told since the last call. */
@@ -80,6 +81,7 @@ async function journal(t, text = 'day one\n') {
         if (page.copies.has(path)) { page.copies.set(path, body); return { mtimeMs: 1 } }
         log.writes.push({ path, body, flags, base, create })
         await wait()
+        await page.writeGate
         if (page.refuse) throw page.refuse
         if (disk.text === null) throw { kind: 'notFound', path }
         if (base !== null && base !== disk.mtimeMs) throw { kind: 'conflict' }
@@ -627,6 +629,21 @@ test('Keep mine whose save fails is tried again without a second question', asyn
   assert.equal(j.copies.size, 1)
 })
 
+test('words typed during a slow Keep mine are saved after it', async (t) => {
+  const j = await conflict(t)
+  const slow = later()
+  j.writeGate = slow.p
+  const done = j.view.keepMine()
+  await beats()
+  assert.equal(j.log.writes.length, 1)
+  await j.type('more ')
+  await j.wait(PAUSE)
+  slow.open()
+  await done
+  await j.wait(PAUSE)
+  assert.deepEqual([j.disk.text, j.view.isDirty()], ['day one\nmine more ', false])
+})
+
 test('two clicks are one, and a button of another state does nothing', async (t) => {
   const j = await conflict(t)
   await Promise.all([j.view.keepMine(), j.view.keepMine(), j.view.reloadFromDisk()])
@@ -743,6 +760,22 @@ test('Save it again that cannot make the file says why, and the entry stays', as
   await j.view.saveAgain()
   assert.deepEqual(j.told(), [['failed', 'io']])
   assert.deepEqual([j.disk.text, j.editor.value, j.view.isDirty()], [null, 'day one\nmine ', true])
+})
+
+test('an absence in one vault does not count in the next', async (t) => {
+  const j = await journal(t)
+  await j.type('mine ')
+  j.disk.text = null
+  await j.wait(PAUSE)
+  j.view.reset()
+  j.disk.text = 'other vault\n'
+  j.view.show()
+  await j.wait(3_000)
+  j.told()
+  await j.type('yours ')
+  j.disk.text = null
+  await j.wait(PAUSE)
+  assert.deepEqual(j.told(), [])
 })
 
 test('each absence of the file counts for itself', async (t) => {
