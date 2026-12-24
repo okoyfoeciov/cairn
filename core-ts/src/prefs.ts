@@ -16,21 +16,21 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
-  mkdirSync,
   openSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 import type { EpubBookmark, UiPatch } from '../../src/ipc-types.ts'
 import { atomicWrite } from './atomic-write.ts'
+import { writeAll } from './copy-file.ts'
 import { errnoName, errorText, VaultError } from './error.ts'
 import { log } from './log.ts'
+import { makeFolders } from './make-folder.ts'
 import { compareUtf8 } from './path.ts'
 import { asRecord, Float, fromPage, parseRecord, printJson } from './state-json.ts'
 import type { Json } from './state-json.ts'
@@ -442,7 +442,7 @@ export class PrefsStore {
 
     const dir = dirname(this.path)
     try {
-      mkdirSync(dir, { recursive: true })
+      makeFolders(dir)
     } catch (e) {
       throw VaultError.io(dir, e)
     }
@@ -490,7 +490,7 @@ function keepAside(path: string, unusable: Unusable): void {
       if (unusable === 'unreadable') {
         renameSync(path, aside)
       } else {
-        writeFileSync(fd, unusable)
+        writeAll(fd, unusable)
         fsyncSync(fd)
       }
     } catch (e) {

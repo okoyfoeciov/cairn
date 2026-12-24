@@ -228,6 +228,18 @@ test('the new text is on the disk before it takes the place of the old one', LIN
   assert.deepEqual(steps, ['flush new\n, note old\n', `flush ${dir}, note new\n`])
 })
 
+test('a disk that takes no bytes and gives no error refuses the save', (t) => {
+  const dir = tempDir(t)
+  const { abs, base } = seed(dir, 'Misc.md', 'old\n')
+  patchBuiltin(t, fs, { writeSync: () => 0 })
+  assert.throws(
+    () => writeNote(abs, args('Misc.md', base), bytes('new\n'), new SelfWrites()),
+    /the disk took no more bytes/
+  )
+  assert.equal(text(abs), 'old\n')
+  assert.deepEqual(readdirSync(dir), ['Misc.md'])
+})
+
 test('a save that landed is not called a failure when its folder cannot be flushed', LINUX_ONLY, (t) => {
   const { abs, base } = seed(tempDir(t), 'Misc.md', 'old\n')
   let asked = 0

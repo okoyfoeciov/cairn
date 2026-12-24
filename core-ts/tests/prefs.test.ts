@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {
+import fs, {
   chmodSync,
   existsSync,
   lstatSync,
@@ -37,6 +37,7 @@ import {
   touchVault,
 } from '../src/prefs.ts'
 import type { State } from '../src/prefs.ts'
+import { patchBuiltin } from './patch-builtin.ts'
 
 function tempDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'cairn-prefs-'))
@@ -757,6 +758,22 @@ test('a state file that cannot be read and then goes away does not stop the next
   rmSync(path)
   store.flushNow()
   assert.deepEqual(names(dir), ['state.json'])
+})
+
+/* Not an endless loop, for which every save of a note would wait. */
+test('a folder that cannot be made ends the write with an error', (t) => {
+  const path = join(tempDir(t), 'a/b/state.json')
+  const store = PrefsStore.load(path)
+  store.edit((s) => touchVault(s, '/New'))
+  const restore = patchBuiltin(t, fs, {
+    mkdirSync: (() => {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT', errno: -2 })
+    }) as typeof fs.mkdirSync,
+  })
+  assert.throws(() => store.flushNow(), VaultError)
+  restore()
+  store.flushNow()
+  assert.equal(load(path).vault, '/New')
 })
 
 test('an earlier copy is never overwritten', (t) => {

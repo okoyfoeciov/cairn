@@ -21,13 +21,12 @@ import {
   lstatSync,
   openSync,
   renameSync,
-  writeFileSync,
 } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 import { basename, dirname } from 'node:path'
 
 import type { WriteReceipt } from '../../src/ipc-types.ts'
-import { inFolder, isUnchanged } from './copy-file.ts'
+import { inFolder, isUnchanged, writeAll } from './copy-file.ts'
 import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
 import { HandedOut } from './handed-out.ts'
 import { log } from './log.ts'
@@ -200,7 +199,7 @@ function fillTemp(
         /* On macOS an ACL is not part of the mode. */
         if (process.platform !== 'darwin') mode = withoutAclMask(mode)
       }
-      writeFileSync(fd, bytes)
+      writeAll(fd, bytes)
       fdatasyncSync(fd)
       /* The rename replaces the file, so its permissions have to be put back.
        * An ACL copied above survives this: its mask is the same group bits. */

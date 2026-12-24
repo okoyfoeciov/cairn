@@ -519,6 +519,25 @@ test('when the disk of the trash is full, the message names the trash', LINUX_ON
   assert.deepEqual(contents(trash), [])
 })
 
+/* Both would go round for ever, and every later save would wait. */
+test('a disk that never says yes gets an error, and the note stays', (t) => {
+  const { vault, trash } = fixture(t)
+  const note = join(vault, 'n.md')
+  writeFileSync(note, 'text')
+  const noFolder = patchBuiltin(t, fs, {
+    mkdirSync: (() => {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT', errno: -2 })
+    }) as typeof mkdirSync,
+  })
+  assert.throws(() => trashWithMounts(note, ['/']), /No such file or directory/)
+  noFolder()
+  const noBytes = patchBuiltin(t, fs, { writeSync: () => 0 })
+  assert.throws(() => trashWithMounts(note, ['/']), /the disk took no more bytes/)
+  noBytes()
+  assert.equal(read(note), 'text')
+  assert.deepEqual(contents(trash), [])
+})
+
 test('a folder that changes while it is copied is refused', LINUX_ONLY, (t) => {
   const { vault, trash } = fixture(t)
   const folder = join(vault, 'A')

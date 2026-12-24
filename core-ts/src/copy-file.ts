@@ -42,9 +42,7 @@ export function copyWhole(from: OpenFile & { before: BigIntStats }, to: OpenFile
   while (copied <= size) {
     const got = orIo(from.path, () => readSync(from.fd, chunk, 0, CHUNK, null))
     if (got === 0) break
-    orIo(to.path, () => {
-      for (let sent = 0; sent < got; ) sent += writeSync(to.fd, chunk, sent, got - sent)
-    })
+    orIo(to.path, () => writeAll(to.fd, chunk.subarray(0, got)))
     copied += got
   }
   orIo(from.path, () => {
@@ -56,6 +54,15 @@ export function copyWhole(from: OpenFile & { before: BigIntStats }, to: OpenFile
     fchmodSync(to.fd, Number(before.mode) & 0o7777)
     fsyncSync(to.fd)
   })
+}
+
+/** `writeFileSync` tries for ever when a disk takes no bytes and gives no error. */
+export function writeAll(fd: number, bytes: Uint8Array): void {
+  for (let sent = 0; sent < bytes.length; ) {
+    const taken = writeSync(fd, bytes, sent, bytes.length - sent)
+    if (taken === 0) throw new Error('the disk took no more bytes')
+    sent += taken
+  }
 }
 
 /** Whether a path or a handle still shows exactly the file it did. A replaced one
