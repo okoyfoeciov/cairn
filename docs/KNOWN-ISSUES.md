@@ -1262,7 +1262,8 @@ for byte. Seen on a disk that plays a Mac's, not on a real one:
   of a core took 1 to 2 s (0.4 to 0.8). With a whole core the start took 1.1 to 1.3 s (0.9 to 1.0).
 - **A bar can speak of the user's own work** when one file operation takes seconds. After a crash of the
   page during a save of over 2 s it says that the note has changed on disk: *Keep mine* is right. A new
-  note that is renamed or deleted before it has opened can say that its file is gone: click its row.
+  note that is renamed before it has opened can say that its file is gone (seen in a simulation only):
+  click the row with the new name.
 
 *Closed by:* nobody has asked for it.
 
