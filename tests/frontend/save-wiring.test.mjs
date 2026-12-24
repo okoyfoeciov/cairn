@@ -212,6 +212,17 @@ test('a note that arrives after the journal was opened takes neither its tab nor
   assert.equal(app.told.at(-1), 'Memoir.md')
 })
 
+test('a note that is read again behind the journal does not take its place in the core', async () => {
+  let transport
+  const app = await boot({ returns: { './editor:configureEditor': (a) => { transport = a[0] } } })
+  const claims = () => { app.calls.clear(); transport.readNote('N.md'); return app.calls.argsOf('readNote') }
+  assert.deepEqual(claims(), [['N.md', true]])
+  await app.select('memoir')
+  assert.deepEqual(claims(), [['N.md', false]], 'the journal hears of no outside change any more')
+  await app.select('note')
+  assert.deepEqual(claims(), [['N.md', true]])
+})
+
 /* ── one bar, for the one that is in front ──────────────────────────────── */
 
 test('the bar speaks of what is in front', async () => {

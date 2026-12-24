@@ -733,7 +733,9 @@ function boot(): void {
 
   /* ── the editor.  EXACTLY ONE EditorView for the process lifetime (M70). ── */
   configureEditor({
-    readNote, writeNote, renameEntry, createNote,
+    // Behind the journal a note is only read again, and the journal stays the core's open note.
+    readNote: (path) => readNote(path, noteTab.memoir()?.visible() !== true),
+    writeNote, renameEntry, createNote,
     readClipboardText: readText, writeClipboardText: copyText, writeClipboardImage: copyImage,
   })
   setEditorHooks({
