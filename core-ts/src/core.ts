@@ -30,6 +30,7 @@ import {
   renameEntry,
   renameTarget,
   revealInOs,
+  validateNewName,
 } from './entries.ts'
 import { errorText, VaultError } from './error.ts'
 import { HandedOut } from './handed-out.ts'
@@ -41,7 +42,6 @@ import {
   joinAbs,
   joinRel,
   parentRel,
-  validateName,
   validateRelForLookup,
 } from './path.ts'
 import { applyPatch, PrefsStore, touchVault } from './prefs.ts'
@@ -282,7 +282,7 @@ export class Core {
     let abs: string
     if (args.create) {
       const { parentAbs, name } = this.#resolveParent(args.rel)
-      validateName(name)
+      validateNewName(name, name)
       abs = joinAbs(parentAbs, name)
     } else {
       const found = this.#resolve(args.rel)

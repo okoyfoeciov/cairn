@@ -408,6 +408,19 @@ test('Save As makes a new note in a folder that exists, and no folder', async (t
   assert.equal(await kindOf(() => rig.save('Top.md', 'x', true)), 'alreadyExists')
   /* A new name has to meet the strict rules, unlike one that is already there. */
   assert.equal(await kindOf(() => rig.save('CON.md', 'x', true)), 'invalidName')
+  /* The tree would never show it. */
+  const said = (run: () => unknown): string => {
+    try {
+      run()
+    } catch (e) {
+      return e instanceof VaultError ? e.message : assert.fail(String(e))
+    }
+    return assert.fail('it was not refused')
+  }
+  assert.equal(
+    said(() => rig.save('Projects/.hidden.md', 'x', true)),
+    said(() => rig.core.createNote('Projects', '.hidden'))
+  )
   assert.equal(await kindOf(() => rig.save('', 'x', true)), 'invalidPath')
   assert.deepEqual(disk(root), before)
   assert.equal(rig.openNote, 'Top2.md', 'a refused one is not opened')
