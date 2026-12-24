@@ -111,23 +111,23 @@ test('a credentials note is never an ordinary one while the core still looks for
   }
 })
 
-/** The core's thread, with a wait of 8 ms in front of each opening of a note. */
-const slowThread = (url) => `import fs from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
-const { openSync } = fs
-const wait = new Int32Array(new SharedArrayBuffer(4))
-fs.openSync = (path, ...rest) => {
-  if (String(path).endsWith('.md')) Atomics.wait(wait, 0, 0, 8)
-  return openSync(path, ...rest)
+/** In front of the program of the core's thread: a wait of 8 ms before each opening
+ *  of a note. */
+const SLOW = `{
+  const fs = process.getBuiltinModule('node:fs')
+  const { openSync } = fs
+  const wait = new Int32Array(new SharedArrayBuffer(4))
+  fs.openSync = (path, ...rest) => {
+    if (String(path).endsWith('.md')) Atomics.wait(wait, 0, 0, 8)
+    return openSync(path, ...rest)
+  }
+  process.getBuiltinModule('node:module').syncBuiltinESMExports()
 }
-syncBuiltinESMExports()
-await import(${JSON.stringify(url)})
 `
-const slowMain = (thread) => `import { createRequire, syncBuiltinESMExports } from 'node:module'
-import { pathToFileURL } from 'node:url'
+const slowMain = `import { createRequire, syncBuiltinESMExports } from 'node:module'
 const threads = createRequire(import.meta.url)('node:worker_threads')
 threads.Worker = class extends threads.Worker {
-  constructor(url, options) { super(options.name === 'cairn-core' ? pathToFileURL(${JSON.stringify(thread)}) : url, options) }
+  constructor(program, options) { super(options.name === 'cairn-core' ? ${JSON.stringify(SLOW)} + program : program, options) }
 }
 syncBuiltinESMExports()
 await import(${JSON.stringify(new URL('app-main.mjs', import.meta.url).href)})
@@ -135,8 +135,7 @@ await import(${JSON.stringify(new URL('app-main.mjs', import.meta.url).href)})
 
 test('a line typed while the core still looks for the marks is on disk when the window is closed', { skip: SKIP, timeout: 90_000 }, async () => {
   const work = mkdtempSync(join(tmpdir(), 'cairn-start-order-'))
-  writeFileSync(join(work, 'thread.mjs'), slowThread(new URL('core/worker.mjs', import.meta.url).href))
-  writeFileSync(join(work, 'main.mjs'), slowMain(join(work, 'thread.mjs')))
+  writeFileSync(join(work, 'main.mjs'), slowMain)
   // 20 s of looking, and the close gives up on a save after 15.
   const files = Object.fromEntries(Array.from({ length: 2500 }, (_, i) => [`n${i}.md`, 'plain\n']))
   let app
