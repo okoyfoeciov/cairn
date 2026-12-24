@@ -675,7 +675,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     const limit = unsavedSince === null ? ms : unsavedSince + SAVE_MAX_MS - performance.now()
     saveTimer = window.setTimeout(() => {
       saveTimer = null
-      if (!loaded) return
+      if (!loaded || saveState === 'conflict') return
       if (inFlight) {
         queued = true
         return
@@ -981,6 +981,8 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     void load()
       .then(() => {
         if (loaded && !host.hidden) focusTextarea()
+        // Asked for during the load, which may have read before it.
+        if (readWanted) void refreshIfClean()
       })
       .catch(() => {
         /* reported inside */
@@ -988,7 +990,6 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   }
 
   function reclaim(): void {
-    if (!loaded) return // the load reads
     rereads = 0
     readWanted = true
     void refreshIfClean()

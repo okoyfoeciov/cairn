@@ -806,3 +806,34 @@ test('an outside change of a clean page leaves the caret and the selection with 
     t.mock.timers.reset()
   }
 })
+
+test('reclaim while the journal is still being read for the first time reads once more', async (t) => {
+  const j = await journal(t)
+  j.view.reset()
+  const slow = later()
+  j.gate = slow.p
+  j.view.show()
+  await beats()
+  const reads = j.log.reads
+  j.view.reclaim()
+  j.outside('theirs\n')
+  slow.open()
+  await beats()
+  assert.deepEqual([j.log.reads, j.editor.value], [reads + 1, 'theirs\n'])
+})
+
+test('a save that was due when the conflict came is not tried', async (t) => {
+  const j = await journal(t)
+  await j.type('mine ')
+  j.outside('theirs\n')
+  const slow = later()
+  j.gate = slow.p
+  const flushed = j.view.flush().catch(() => {})
+  await beats()
+  await j.type('more ')
+  slow.open()
+  await flushed
+  assert.deepEqual(j.told(), [['conflict', 'conflict']])
+  await j.wait(10_000)
+  assert.equal(j.log.writes.length, 1)
+})
