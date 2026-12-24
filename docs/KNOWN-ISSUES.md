@@ -1050,6 +1050,9 @@ that leaves:
   within a second.
 - **Quitting takes up to half a second longer,** and the shell then ends the app with `SIGKILL`,
   because a held thread does not let a process exit.
+- **Quitting takes up to 15 s when a disk is slow and not dead,** because the last write of `state.json`
+  is waited for; the same when one file never answers and its disk does. The window stays open
+  meanwhile. Somebody who types again during a second such write can lose those words.
 
 *Closed by:* nothing in the app; Node offers no file call that can be given up.
 

@@ -91,6 +91,25 @@ const withABug = (thrown: string): URL =>
       )
   )
 
+const SLOW_STATE_MS = LAST_FLUSH_MS + 500
+/** The same, on a disk that needs that long for each `state.json`. */
+const SLOW_STATE = new URL(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      `import fs from 'node:fs'
+       import { syncBuiltinESMExports } from 'node:module'
+       const { renameSync } = fs
+       fs.renameSync = (from, to) => {
+         if (to.endsWith('/state.json')) {
+           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${SLOW_STATE_MS})
+         }
+         renameSync(from, to)
+       }
+       syncBuiltinESMExports()
+       await import(${JSON.stringify(WORKER.href)})`
+    )
+)
+
 /* `client.ts` keeps its thread to itself. The tests need it, to stop it at the
  * end and to see what happens when it dies. */
 const threads = createRequire(import.meta.url)('node:worker_threads') as {
@@ -1122,14 +1141,19 @@ describe('closing', { concurrency: true }, () => {
       (c) => c.moveEntry('a.md', 'b'),
       (c) => c.deleteEntry('a.md', true),
     ]
-    const closing = async (run: (client: Client) => Promise<unknown>): Promise<Rig> => {
-      const rig = await stuckRig(t)
+    const closing = async (
+      run: (client: Client) => Promise<unknown>,
+      options: Options = {}
+    ): Promise<Rig> => {
+      const rig = await stuckRig(t, options)
       ignored(run(rig.client))
       rig.client.beginClose()
       return rig
     }
-    const held = await Promise.all(changes.map(closing))
-    const reading = await closing((c) => c.readNote('a.md', true))
+    const held = await Promise.all(changes.map((change) => closing(change)))
+    const reading = await closing((c) => c.readNote('a.md', true), {
+      closeHardCapMs: CLOSE_DEADLINE_MS,
+    })
     const { stuck } = await reading.quit()
     assert.equal(stuck, true)
     await sleep(100)
@@ -1149,13 +1173,48 @@ describe('closing', { concurrency: true }, () => {
     assert.ok(logged.some((line) => line.includes(`still in progress ${cap} ms after`)))
   })
 
-  test('a yes is not held up by a core that is stuck', LIMIT, async (t) => {
-    const rig = await stuckRig(t)
+  test('a yes does not wait for ever for a core that is stuck on a disk that answers', LIMIT, async (t) => {
+    const cap = LAST_FLUSH_MS + 1_000
+    const rig = await stuckRig(t, { closeHardCapMs: cap })
     rig.client.beginClose()
     const from = performance.now()
     await rig.client.confirmClose(true, null)
-    between(performance.now() - from, LAST_FLUSH_MS - 100, LAST_FLUSH_MS + 1_000, 'the quit')
+    between(performance.now() - from, cap - 100, cap + 1_000, 'the quit')
     assert.deepEqual(rig.quits.map((q) => [q.code, q.stuck]), [[0, true]])
+  })
+
+  const sidebarOf = (prefs: string): unknown =>
+    (JSON.parse(readFileSync(prefs, 'utf8')) as { sidebar_w?: number }).sidebar_w
+
+  test('the last change of state.json is kept on a disk that is only slow', LIMIT, async (t) => {
+    const prefs = writeState({})
+    const rig = await Rig.start(t, { prefs, thread: SLOW_STATE })
+    ignored(rig.client.saveUiState({ sidebarW: 333 }))
+    rig.client.beginClose()
+    await rig.client.confirmClose(true, null)
+    assert.deepEqual(rig.quits.map((q) => [q.code, q.stuck]), [[0, false]])
+    assert.equal(sidebarOf(prefs), 333)
+    assert.equal(asked(rig), 1)
+  })
+
+  test('what is typed during such a slow write is asked for, but once', LIMIT, async (t) => {
+    let held = false
+    const rig = await Rig.start(t, { prefs: writeState({}), thread: SLOW_STATE, held: () => held })
+    rig.client.beginClose()
+    const yes = rig.client.confirmClose(true, null)
+    held = true
+    await yes
+    assert.deepEqual([asked(rig), rig.quits.length], [2, 0])
+    await rig.client.confirmClose(true, null)
+    assert.deepEqual([asked(rig), rig.quits.length], [2, 1])
+  })
+
+  test('but not after "discard and quit"', LIMIT, async (t) => {
+    const rig = await Rig.start(t, { prefs: writeState({}), thread: SLOW_STATE, held: () => true })
+    rig.client.beginClose()
+    await rig.client.confirmClose(false, 'conflict')
+    await rig.client.confirmClose(true, null)
+    assert.deepEqual([asked(rig), rig.quits.length], [1, 1])
   })
 
   test('a change that was refused is not counted as one that still runs', async (t) => {
