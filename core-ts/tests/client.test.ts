@@ -21,7 +21,7 @@ import {
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -38,6 +38,7 @@ import { SHARED_BYTES, TRASH_SIGNAL } from '../src/protocol.ts'
 import type { CoreInit, FromCore, Reply, TrashReply, TrashRequest } from '../src/protocol.ts'
 import { threadSource } from '../src/thread-source.ts'
 import { decodeNote } from './decode-note.ts'
+import { test } from './watching-test.ts'
 
 type Client = typeof import('../src/client.ts')
 

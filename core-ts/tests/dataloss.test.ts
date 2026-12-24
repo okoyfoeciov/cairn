@@ -26,7 +26,7 @@ import {
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, test } from 'node:test'
+import { after } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import ts from 'typescript'
@@ -44,6 +44,7 @@ import { trashWithMounts } from '../src/trash.ts'
 import { seams as watchSeams } from '../src/watcher.ts'
 import { decodeNote } from './decode-note.ts'
 import type { PageNote } from './decode-note.ts'
+import { test } from './watching-test.ts'
 
 const REPO = realpathSync(new URL('../..', import.meta.url))
 const IS_ROOT = process.getuid?.() === 0

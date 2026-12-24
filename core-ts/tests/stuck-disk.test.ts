@@ -22,7 +22,7 @@ import { stat } from 'node:fs/promises'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Worker, WorkerOptions } from 'node:worker_threads'
 
@@ -31,6 +31,7 @@ import { DISK_ANSWER_MS } from '../src/client.ts'
 import type { StartOptions } from '../src/client.ts'
 import { diskAnswers, probeDir } from '../src/disk-probe.ts'
 import { SELF_WRITE_TTL_MS } from '../src/self-writes.ts'
+import { test } from './watching-test.ts'
 
 type Client = typeof import('../src/client.ts')
 type DiskProbe = typeof import('../src/disk-probe.ts')

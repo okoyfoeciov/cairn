@@ -23,7 +23,7 @@ import fs, {
 import type { PathLike } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -39,6 +39,7 @@ import { degradeHint, VaultWatcher, WatchStartError } from '../src/watcher.ts'
 import type { DegradeReason, WatchEvent } from '../src/watcher.ts'
 import { decodeNote } from './decode-note.ts'
 import { patchBuiltin } from './patch-builtin.ts'
+import { test } from './watching-test.ts'
 
 const NOT_ROOT = { skip: process.getuid?.() === 0 && 'root may open every folder' }
 

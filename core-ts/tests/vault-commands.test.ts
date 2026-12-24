@@ -26,7 +26,7 @@ import {
 import type { FSWatcher } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { after, test } from 'node:test'
+import { after } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -42,6 +42,7 @@ import { parseTempPid } from '../src/temp-names.ts'
 import { seams } from '../src/watcher.ts'
 import { decodeNote } from './decode-note.ts'
 import type { PageNote } from './decode-note.ts'
+import { test } from './watching-test.ts'
 
 /* Before the core's thread starts, because it gets a copy of the environment:
  * nothing here may land in the real trash. */
