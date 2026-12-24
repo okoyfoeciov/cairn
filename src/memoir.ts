@@ -404,6 +404,29 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     setStatus('Saved')
   }
 
+  /** Another program's version of the text.  The caret and the selection stay with
+   *  their words: what is the same at both ends of the two texts is kept. */
+  function replaceText(next: string): void {
+    const old = editor.value
+    const [from, to] = selection()
+    const top = editor.scrollTop
+    const most = Math.min(old.length, next.length)
+    let head = 0
+    while (head < most && old[head] === next[head]) head++
+    let tail = 0
+    while (tail < most - head && old[old.length - 1 - tail] === next[next.length - 1 - tail]) tail++
+    const moved = (at: number): number => at <= head ? at
+      : at >= old.length - tail ? at + next.length - old.length
+        : Math.min(at, next.length - tail)
+    editor.value = next
+    try {
+      editor.setSelectionRange(moved(from), moved(to))
+    } catch {
+      /* a shim textarea may not implement selection */
+    }
+    editor.scrollTop = top
+  }
+
   async function load(): Promise<void> {
     if (loaded || loading) return
     loading = true
@@ -486,7 +509,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     rereads = 0
     if (dirty || inFlight) return // typed while the read was in flight
     readWanted = false
-    if (r.text !== editor.value) editor.value = r.text
+    if (r.text !== editor.value) replaceText(r.text)
     baseMtime = r.mtimeMs
     flags = r.flags
     setStatus('Saved')

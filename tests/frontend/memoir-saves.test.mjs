@@ -782,3 +782,27 @@ test('a reading that was put off does not come after the journal was left', asyn
   await j.wait(PAUSE)
   assert.equal(j.log.reads, reads, 'it would take the place of the note that is opened')
 })
+
+test('an outside change of a clean page leaves the caret and the selection with their words', async (t) => {
+  const old = 'one two six\n'
+  for (const [next, [from, to], want] of [
+    ['one two six\nadded\n', [4, 7], 'two'],
+    ['added\none two six\n', [4, 7], 'two'],
+    ['one 5 two six\n', [5, 11], 'wo six'],
+    ['one six\n', [8, 11], 'six'],
+    ['one six\n', [5, 6], ''],
+    ['', [4, 7], ''],
+  ]) {
+    const j = await journal(t, old)
+    j.editor.setSelectionRange = (a, b) => { j.editor.selectionStart = a; j.editor.selectionEnd = b }
+    j.editor.setSelectionRange(from, to)
+    j.editor.scrollTop = 40
+    j.outside(next)
+    j.view.externalChange()
+    await beats()
+    assert.equal(j.editor.value, next)
+    assert.equal(next.slice(j.editor.selectionStart, j.editor.selectionEnd), want, JSON.stringify(next))
+    assert.equal(j.editor.scrollTop, 40)
+    t.mock.timers.reset()
+  }
+})
