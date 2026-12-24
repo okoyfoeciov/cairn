@@ -19,6 +19,9 @@ export const CLOSE_DEADLINE_MS = 2_000
 /** The end even if writes keep going. */
 const CLOSE_HARD_CAP_MS = 15_000
 const CLOSE_POLL_MS = 50
+/** Nobody has run for that long: the computer slept or had no time for this app, so
+ *  the page had none either. */
+const STOOD_STILL_MS = 500
 /** How long the last `state.json` write may take, which first waits for what the
  *  core is doing. */
 export const LAST_FLUSH_MS = 2_000
@@ -77,6 +80,9 @@ export interface StartOptions {
   /** macOS's trash. Electron's `shell.trashItem` in the app. */
   trashItem?: TrashItem
   closeHardCapMs?: number
+  /** Whether the main process holds unsaved text of a page that is still there.
+   *  Then a page that does not answer gets all the time of `closeHardCapMs`. */
+  held?: () => boolean
   oneWaitMs?: number
 }
 
@@ -89,6 +95,7 @@ class CoreClient {
   readonly #onEvent: OnEvent
   readonly #onQuit: OnQuit
   readonly #hardCapMs: number
+  readonly #held: () => boolean
   readonly #oneWaitMs: number
   #thread: CoreThread
   /** They still wait for their disk. */
@@ -111,6 +118,7 @@ class CoreClient {
     this.#onEvent = onEvent
     this.#onQuit = onQuit
     this.#hardCapMs = opts.closeHardCapMs ?? CLOSE_HARD_CAP_MS
+    this.#held = opts.held ?? (() => false)
     this.#oneWaitMs = opts.oneWaitMs ?? ONE_WAIT_MS
     const trashItem =
       opts.trashItem ?? (() => Promise.reject(new Error('there is no Trash in this process')))
@@ -240,8 +248,9 @@ class CoreClient {
     const token = ++this.#closeToken
     this.#pageIsAsked = true
     this.#onEvent('nc://flush-and-close', { deadlineMs: CLOSE_DEADLINE_MS })
-    const armedAt = performance.now()
+    let armedAt = performance.now()
     let quietSince = armedAt
+    let lookedAt = armedAt
     let seen = this.#writeActivity
     const timer = setInterval(() => {
       if (this.#closeToken !== token) {
@@ -249,17 +258,24 @@ class CoreClient {
         return
       }
       const now = performance.now()
+      const gap = now - lookedAt
+      lookedAt = now
+      if (gap > STOOD_STILL_MS) {
+        armedAt += gap
+        quietSince += gap
+      }
       if (this.#writeActivity !== seen || this.#writes.size > 0) {
         seen = this.#writeActivity
         quietSince = now
       }
-      const quiet = now - quietSince >= CLOSE_DEADLINE_MS
+      const quiet = now - quietSince >= CLOSE_DEADLINE_MS && !this.#held()
       if (!quiet && now - armedAt < this.#hardCapMs) return
       clearInterval(timer)
+      const ms = quiet ? CLOSE_DEADLINE_MS : this.#hardCapMs
       log(
-        (quiet
-          ? `the frontend did not answer flush-and-close within ${CLOSE_DEADLINE_MS} ms`
-          : `a vault write was still in progress ${this.#hardCapMs} ms after flush-and-close`) +
+        (this.#writes.size === 0
+          ? `the frontend did not answer flush-and-close within ${ms} ms`
+          : `a vault write was still in progress ${ms} ms after flush-and-close`) +
           '; closing anyway and discarding whatever was unflushed'
       )
       void this.#quit(token)

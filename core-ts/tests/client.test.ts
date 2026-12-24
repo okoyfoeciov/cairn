@@ -1114,6 +1114,68 @@ describe('closing', { concurrency: true }, () => {
   })
 })
 
+/** A clock that only a test moves. Its steps are short, so the app is seen to run. */
+function handClock(t: TestContext): { jump: (ms: number) => Promise<void>; run: (ms: number) => Promise<void> } {
+  let now = 1_000
+  t.mock.method(performance, 'now', () => now)
+  /* Longer than the time between two looks. */
+  const jump = async (ms: number): Promise<void> => {
+    now += ms
+    await sleep(120)
+  }
+  const run = async (ms: number): Promise<void> => {
+    for (let left = ms; left > 0; left -= 400) await jump(Math.min(left, 400))
+  }
+  return { jump, run }
+}
+
+test('time in which the app itself stood still is not counted at the close', LIMIT, async (t) => {
+  const { jump, run } = handClock(t)
+  const rig = await Rig.start(t)
+  rig.client.beginClose()
+  await run(CLOSE_DEADLINE_MS - 400)
+  await jump(4_000)
+  assert.equal(rig.quits.length, 0, 'the page had no time to answer')
+  await run(800)
+  assert.equal(rig.quits.length, 1)
+})
+
+test('nor does it use up the time of a save', LIMIT, async (t) => {
+  const { jump, run } = handClock(t)
+  const cap = 3_000
+  const rig = await stuckRig(t, { closeHardCapMs: cap })
+  ignored(rig.client.writeNote('Top.md', bytes('x'), 0, null, false))
+  rig.client.beginClose()
+  await run(cap - 400)
+  await jump(60_000)
+  const said = (): boolean => logged.some((line) => line.includes(`in progress ${cap} ms after`))
+  assert.equal(said(), false)
+  await run(800)
+  assert.equal(said(), true)
+})
+
+test('while the main process holds unsaved text, the page gets more time', LIMIT, async (t) => {
+  const { run } = handClock(t)
+  const cap = 6_000
+  let held = true
+  const rig = await Rig.start(t, { closeHardCapMs: cap, held: () => held })
+  rig.client.beginClose()
+  await run(cap - 400)
+  assert.equal(rig.quits.length, 0)
+  await run(800)
+  assert.equal(rig.quits.length, 1)
+  assert.ok(logged.some((line) => line.includes(`did not answer flush-and-close within ${cap} ms`)))
+
+  held = true
+  const saved = await Rig.start(t, { closeHardCapMs: cap, held: () => held })
+  saved.client.beginClose()
+  await run(CLOSE_DEADLINE_MS + 400)
+  assert.equal(saved.quits.length, 0)
+  held = false
+  await run(400)
+  assert.equal(saved.quits.length, 1, 'a page without unsaved text gets no more than before')
+})
+
 test('the only thing in the trash is what a test put there', () => {
   const files = join(DATA, 'Trash/files')
   const trashed = existsSync(files) ? readdirSync(files) : []
