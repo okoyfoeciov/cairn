@@ -45,7 +45,7 @@ const blobFlags = (tree: VaultTree): number => Buffer.from(tree.encodeBlob()).re
 
 /** The pid of a process that has ended, so nothing has it now. */
 function deadPid(): number {
-  const { pid } = spawnSync('/bin/true')
+  const { pid } = spawnSync(process.execPath, ['--version'])
   assert.ok(pid > 0)
   return pid
 }
