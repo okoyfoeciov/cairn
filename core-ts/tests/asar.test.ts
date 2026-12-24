@@ -9,6 +9,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+/* These tests also run in Electron's Node, where even making the file would fail. */
+;(process as { noAsar?: boolean }).noAsar = true
+
 const CLIENT = new URL('../src/client.ts', import.meta.url).href
 
 /** `undefined` where Electron is not installed. */
