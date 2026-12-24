@@ -1155,6 +1155,8 @@ process holds the text of a page that crashes (§0.64). What is left:
 - **The first keys after Mod-2** go nowhere while `Memoir.md` is still being read. That takes a slow
   disk.
 - **Text typed past 8 MB cannot be saved.** The bar says so at once, and the text stays on the screen.
+- **Unsaved text of a vault that never comes back** keeps the window: *Switch vault* does nothing, only
+  the bar with *Re-open* says why, and the way out is a quit that discards the text. Copy it first.
 
 ### X-27 · Installing a package over an open Cairn 🟡
 
