@@ -5257,7 +5257,8 @@ from disk*. *Keep mine* first puts the other version beside the note, as `<name>
 meanwhile, the bar is back. When no copy can be made (not UTF-8, more than 8 MB, the disk refuses),
 nothing is written before the user has answered `Overwrite it` to *"The other version could not be
 kept."*; Cancel is the default, and only this answer sends `baseMtimeMs: null`. *Reload from disk* drops
-the unsaved text. If the buffer is **clean** when `nc://note-external-change` arrives, the editor silently
+the text that was unsaved at the click; when words were typed, or *Keep mine* or *Save as…* clicked, while it
+still reads, it does nothing. If the buffer is **clean** when `nc://note-external-change` arrives, the editor silently
 reloads; the caret, the selection and the line at the top stay with the text around them. While the
 title is being edited or a word is being composed, the reload waits for the end of that. *Test:* open a note, edit it from a shell, type in the app; assert exactly one `conflict`,
 assert the disk file still holds the shell's content, assert no write occurred.
