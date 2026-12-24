@@ -1,0 +1,154 @@
+/**
+ * electron-shell/system-quit.test.mjs -- the system ends the app: SIGTERM, and a
+ * shutdown that logind announces.  Each of them has to take §1.6's handshake,
+ * every time, or the words since the last autosave are gone.
+ *
+ * In most tests the announcement is made up: SIGUSR2 raises powerMonitor's `shutdown` event in
+ * the main process, with a `preventDefault` that only says that it was called.
+ * Nothing here shuts anything down.
+ *
+ * Run: node --test electron-shell/system-quit.test.mjs
+ */
+
+import { strict as assert } from 'node:assert'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, test } from 'node:test'
+import { launch, SKIP, sleep } from './cdp-drive.mjs'
+
+const NOTE = 'Note.md'
+const DISK = 'first line\n'
+const LINUX = SKIP || (process.platform !== 'linux' && 'only Linux announces a shutdown to the app in this way')
+
+const own = mkdtempSync(join(tmpdir(), 'cairn-quit-'))
+after(() => rmSync(own, { recursive: true, force: true }))
+
+/** Loaded into the main process before the app's own code. */
+const ANNOUNCE = join(own, 'announce.cjs')
+writeFileSync(ANNOUNCE, `
+const { powerMonitor } = require('electron')
+process.on('SIGUSR2', () => {
+  const heard = powerMonitor.emit('shutdown', { preventDefault: () => console.error('TEST the shutdown was held back') })
+  if (!heard) console.error('TEST nobody listens')
+})
+`)
+
+async function until(what, fn, ms = 8000) {
+  const end = Date.now() + ms
+  let last
+  while (Date.now() < end) {
+    last = await fn()
+    if (last === true) return
+    await sleep(30)
+  }
+  assert.fail(`${what}; last saw ${JSON.stringify(last)}`)
+}
+
+const start = (o = {}) => launch({ files: { [NOTE]: DISK }, note: NOTE, ...o })
+const type = (app, text) => app.evaluate(`(V().dispatch({ changes: { from: V().state.doc.length, insert: ${JSON.stringify(text)} }, userEvent: 'input.type' }), 1)`)
+const disk = (app) => readFileSync(join(app.vault, NOTE), 'utf8')
+const click = (app, selector) => app.evaluate(`(document.querySelector(${JSON.stringify(selector)}).click(), 1)`)
+const asked = (app) => app.evaluate(`!!document.querySelector('.nc-modal [data-id="keep"]')`)
+/** What the app holds back, by logind's own list: [['shutdown', 'delay'], ...]. */
+function held(pid) {
+  const { data } = JSON.parse(execFileSync('busctl', ['--system', '--json=short', 'call', ...LOGIND, 'ListInhibitors'], { encoding: 'utf8' }))
+  return data[0].filter((lock) => lock[5] === pid).map(([what, , , mode]) => [what, mode])
+}
+const LOGIND = ['org.freedesktop.login1', '/org/freedesktop/login1', 'org.freedesktop.login1.Manager']
+const NO_LOGIND = (() => {
+  if (LINUX) return LINUX
+  try { held(0) } catch { return 'no logind to ask' }
+  return false
+})()
+/** How the app ended: its exit code, or the signal that killed it. */
+const ending = (app, ms = 8000) => Promise.race([app.ended, sleep(ms).then(() => 'still open')])
+
+/** My words and another program's: the page cannot save by itself any more. */
+async function conflict(app) {
+  await type(app, 'mine\n')
+  writeFileSync(join(app.vault, NOTE), 'theirs\n')
+  const later = new Date(Date.now() + 5000)
+  utimesSync(join(app.vault, NOTE), later, later)
+  await until('the conflict bar is up', () => app.evaluate(`/Keep mine/.test(document.body.innerText)`))
+}
+
+describe('the system ends the app', { concurrency: 2 }, () => {
+  test('SIGTERM saves, also the second one after "Keep editing"', { skip: SKIP }, async () => {
+    const app = await start()
+    try {
+      await conflict(app)
+      process.kill(app.pid, 'SIGTERM')
+      await until('the app asks before it quits', () => asked(app))
+      await click(app, '.nc-modal [data-id="keep"]')
+      await click(app, '.note-keep')
+      await until('my text is saved', async () => disk(app) === DISK + 'mine\n' || disk(app))
+      await type(app, 'last words\n')
+      process.kill(app.pid, 'SIGTERM')
+      assert.equal(await ending(app), 0)
+      assert.equal(disk(app), DISK + 'mine\nlast words\n')
+    } finally { await app.close() }
+  })
+
+  test('SIGTERM during a close changes nothing: one clean end, and the text is saved', { skip: SKIP }, async () => {
+    const app = await start()
+    try {
+      await type(app, 'last words\n')
+      for (let i = 0; i < 4; i++) {
+        process.kill(app.pid, 'SIGTERM')
+        await sleep(8)
+      }
+      assert.equal(await ending(app), 0)
+      assert.equal(disk(app), DISK + 'last words\n')
+    } finally { await app.close() }
+  })
+
+  // Without the lock the announcement comes, but logind does not wait for the save.
+  test('logind is asked to wait for the app at a shutdown', { skip: NO_LOGIND }, async () => {
+    const app = await start()
+    try {
+      await until('the app holds the lock', async () => held(app.pid).some(([what, mode]) => what === 'shutdown' && mode === 'delay') || held(app.pid))
+    } finally { await app.close() }
+    assert.deepEqual(held(app.pid), [], 'it goes with the app')
+  })
+
+  test('a shutdown waits until the text is saved', { skip: LINUX }, async () => {
+    const app = await start({ args: ['-r', ANNOUNCE] })
+    try {
+      await type(app, 'last words\n')
+      assert.equal(disk(app), DISK, 'precondition: autosave has not run yet')
+      process.kill(app.pid, 'SIGUSR2')
+      assert.equal(await ending(app), 0, app.stderr())
+      assert.match(app.stderr(), /TEST the shutdown was held back/)
+      assert.equal(disk(app), DISK + 'last words\n')
+    } finally { await app.close() }
+  })
+
+  test('a shutdown asks when the text cannot be saved, and the next one still works', { skip: LINUX }, async () => {
+    const app = await start({ args: ['-r', ANNOUNCE] })
+    try {
+      await conflict(app)
+      process.kill(app.pid, 'SIGUSR2')
+      await until('the app asks before it quits', () => asked(app))
+      await click(app, '.nc-modal [data-id="keep"]')
+      await click(app, '.note-keep')
+      await until('my text is saved', async () => disk(app) === DISK + 'mine\n' || disk(app))
+      await type(app, 'last words\n')
+      process.kill(app.pid, 'SIGUSR2')
+      assert.equal(await ending(app), 0)
+      assert.equal(disk(app), DISK + 'mine\nlast words\n')
+    } finally { await app.close() }
+  })
+
+  test('without a system bus the app runs and quits as always', { skip: LINUX }, async () => {
+    const app = await start({ env: { DBUS_SYSTEM_BUS_ADDRESS: `unix:path=${join(own, 'no-bus')}` } })
+    try {
+      await type(app, 'last words\n')
+      process.kill(app.pid, 'SIGTERM')
+      assert.equal(await ending(app), 0)
+      assert.equal(disk(app), DISK + 'last words\n')
+      assert.doesNotMatch(app.stderr(), /Uncaught|UnhandledPromise|JavaScript error/)
+    } finally { await app.close() }
+  })
+})

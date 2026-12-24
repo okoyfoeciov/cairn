@@ -15,7 +15,7 @@
  * harness/index.mjs lists the variables that start a test probe.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, screen, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, session, shell } from 'electron'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -402,6 +402,25 @@ core.start(
   prefsPath(),
   { trashItem: (abs) => shell.trashItem(abs) }
 )
+
+/* The two ways in which the system ends the app take §1.6's handshake, and take it
+   every time: after "Keep editing" Chromium's own handler is used up, and a second
+   SIGTERM would end the app without a save. */
+app.whenReady().then(() => {
+  process.on('SIGTERM', () => app.quit())
+  /* logind waits some seconds for an app that holds a shutdown back, and only then
+     stops its processes, all at once: the page would be gone before it could save.
+     Not on macOS: there a shutdown takes the way of a quit already, and a held back
+     one would switch off Cmd+Q after "Keep editing" (Electron's `terminate:`). */
+  if (process.platform === 'linux') {
+    // Electron asks logind to wait only for a listener that is not its very first.
+    powerMonitor.on('suspend', () => {})
+    powerMonitor.on('shutdown', (e) => {
+      e.preventDefault()
+      app.quit()
+    })
+  }
+})
 
 app.whenReady().then(async () => {
   if (PROBES_ASKED.length > 0) {

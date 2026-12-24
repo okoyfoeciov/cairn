@@ -101,6 +101,7 @@ export async function connect(child, { onEvent } = {}) {
 /**
  * Launch the app with `files` ({ relPath: text }) as its vault and `note` as
  * the note it opens.  Returns the driver; ALWAYS call `close()` (a `finally`).
+ * `ended` resolves to the exit code, or to the signal that killed the app.
  *
  * Optional, for confinement.test.mjs (every default is the old behaviour):
  * `env` is merged last (a key set to `undefined` is dropped from the child's
@@ -138,7 +139,7 @@ export async function launch({ files, note, env = {}, state, main, bin, args: sw
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  const exited = new Promise((r) => child.once('exit', r))
+  const exited = new Promise((r) => child.once('exit', (code, signal) => r(signal ?? code)))
 
   let cdp = null
   const close = async () => {
@@ -184,7 +185,7 @@ export async function launch({ files, note, env = {}, state, main, bin, args: sw
     if (!ok) throw new Error('the editor view never resolved through cmTile, or the note never loaded\n' + stderr())
     await evaluate('(V().focus(), 1)')
     await frames()
-    return { pid: child.pid, vault, stateDir, port, send, evaluate, frames, key, click, close, stderr }
+    return { pid: child.pid, ended: exited, vault, stateDir, port, send, evaluate, frames, key, click, close, stderr }
   } catch (e) {
     await close()
     throw e
