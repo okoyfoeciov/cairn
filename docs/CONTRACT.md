@@ -167,7 +167,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | E42 | `--inline-title-space-after` 12.944; first line top 116.0096 | §0.22.4 |
 | E43 | **Removed** — the G10 verdict; the capture lessons survive | §0.22.8 |
 | E44 | The active row is the hover value, as an inset rounded rect; `--row-h` is measured | §0.22.6 |
-| E45 | The watcher judges a replayed event by ctime, not mtime, and `fullRescan` is for events that do not say what changed | §0.22.7 |
+| E45 | The watcher judges a replayed event by ctime, not mtime; `fullRescan` is for events that do not say what changed; on macOS it also looks for changes that no event told | §0.22.7 |
 | E46 | Obsidian runs live preview on a CM5 mode; no `@lezer/markdown` | §0.23.1 |
 | E47 | The construct set and the three-scope reveal rule | §0.23.2, §5.4.4 |
 | E48 | The reveal is gated on focus; `app-main.mjs` takes focus with three calls | §0.23.3 |
@@ -398,7 +398,8 @@ drawn there and there is no refresh route**: `rescan_all` keeps its one caller (
 on a degraded LOCAL watcher) and re-picking the same vault is a no-op. This is a user decision taken
 with the alternatives on the table, not an oversight: **do not draw the banner when `watching` is
 true**, and do not re-litigate. The remaining recovery is a re-open: switch to another vault and
-back, or restart.
+back, or restart. (On macOS the look at the folders' times, §0.22.7, reaches such a vault too, so
+what comes or goes there shows by itself. It adds no banner and no button.)
 
 ### §0.13 — A right-click the tree answers MUST cancel the engine's menu (E15)
 
@@ -622,16 +623,39 @@ only one.
 #### §0.22.7 — The watcher, and FSEvents history (E45)
 
 On macOS the watcher notes the time BEFORE it starts to watch, and drops an event about any path
-whose inode has not moved since — because FSEvents reports the accumulated flag set for each path in
-its latency window, so a write from before the stream started arrives after it, indistinguishable
-from a live external edit. **It reads ctime, not mtime, and that is the design:** mtime is
-caller-controlled (`rsync -t`, `cp -p`, `tar -x`, a backup restore all set it backwards), so an
-mtime guard swallows exactly the file a user just restored; ctime cannot be set by any API. A
-vanished path is never guarded — a deletion must always propagate. `fullRescan` is for events that
-do not say what changed: 1,024 in one turn, one without a name, one about the watched folder itself,
-and on macOS one about a folder that is already known, because events below it may have been
-dropped. The watcher then lists every folder again, and the core looks at the open note by itself,
-so its new text is not missed.
+whose inode has not moved since and which is as the watcher knows it — because FSEvents reports the
+accumulated flag set for each path in its latency window, so a write from before the stream started
+arrives after it, indistinguishable from a live external edit. **It reads ctime, not mtime, and that
+is the design:** mtime is caller-controlled (`rsync -t`, `cp -p`, `tar -x`, a backup restore all set
+it backwards), so an mtime guard swallows exactly the file a user just restored; ctime cannot be set
+by any API. It is not enough alone: HFS+ leaves it as it is in a rename, so an entry that is new
+here is news, whatever its ctime. A vanished path is never guarded — a deletion must always
+propagate.
+
+`fullRescan` is for events that do not say what changed: 1,024 in one turn, one without a name, and
+on Linux one about the watched folder itself. The watcher then lists every folder again, and the
+core looks at the open note by itself, so its new text is not missed. On macOS an event about the
+vault folder or about a folder that is already known asks for a look at every file instead (below):
+events further down may have been dropped, but mostly it is a chmod, and nothing is said then.
+
+**On macOS an event can be missing without a word**, for three reasons. `fs.watch` returns before the
+system has started the stream, and on a busy machine a change made right after it is lost. All
+watches of one thread share one stream in libuv: each `fs.watch` and each `close` on that thread
+ends it and starts another one "from now", so everything that was not delivered yet is lost for the
+watches that stay, measured as the changes of about 40 ms before it (GitHub's macos-15, Node 24 and
+Electron 39 alike). And when the system drops events because there are too many, libuv skips its
+message. So there the watcher also asks the disk:
+
+- **Once a second it looks at the times of the folders**, and lists only a folder whose time has
+  moved. The rest between two looks is at least 50 times as long as a look took.
+- **It compares every file** 0.9 s after a watch began, and when `lookAgain()` is called, which is
+  for the moment the window gets the focus. A look lets saves go first after each 10 ms.
+- **What it finds counts only if the next look, half a second later, finds it too**, because its
+  event may be on the way. It is then handled as if the event had come, so our own save is not news.
+- **A watch older than 10 s that said nothing since the look before is started anew.**
+
+With one watch for the vault and one vault at a time, the watcher opens and closes nothing while a
+vault is open, so that this look is for the start, for dropped events and for a stream that died.
 
 #### §0.22.8 — Packaging scope, and two capture rules
 
@@ -4035,8 +4059,10 @@ interface SelfWrite { abs: string; left: { mtimeNs: bigint; size: bigint } | und
 
 Recorded from **post-operation** metadata, capped at 64 entries, matched exactly on
 `(abs, mtime_ns, len)`. **An entry stays after a match**, because one save raises several events, all
-with the same fingerprint. The entries of a path go when the path has gone or come back since: a note
-moved out of the vault and back has its old time and size, and would pass for our own save.
+with the same fingerprint. **Only the version that is on the disk is ours.** When a path is seen in
+another state than an entry says, that entry goes: a note moved out of the vault and back, or an
+older save that a backup or a sync client brings back, has its old time and size, and would pass for
+our own save.
 `deadline` (now + 5 s) is garbage collection only, and only for an entry the disk has moved on from;
 it is **never** the reason an event is dropped. Per-operation rules, all normative:
 
@@ -5241,7 +5267,7 @@ CLOSED**, and the run is still to be repeated with this core (KNOWN-ISSUES X-23)
 filesystems (NFS, SMB) emit no watcher events at all.** The vault still works, the watcher STARTS
 (`watching: true`, so the degraded banner is never drawn), and **there is no refresh affordance and
 there will not be one** (§0.12.2). Such a vault picks up external changes on the next RE-OPEN:
-switch to another vault and back, or restart. *Test:* run the write-loop from case 1 inside a
+switch to another vault and back, or restart (on macOS also by the look of §0.22.7). *Test:* run the write-loop from case 1 inside a
 directory that a second process is concurrently `rsync`ing; assert no `.tmp-` file survives and no
 note is truncated.
 
@@ -5313,12 +5339,15 @@ read-only fallback — a truncated view the user might edit is a data-loss path,
 
 **16 — Watcher exhaustion / degradation.** *Invariant:* the user is never left believing the tree is
 live when it is not. *Mechanism (§0.12 E14):* `ENOSPC` or `EMFILE` from a watch →
-`nc://watch-degraded { reason: "watch-limit" }`, any other error → `"watch-error"`, which draws the
+`nc://watch-degraded { reason: "watch-limit" }`, any other error → `"watch-error"`, but for a folder
+below the root that nobody may read or that has just gone: the tree shows nothing of what is in it,
+so nothing there can be old, and it is watched once it can be read. Either reason draws the
 **`.watch-degraded` banner** — a 48px two-line bar in the §3.3 slot, `role="alert"`, ranked below
 `.vault-lost` and above `.cap-banner`, carrying one `.chrome-btn` labelled **`Refresh`** bound to
 `rescan_all()`. It is cleared from `applyVaultInfo` when `VaultInfo.watching` comes back true; a
 rescan that failed to restart the watcher leaves the bar up. There is no polling fallback — polling
-5,000 files every 30 s is exactly the background cost this product exists to avoid. **The button's
+5,000 files every 30 s is exactly the background cost this product exists to avoid. (The look at the
+folders' times on macOS, §0.22.7, stands beside a watch that works, and reads no file.) **The button's
 LABEL is normative, not cosmetic.** Both hint strings of the core (`degradeHint` in
 `core-ts/src/watcher.ts`) end *"Use Refresh to pick up changes."*, and that sentence is shown in
 this bar's own tooltip. Rename the button and the copy becomes a lie. *Test (via injection on both

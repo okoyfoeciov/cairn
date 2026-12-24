@@ -9,7 +9,8 @@
  * paired up.
  *
  * On Linux there is one watch per folder, because the kernel offers no other
- * kind. macOS watches the whole tree with one. */
+ * kind. macOS watches the whole tree with one, and that one can miss changes
+ * without a word, so there the disk is also asked (`#lookForMissed`). */
 
 import { lstat, lstatSync, watch } from 'node:fs'
 import type { BigIntStats, FSWatcher } from 'node:fs'
@@ -33,6 +34,21 @@ const FLOOD_SIZE = 1024
 /** How often the root is checked. A renamed parent folder or an unmount raises
  *  no event at all. */
 export const ROOT_CHECK_MS = 500
+/** The rest between two looks for what no event told, and at least this many times
+ *  as long as the look took, so that a slow disk is not kept busy with it. */
+const LOOK_REST_MS = 900
+const LOOK_REST_FACTOR = 50
+/** Such a look lets others go first after this long. On a network disk it can take
+ *  seconds, and a save would have to wait for it. */
+const LOOK_TURN_MS = 10
+/** A watch this old that tells nothing of a change is taken for dead. */
+const DEAF_AFTER_MS = 10_000
+/** A change so soon after another one can leave a folder's time as it is: HFS+
+ *  counts in seconds, exFAT in two. */
+const COARSE_TIME_NS = 2_500_000_000n
+
+/** Errors that say something about one folder, and nothing about watching. */
+const NOT_TO_BE_WATCHED: ReadonlySet<string> = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'])
 
 /** File times come from a clock that moves in steps of up to 10 ms. */
 const CLOCK_STEP_NS = 20_000_000n
@@ -86,6 +102,10 @@ export const seams = {
   /** The system may report changes from before the watch. */
   replays: process.platform === 'darwin',
   floodSize: FLOOD_SIZE,
+  deafAfterMs: DEAF_AFTER_MS,
+  checkMs: ROOT_CHECK_MS,
+  lookRestMs: LOOK_REST_MS,
+  lookTurnMs: LOOK_TURN_MS,
 }
 
 /** What the next flush will say. */
@@ -129,12 +149,30 @@ interface Folder {
   readonly name: string
   files: Map<string, Seen>
   readonly folders: Map<string, Folder>
+  /** The folder's time when the names in it were last found to be the known ones. */
+  listedNs: bigint | undefined
   /** Stays `undefined` below the root when one watch covers everything. */
   watcher: FSWatcher | undefined
 }
 
+/** An entry that is not as it is known. */
+interface Difference {
+  folder: Folder
+  name: string
+  isHere: boolean
+}
+
+const pathOf = ({ folder, name }: Difference): string => join(folder.path, name)
+
 function newFolder(path: string): Folder {
-  return { path, name: basename(path), files: new Map(), folders: new Map(), watcher: undefined }
+  return {
+    path,
+    name: basename(path),
+    files: new Map(),
+    folders: new Map(),
+    listedNs: undefined,
+    watcher: undefined,
+  }
 }
 
 /** A chmod or an extended attribute, not new text: reloading the open note for
@@ -149,7 +187,26 @@ function onlyAttributes(was: Seen, st: BigIntStats): boolean {
   )
 }
 
+/** Nothing here is new, so an event for it can be about the time before the watch.
+ *  The change time alone cannot tell: HFS+ leaves it as it is in a rename. */
+function isKnown(folder: Folder, name: string, st: BigIntStats): boolean {
+  const was = folder.files.get(name)
+  if (st.isFile()) {
+    return was?.mtimeNs === st.mtimeNs && was.ctimeNs === st.ctimeNs && was.size === st.size
+  }
+  return !st.isDirectory() && was === undefined && !folder.folders.has(name)
+}
+
 const nowNs = (): bigint => BigInt(Date.now()) * 1_000_000n
+
+/** The clock tells whole milliseconds, so a file that was just made could seem newer
+ *  than now. When the next one begins, all that is there is older. */
+function nextMs(): bigint {
+  const from = nowNs()
+  let now = from
+  while (now === from) now = nowNs()
+  return now
+}
 
 export class VaultWatcher {
   /** The canonical path. The tree must be built from the same one: a save is
@@ -160,13 +217,24 @@ export class VaultWatcher {
   readonly #sink: (ev: WatchEvent) => void
   readonly #openNote: () => string | null
   readonly #top: Folder
-  readonly #startedNs = nowNs()
+  /** All that was made before the watch is older than this. */
+  readonly #startedNs = seams.replays ? nextMs() : 0n
   /** `undefined` while there is nothing to say. */
   #batch: Batch | undefined
   #flushTimer: NodeJS.Timeout | undefined
   #rootTimer: NodeJS.Timeout | undefined
   /** The disk has not answered the last regular look yet. */
   #checking = false
+  /** The next look for what no event told: when it may begin, and whether it is
+   *  at every file or only at the times of the folders. */
+  #lookFrom = 0
+  #atEveryFile = false
+  /** What the last look found, by path. */
+  #doubts: ReadonlySet<string> = new Set()
+  /** An event came since that look. */
+  #heard = false
+  /** When the one watch for the whole tree began. */
+  #watchedAt = 0
   /** Events in this turn of the event loop. */
   #burst = 0
   #degraded = false
@@ -209,8 +277,15 @@ export class VaultWatcher {
       watcher.#stop()
       throw new WatchStartError(reasonFor(e))
     }
-    watcher.#rootTimer = setInterval(() => watcher.#checkRoot(), ROOT_CHECK_MS)
+    watcher.#rootTimer = setInterval(() => void watcher.#checkRoot(), seams.checkMs)
     return watcher
+  }
+
+  /** On macOS, compare every file with the disk soon. For the moment when somebody
+   *  turns to the window: what no event told is then found before it is missed. */
+  lookAgain(): void {
+    this.#atEveryFile = true
+    this.#lookFrom = 0
   }
 
   /** What was already collected is still sent, before this returns. */
@@ -281,9 +356,11 @@ export class VaultWatcher {
     if (failure !== undefined) throw failure
   }
 
-  /** False when the folder is no longer there. A folder that already has a watch
-   *  gets a new one, because it may be another folder with the same name. The
-   *  old watch is closed last, so nothing is missed if it is the same one. */
+  /** False when the folder is no longer there, and when nobody may read it: the
+   *  tree shows nothing of it then, so nothing in the tree can be old. A folder
+   *  that already has a watch gets a new one, because it may be another folder with
+   *  the same name. The old watch is closed last, so nothing is missed if it is the
+   *  same one. */
   #watchFolder(folder: Folder): boolean {
     const old = folder.watcher
     if (seams.recursive && (folder !== this.#top || old !== undefined)) return true
@@ -292,12 +369,16 @@ export class VaultWatcher {
         this.#onEvent(folder, event === 'rename', name)
       )
     } catch (e) {
-      const code = errnoName(e)
-      if (folder !== this.#top && (code === 'ENOENT' || code === 'ENOTDIR')) return false
+      if (folder !== this.#top && NOT_TO_BE_WATCHED.has(errnoName(e) ?? '')) return false
       throw e
     }
     folder.watcher.on('error', (e) => this.#degrade(reasonFor(e)))
     old?.close()
+    if (seams.recursive) {
+      this.#watchedAt = performance.now()
+      this.#lookFrom = this.#watchedAt + seams.lookRestMs
+      this.#atEveryFile = true
+    }
     return true
   }
 
@@ -314,12 +395,17 @@ export class VaultWatcher {
    *  path. `renamed` covers an entry that appeared or went, too. */
   #onEvent(folder: Folder, renamed: boolean, name: string | null): void {
     if (this.#closed) return
+    this.#heard = true
     const flooded = this.#countBurst()
     if (flooded || name === null) {
       this.#changed().fullRescan = true
       /* Reading events goes on for as long as there are any, and nothing else
-       * runs on this thread meanwhile, not even a save. Without watches it ends. */
-      if (flooded) unwatch(this.#top)
+       * runs on this thread meanwhile, not even a save. Without watches it ends.
+       * On macOS it ends by itself, and a new watch there misses the changes that
+       * are made while it starts. */
+      if (flooded && !seams.recursive) unwatch(this.#top)
+    } else if (seams.recursive && this.#batch?.fullRescan) {
+      /* The flush looks at everything. */
     } else if (!this.#isAboutItself(folder, name)) this.#onEntry(folder, renamed, name)
     if (!this.#closed) this.#schedule()
   }
@@ -340,12 +426,12 @@ export class VaultWatcher {
     if (name !== folder.name || folder.files.has(name) || folder.folders.has(name)) return false
     if (lstatOrUndefined(join(folder.path, name)) !== undefined) return false
     if (folder === this.#top) this.#checkRootNow()
+    if (this.#closed) return true
+    if (seams.recursive) this.lookAgain()
     /* Its parent hears about a folder that went away. One that is still there may
      * be another folder by now, made at once in place of the old one or uncovered
      * by an unmount, and the old watch hears nothing from it. */
-    if (!this.#closed && lstatOrUndefined(folder.path) !== undefined) {
-      this.#changed().fullRescan = true
-    }
+    else if (lstatOrUndefined(folder.path) !== undefined) this.#changed().fullRescan = true
     return true
   }
 
@@ -386,14 +472,17 @@ export class VaultWatcher {
       /* Events further down may have been dropped. All that is said then is the
        * name of a folder above, whose own times tell nothing about that, also
        * when they are still as we left them. */
-      this.#changed().fullRescan = true
+      this.lookAgain()
       return
-    } else if (seams.replays && st.ctimeNs < this.#startedNs) return
+    } else if (seams.replays && st.ctimeNs < this.#startedNs && isKnown(folder, name, st)) return
 
     const ours = this.#selfWrites.matches(abs, st)
     if (st?.isDirectory()) {
       folder.files.delete(name)
-      if (renamed || !folder.folders.has(name)) this.#arrived(folder, name, st, ours)
+      /* One without a watch may be readable now. */
+      if (renamed || folder.folders.get(name)?.watcher === undefined) {
+        this.#arrived(folder, name, st, ours)
+      }
     } else {
       this.#forget(folder, name)
       if (st?.isFile()) {
@@ -416,7 +505,8 @@ export class VaultWatcher {
     folder.files.set(name, seen(st, false))
     if (ours) return
     if (was === undefined || !onlyAttributes(was, st)) this.#newContent(join(folder.path, name), st)
-    else if (renamed) this.#changed()
+    /* On macOS the word says little: a chmod soon after the file was made has it. */
+    else if (renamed && !seams.recursive) this.#changed()
   }
 
   /** A folder is new, or another one took its name. */
@@ -482,34 +572,37 @@ export class VaultWatcher {
     this.#sink({ kind: 'degraded', reason, hint: degradeHint(reason) })
   }
 
-  /* ── the root ───────────────────────────────────────────────────────────── */
+  /* ── the regular look ───────────────────────────────────────────────────── */
 
   /** Not a synchronous call: on a dead network mount it would never return, and
    *  this thread also has to open another vault. Never two at a time, because
    *  each one holds one of the few threads that Node has for this. */
-  #checkRoot(): void {
+  async #checkRoot(): Promise<void> {
     if (this.#checking) return
     this.#checking = true
-    lstat(this.root, { bigint: true }, (e, st) => {
+    try {
+      const { e, st } = await ask(this.root)
+      if (rootIsGone(this.#id, e, st)) this.#lost()
+      else if (seams.recursive) {
+        await this.#checkOpenNote()
+        await this.#lookForMissed()
+      }
+    } finally {
       this.#checking = false
-      if (rootIsGone(this.#id, e, e === null ? st : undefined)) this.#lost()
-      else if (seams.recursive && !this.#closed) this.#checkOpenNote()
-    })
+    }
   }
 
-  /** macOS can drop events without a word. The tree is then old until the next
-   *  one, but old text on the screen would be edited and refused at the save.
-   *  Asked like the root: a dead disk may still answer for that one. */
-  #checkOpenNote(): void {
-    const rel = this.#openNote()
+  /** The note on the screen is looked at more often than anything else: old text
+   *  there would be edited, and refused at the save. */
+  async #checkOpenNote(): Promise<void> {
+    const rel = this.#closed ? null : this.#openNote()
     if (rel === null) return
-    this.#checking = true
-    lstat(join(this.root, rel), { bigint: true }, (e, st) => {
-      this.#checking = false
-      const was = this.#knownFile(rel)
-      if (e !== null || was === undefined) return
-      if (was.mtimeNs !== st.mtimeNs || was.size !== st.size) this.#onEvent(this.#top, false, rel)
-    })
+    const { st } = await ask(join(this.root, rel))
+    const was = this.#knownFile(rel)
+    if (this.#closed || st === undefined || was === undefined) return
+    if (was.mtimeNs === st.mtimeNs && was.size === st.size) return
+    this.#onEntry(this.#top, false, rel)
+    this.#schedule()
   }
 
   #knownFile(rel: string): Seen | undefined {
@@ -519,6 +612,122 @@ export class VaultWatcher {
     }
     return folder?.files.get(basename(rel))
   }
+
+  /* ── what no event told (macOS) ─────────────────────────────────────────── */
+
+  /** Events are lost, and Node says no word of it: while the system is still about to
+   *  start the watch, when another watch on this thread begins or ends (libuv has one
+   *  stream for all of them), and when there are too many. So the folders' times are
+   *  looked at once a second: one moves with each entry that comes, goes or is
+   *  renamed. `lookAgain` adds the files.
+   *
+   *  What is found must still be there at the next look, because the event for it
+   *  may be on its way. */
+  async #lookForMissed(): Promise<void> {
+    if (this.#closed || performance.now() < this.#lookFrom) return
+    const from = performance.now()
+    const times = new Map<Folder, bigint>()
+    for (const folder of below(this.#top)) {
+      const { st } = await ask(folder.path)
+      if (this.#closed) return
+      if (st !== undefined) times.set(folder, st.mtimeNs)
+    }
+    const everyFile = this.#atEveryFile
+    this.#atEveryFile = false
+    const found: Difference[] = []
+    let turn = performance.now()
+    for (const [folder, mtimeNs] of times) {
+      if (!everyFile && folder.listedNs === mtimeNs) continue
+      const here = this.#differences(folder, everyFile)
+      const isSettled = here.length === 0 && mtimeNs < nowNs() - COARSE_TIME_NS
+      folder.listedNs = isSettled ? mtimeNs : undefined
+      found.push(...here)
+      if (performance.now() - turn < seams.lookTurnMs) continue
+      await nextTurn()
+      if (this.#closed) return
+      turn = performance.now()
+    }
+    const missed = this.#stillMissed(found.filter((d) => this.#doubts.has(pathOf(d))), everyFile)
+    this.#doubts = new Set(found.map(pathOf))
+    const isCertain = found.length === missed.length
+    if (!isCertain && everyFile) this.#atEveryFile = true
+    const now = performance.now()
+    const rest = Math.max(seams.lookRestMs, LOOK_REST_FACTOR * (now - from))
+    this.#lookFrom = now + (isCertain && !this.#atEveryFile ? rest : seams.checkMs / 2)
+    if (missed.length > 0) {
+      this.#settle(missed)
+      /* Before anything is sent, because whoever hears it may close this. */
+      if (!this.#heard) this.#renewDeafWatch()
+      this.#schedule()
+    }
+    this.#heard = false
+  }
+
+  /** Events may have told of some of these while the look went on. */
+  #stillMissed(list: readonly Difference[], everyFile: boolean): Difference[] {
+    if (list.length === 0) return []
+    const paths = new Set(list.map(pathOf))
+    const folders = new Set(list.map((d) => d.folder))
+    return below(this.#top)
+      .filter((folder) => folders.has(folder))
+      .flatMap((folder) => this.#differences(folder, everyFile))
+      .filter((d) => paths.has(pathOf(d)))
+  }
+
+  /** The entries of `folder` that are not as they are known. Without `everyFile`
+   *  only the ones that came or went. */
+  #differences(folder: Folder, everyFile: boolean): Difference[] {
+    let names: Set<string>
+    try {
+      names = new Set(readNames(folder.path))
+    } catch {
+      return []
+    }
+    const { files, folders } = folder
+    const found: Difference[] = [...files.keys(), ...folders.keys()]
+      .filter((name) => !names.has(name))
+      .map((name) => ({ folder, name, isHere: false }))
+    for (const name of names) {
+      const was = files.get(name)
+      if (name.startsWith('.')) continue
+      if (!everyFile && (was !== undefined || folders.has(name))) continue
+      const st = lstatOrUndefined(join(folder.path, name))
+      if (st === undefined) continue
+      const isAsKnown = st.isFile()
+        ? was?.mtimeNs === st.mtimeNs && was.size === st.size
+        : was === undefined && folders.has(name) === st.isDirectory()
+      if (!isAsKnown) found.push({ folder, name, isHere: true })
+    }
+    return found
+  }
+
+  /** As if the events for these had come. */
+  #settle(list: readonly Difference[]): void {
+    for (const { folder, name, isHere } of list) {
+      if (isHere) {
+        this.#look(folder, name, true)
+        continue
+      }
+      /* Not a question to the disk: it also answers to a name in other letters. */
+      folder.files.delete(name)
+      this.#forget(folder, name)
+      if (!this.#selfWrites.matches(join(folder.path, name), undefined)) this.#changed()
+    }
+  }
+
+  /** A young one may only be slow to start, and would never come to an end of that
+   *  if each change began it anew. */
+  #renewDeafWatch(): void {
+    if (performance.now() - this.#watchedAt < seams.deafAfterMs) return
+    unwatch(this.#top)
+    try {
+      this.#watchFolder(this.#top)
+    } catch (e) {
+      this.#degrade(reasonFor(e))
+    }
+  }
+
+  /* ── the root ───────────────────────────────────────────────────────────── */
 
   #checkRootNow(): void {
     try {
@@ -550,12 +759,27 @@ function namesIn(dir: string): string[] {
 }
 
 function unwatch(top: Folder): void {
-  const stack = [top]
-  for (let folder = stack.pop(); folder !== undefined; folder = stack.pop()) {
+  for (const folder of below(top)) {
     folder.watcher?.close()
     folder.watcher = undefined
-    for (const sub of folder.folders.values()) stack.push(sub)
   }
+}
+
+/** `top` and every known folder in it. */
+function below(top: Folder): Folder[] {
+  const all = [top]
+  /* The list grows while it is read. */
+  for (const folder of all) all.push(...folder.folders.values())
+  return all
+}
+
+const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+/** Never rejects, and never holds this thread. */
+function ask(path: string): Promise<{ e: unknown; st: BigIntStats | undefined }> {
+  return new Promise((resolve) => {
+    lstat(path, { bigint: true }, (e, st) => resolve({ e, st: e === null ? st : undefined }))
+  })
 }
 
 function reasonFor(e: unknown): DegradeReason {
