@@ -15,7 +15,7 @@
  * harness/index.mjs lists the variables that start a test probe.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, screen, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, session, shell } from 'electron'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -31,6 +31,10 @@ import {
 } from './confine.mjs'
 import { askAfterCrashLoop, createCrashLoop, createDraftStore } from './drafts.mjs'
 import { pageArguments, savedSizes, windowSize } from './window-args.mjs'
+
+// Whoever read these messages may have ended.  A line without a reader is lost;
+// without a listener it would be an uncaught error of this process.
+for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {})
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
@@ -283,6 +287,9 @@ const writeNoteNative = COMMANDS.write_note
 COMMANDS.write_note = (args) => drafts.track(args, () => writeNoteNative(args))
 /** From the page's death until its replacement answers: nobody can flush. */
 let pageDown = false
+/** The same, but also after an end that nothing replaces (`clean-exit`: the system
+ *  stopped the page).  A close need not wait for a page that will never answer. */
+let pageGone = false
 /** How long a reload waits for a save the dead page had under way. */
 const SAVE_WAIT_MS = 2_000
 
@@ -341,7 +348,7 @@ ipcMain.on('cairn:emit', (_e, event, payload) => {
   // The first publish waits until the page says it is listening: sent any earlier
   // it reaches nobody, and a window that starts maximized shows the wrong glyph.
   if (event === 'frontend-ready') emitWindowState(true)
-  if (event === 'frontend-ready') pageDown = false
+  if (event === 'frontend-ready') pageDown = pageGone = false
   if (event === 'window-control') handleWindowControl(payload)
   if (event === 'reload-ready' && reloadRequested) {
     clearReloadRequest()
@@ -400,8 +407,31 @@ core.start(
     else app.exit(code)
   },
   prefsPath(),
-  { trashItem: (abs) => shell.trashItem(abs) }
+  {
+    trashItem: (abs) => shell.trashItem(abs),
+    // Whether a page that is slow to answer a close still has text to save.
+    held: () => !pageGone && !drafts.empty(),
+  }
 )
+
+/* The two ways in which the system ends the app take §1.6's handshake, and take it
+   every time: after "Keep editing" Chromium's own handler is used up, and a second
+   SIGTERM would end the app without a save. */
+app.whenReady().then(() => {
+  process.on('SIGTERM', () => app.quit())
+  /* logind waits some seconds for an app that holds a shutdown back, and only then
+     stops its processes, all at once: the page would be gone before it could save.
+     Not on macOS: there a shutdown takes the way of a quit already, and a held back
+     one would switch off Cmd+Q after "Keep editing" (Electron's `terminate:`). */
+  if (process.platform === 'linux') {
+    // Electron asks logind to wait only for a listener that is not its very first.
+    powerMonitor.on('suspend', () => {})
+    powerMonitor.on('shutdown', (e) => {
+      e.preventDefault()
+      app.quit()
+    })
+  }
+})
 
 app.whenReady().then(async () => {
   if (PROBES_ASKED.length > 0) {
@@ -600,6 +630,7 @@ app.whenReady().then(async () => {
   win.webContents.on('render-process-gone', (_e, details) => {
     const reason = details ? details.reason : 'unknown'
     console.error('cairn: render-process-gone reason=' + reason)
+    pageGone = true
     if (reason === 'clean-exit' || !win || win.isDestroyed()) return
     pageDown = true
     const reload = () => { if (win && !win.isDestroyed()) win.webContents.reload() }

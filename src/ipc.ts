@@ -115,13 +115,21 @@ const bridge = (): CairnBridge => {
  * Memoir's write chains, and their next save would go out with the same base
  * mtime while the first can still land after it — older text on disk under a
  * receipt for the newer.  A hung write therefore holds its chain until the
- * disk answers, and a quit is still bounded by §1.6's watchdog.
+ * disk answers, and a quit is still bounded by §1.6's watchdog.  The same goes for
+ * `rename_entry` and `move_entry`: reported as failed and done later, they leave
+ * the page with a path that is gone.
  */
 const IPC_TIMEOUT_MS = 30_000
 
 /** `pick_vault` and `import_epub` are user-paced (a native dialog can stay
- *  open for minutes); `write_note` must settle only when the write has. */
-const NO_TIMEOUT: ReadonlySet<string> = new Set(['pick_vault', 'import_epub', 'write_note'])
+ *  open for minutes); the others must settle only when the change has. */
+const NO_TIMEOUT: ReadonlySet<string> = new Set([
+  'pick_vault',
+  'import_epub',
+  'write_note',
+  'rename_entry',
+  'move_entry',
+])
 
 /** A 256 MiB book or file on a slow external disk is a read, not a hang. */
 const LONG_TIMEOUT: ReadonlyMap<string, number> = new Map([
@@ -304,7 +312,9 @@ export function writeNote(
     path,
     text: new TextEncoder().encode(text),
     flags,
-    baseMtimeMs: baseMtimeMs === undefined ? null : baseMtimeMs,
+    // As it is: a base that got lost is refused by the core, and `null` would
+    // overwrite whatever is there.
+    baseMtimeMs,
     create,
   })
 }

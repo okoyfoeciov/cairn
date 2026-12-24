@@ -1,7 +1,7 @@
 /**
  * electron-shell/close-handshake.test.mjs -- CONTRACT §7.3 case 2: quit or close
  * with a dirty buffer. docs/DATA-LOSS-VERIFICATION.md cites the tests by their
- * ids, G-b/1 to G-b/5.
+ * ids, G-b/1 to G-b/6.
  *
  * The core exports `beginClose()` and `confirmClose()`, and the quit is a callback
  * that this file can watch, so the whole handshake runs in a child process in
@@ -18,7 +18,8 @@
  *     watchdog that closes anyway is a silent discard wearing a timeout's
  *     clothes";
  *   - answering disarms the watchdog, so there is no second exit;
- *   - a yes latches, so the ✕ after a confirmed quit goes straight through.
+ *   - a yes latches, so the ✕ after a confirmed quit goes straight through;
+ *   - the deadline is longer while the shell holds text the page has not saved.
  *
  * Run: node --test electron-shell/close-handshake.test.mjs
  * (`electron-shell/core` must be built: node electron-shell/build-core.mjs)
@@ -60,16 +61,17 @@ function run(scenario) {
   })
 }
 
-/* ALL THREE RUN ONCE, HERE, and the results are shared.
-   Not for speed (though three children in parallel cost 2.6 s instead of 7.3):
+/* ALL RUN ONCE, HERE, and the results are shared.
+   Not for speed:
    it is what lets G-b/4 compare the reject run against the watchdog run as a
    MUTATION of it, which is the only way to show G-b/2's central assertion can
    fail: a test that has never been made to fail has not been shown to test
    anything. */
-const [accept, reject, watchdog] = await Promise.all([
+const [accept, reject, watchdog, held] = await Promise.all([
   run('accept'),
   run('reject'),
   run('watchdog'),
+  run('held'),
 ])
 
 test('G-b/1: the frontend answers YES — state.json lands before the process goes', async () => {
@@ -205,4 +207,17 @@ test('G-b/5: the ✕ is WIRED to the handshake — a cheap guard on top of the e
   // `destroy()` would skip the event entirely and discard the buffer -- the
   // same defect class dl_03/dl_04/dl_28 exist to prevent.
   assert.doesNotMatch(main, /\bwin\.destroy\(\)/, 'the ✕ path must never call destroy()')
+})
+
+test('G-b/6: while the shell holds unsaved text, a page that is slow gets the long limit', () => {
+  /* The page may only be busy, and what it has not saved is in the shell's hands: at
+     the deadline the close would throw it away. The only difference to G-b/3 is
+     `held`. The end still comes, or a page that hangs could never be closed. */
+  const { r } = held
+  assert.equal(r.armed, true)
+  assert.deepEqual(r.quits, [0], 'it does end')
+  assert.ok(
+    r.msFromArmToQuit >= r.hardCapMs - 100 && r.msFromArmToQuit <= r.hardCapMs + 1000,
+    `expected the quit ~${r.hardCapMs} ms after arming, got ${r.msFromArmToQuit} ms`
+  )
 })
