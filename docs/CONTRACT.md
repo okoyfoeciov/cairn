@@ -3271,9 +3271,10 @@ typed since a conflict, a detach or a lost vault, because autosave is stopped in
   since still conflicts, a deleted file is not brought back, and a note whose vault is lost comes back
   read-only behind the vault-lost bar. Main keeps the draft until the new page says the text is safe,
   so a second crash loses nothing.
-- **Never dropped in silence.** Text that cannot be put back is offered for copying in a dialog. A
-  close while the page is down is refused when text is held, because a dead page cannot answer
-  §1.6's handshake; a close before the text is back asks first.
+- **Never dropped in silence.** Text that cannot be put back is offered for copying in a dialog, and
+  a close is refused until that dialog is answered. A close while the page is down is refused when text
+  is held, because a dead page cannot answer §1.6's handshake; a close before the text is back asks
+  first.
 - **A page that keeps crashing.** The third crash within a minute is not reloaded. A dialog offers
   *Try again* (the default, and what Escape does), *Copy unsaved text* when there is any, and *Quit*.
   After a copy it says to paste first: on a desktop with no clipboard manager the copy goes with the
