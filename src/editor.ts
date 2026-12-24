@@ -2052,11 +2052,12 @@ async function write(
       note.bytes = utf8Length(text)
       setSaveProblem(null)
       if (docGen === gen) setDirty(false)
-      else {
+      if (noteState === 'conflict') setNoteState('live', null)
+      // Last: the autosave does not start while the note is in conflict.
+      if (docGen !== gen) {
         touchDraft()
         scheduleAutosave()
       }
-      if (noteState === 'conflict') setNoteState('live', null)
     }
     return 'written'
   } catch (e) {

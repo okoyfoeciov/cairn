@@ -493,6 +493,27 @@ test('Keep mine overwrites only the version it has copied: a newer one brings th
   assert.deepEqual([ED.currentNoteState(), ED.isDirty()], ['live', false])
 })
 
+test('words typed while Keep mine saves are saved without another key', async (t) => {
+  fakeTime(t)
+  const ipc = await inConflict()
+  const { writeNote } = ipc
+  let go
+  const held = new Promise((r) => { go = r })
+  // The copy goes through, the note itself has to wait.
+  ipc.writeNote = async (path, ...rest) => {
+    if (path === 'a.md') await held
+    return writeNote(path, ...rest)
+  }
+  const keeping = ED.keepMine()
+  await settle()
+  type(' more')
+  go()
+  await keeping
+  assert.deepEqual([ipc.disk.get('a.md').text, ED.currentNoteState(), ED.isDirty()], ['alpha\nmine', 'live', true])
+  await wait(t, 1000)
+  assert.deepEqual([ipc.disk.get('a.md').text, ED.isDirty()], ['alpha\nmine more', false])
+})
+
 test('Keep mine without a copy overwrites nothing before the user has said so', async () => {
   for (const breakIt of [
     (ipc) => { ipc.createNote = async () => { throw { kind: 'io' } } },
