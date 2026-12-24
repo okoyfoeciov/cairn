@@ -546,7 +546,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       setSaveState('ok')
       if (dirty) {
         drafts.touch()
-        // Keys typed under a conflict have set no timer.
+        // The timer of a key typed under a conflict has done nothing.
         if (saveTimer === null && !queued) scheduleSave(SAVE_IDLE_MS)
       } else {
         drafts.clear()
@@ -668,13 +668,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   }
 
   function scheduleSave(ms: number): void {
-    // §7.2: after a conflict nothing is written before the user has said which
-    // version it shall be.
-    if (saveState === 'conflict') return
     if (saveTimer !== null) window.clearTimeout(saveTimer)
     const limit = unsavedSince === null ? ms : unsavedSince + SAVE_MAX_MS - performance.now()
     saveTimer = window.setTimeout(() => {
       saveTimer = null
+      // §7.2: after a conflict nothing is written before the user has said which
+      // version it shall be.
       if (!loaded || saveState === 'conflict') return
       if (inFlight) {
         queued = true

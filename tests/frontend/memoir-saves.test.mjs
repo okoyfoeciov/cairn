@@ -50,7 +50,9 @@ async function journal(t, text = 'day one\n') {
     /** The copies beside the journal: name -> text. */
     copies: new Map(),
     /** A test may put a promise here: the next read or write waits for it. */
-    gate: null, refuse: null, readFails: null, noCopies: null, answer: 'cancel',
+    gate: null, refuse: null, readFails: null, noCopies: null, createFails: null, answer: 'cancel',
+    /** Runs once Memoir.md was made. */
+    created: () => {},
     /** The states that the page told since the last call. */
     told: () => log.states.splice(0),
     /** Another program writes the journal. */
@@ -92,10 +94,12 @@ async function journal(t, text = 'day one\n') {
           page.copies.set(name + '.md', '')
           return { path: name + '.md' }
         }
+        if (page.createFails) throw page.createFails
         log.creates++
         if (disk.text !== null) throw { kind: 'alreadyExists' }
         disk.text = ''
         disk.mtimeMs += 100
+        page.created()
         return { path: 'Memoir.md' }
       },
     },
@@ -600,6 +604,46 @@ test('Reload from disk that cannot read, or that comes after new words, drops no
   assert.equal(j.disk.text, 'theirs\n')
 })
 
+test('Keep mine when the other version is gone by now: nothing is written, and that is said', async (t) => {
+  const j = await conflict(t)
+  j.disk.text = null
+  await j.view.keepMine()
+  assert.deepEqual(j.told(), [['conflict', 'conflict']])
+  assert.equal(j.log.writes.length, 0)
+  await j.wait(2_100)
+  assert.deepEqual(j.told(), [['gone', 'notFound']])
+  assert.equal(j.disk.text, null)
+})
+
+test('Keep mine whose save fails is tried again without a second question', async (t) => {
+  const j = await conflict(t)
+  j.refuse = EIO
+  await j.view.keepMine()
+  assert.deepEqual(j.told(), [['failed', 'io']])
+  j.refuse = null
+  await j.wait(5_100)
+  assert.equal(j.disk.text, 'day one\nmine ')
+  assert.deepEqual(j.told(), [['ok']])
+  assert.equal(j.copies.size, 1)
+})
+
+test('two clicks are one, and a button of another state does nothing', async (t) => {
+  const j = await conflict(t)
+  await Promise.all([j.view.keepMine(), j.view.keepMine(), j.view.reloadFromDisk()])
+  assert.equal(j.copies.size, 1)
+  assert.equal(j.disk.text, 'day one\nmine ')
+  j.told()
+  await j.type('more ')
+  j.refuse = EIO
+  await j.wait(PAUSE)
+  const [writes, creates] = [j.log.writes.length, j.log.creates]
+  j.refuse = null
+  await j.view.keepMine()
+  await j.view.saveAgain()
+  assert.deepEqual([j.log.writes.length, j.log.creates, j.copies.size], [writes, creates, 1])
+  assert.deepEqual(j.told().map((s) => s[0]), ['failed', 'failed', 'failed'], 'and the bar is still true')
+})
+
 test('a vault switch during an answer to the bar writes nothing and changes nothing', async (t) => {
   for (const act of ['keepMine', 'reloadFromDisk']) {
     const j = await conflict(t)
@@ -675,15 +719,15 @@ test('Save it again makes Memoir.md, once, with the entry in it', async (t) => {
 })
 
 test('Save it again on a journal that came back does not write over it', async (t) => {
-  for (const when of ['before', 'after the create']) {
+  for (const when of ['before the click', 'before the page reads the new file', 'after it']) {
     const j = await gone(t)
     const slow = later()
-    if (when === 'before') j.outside('restored\n')
-    else j.gate = slow.p
+    if (when === 'before the click') j.outside('restored\n')
+    if (when === 'before the page reads the new file') j.created = () => j.outside('restored\n')
+    if (when === 'after it') j.gate = slow.p
     const done = j.view.saveAgain()
     await beats()
-    // A sync program writes into the empty file before the page has read it.
-    if (when !== 'before') j.outside('restored\n')
+    if (when === 'after it') j.outside('restored\n')
     slow.open()
     await done
     assert.equal(j.disk.text, 'restored\n', when)
@@ -691,6 +735,41 @@ test('Save it again on a journal that came back does not write over it', async (
     assert.equal(j.editor.value, 'day one\nmine ', when)
     t.mock.timers.reset()
   }
+})
+
+test('Save it again that cannot make the file says why, and the entry stays', async (t) => {
+  const j = await gone(t)
+  j.createFails = EIO
+  await j.view.saveAgain()
+  assert.deepEqual(j.told(), [['failed', 'io']])
+  assert.deepEqual([j.disk.text, j.editor.value, j.view.isDirty()], [null, 'day one\nmine ', true])
+})
+
+test('each absence of the file counts for itself', async (t) => {
+  const j = await journal(t)
+  for (const word of ['one ', 'two ']) {
+    const before = j.disk.text
+    await j.type(word)
+    j.disk.text = null
+    await j.wait(PAUSE + 500)
+    j.disk.text = before
+    await j.wait(3_000)
+    assert.equal(j.disk.text, before + word)
+  }
+  // Another refusal in between: nobody knows any more how long it has been away.
+  const before = j.disk.text
+  await j.type('three ')
+  j.disk.text = null
+  await j.wait(PAUSE)
+  j.refuse = EIO
+  await j.wait(PAUSE + 500)
+  j.disk.text = before
+  j.refuse = { kind: 'notFound', path: 'Memoir.md' }
+  j.told()
+  await j.wait(4_500)
+  j.refuse = null
+  await j.wait(1_200)
+  assert.deepEqual(j.told(), [['ok']])
 })
 
 test('Discard drops the entry and opens the journal as at the first visit', async (t) => {
