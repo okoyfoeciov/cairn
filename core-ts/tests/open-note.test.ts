@@ -17,7 +17,8 @@ import { VaultWatcher, WatchStartError } from '../src/watcher.ts'
 function open(t: TestContext): { core: Core; root: string; changes: () => unknown[]; muchElse: () => void } {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cairn-open-note-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  for (const name of ['Note.md', 'Else.md']) writeFileSync(join(root, name), 'old\n')
+  const others = Array.from({ length: SELF_WRITE_CAP + 1 }, (_, i) => `Else ${i}.md`)
+  for (const name of ['Note.md', ...others]) writeFileSync(join(root, name), 'old\n')
   /* Only a Refresh may find a change here. */
   t.mock.method(VaultWatcher, 'start', () => ({ close() {} }) as unknown as VaultWatcher)
   const told: { event: string; payload: unknown }[] = []
@@ -39,11 +40,10 @@ function open(t: TestContext): { core: Core; root: string; changes: () => unknow
     core.rescanAll()
     return told.filter((e) => e.event === 'nc://note-external-change').map((e) => e.payload)
   }
-  /* So much that the fingerprint of our own save, which could hide a mistake, is
+  /* So many that the fingerprint of our own save, which could hide a mistake, is
    * pushed out. */
   const muchElse = (): void => {
-    const args = { rel: 'Else.md', flags: 0, baseMtimeMs: null, create: false }
-    for (let i = 0; i <= SELF_WRITE_CAP; i++) core.writeNote(args, Buffer.from('x'.repeat(i)))
+    for (const rel of others) save(core, rel, 'x')
   }
   return { core, root, changes, muchElse }
 }
