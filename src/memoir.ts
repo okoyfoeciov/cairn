@@ -64,6 +64,13 @@ export interface MemoirTransport {
   createNote(parent: string, name?: string): Promise<{ path: string }>
 }
 
+/** Where the journal's text stands.  `gone`: Memoir.md is not there any more.
+ *  `failed`: a save was refused for any other reason. */
+export type MemoirSaveState = 'ok' | 'conflict' | 'gone' | 'failed'
+
+/** What was refused, for `kindOf` and `messageOf`. */
+export interface MemoirSaveError { kind: string; message?: string }
+
 export interface MemoirDeps {
   /** Vault-relative path of the journal file (`MEMOIR_PATH`, owned by tree.ts). */
   path: string
@@ -72,6 +79,9 @@ export interface MemoirDeps {
   /** §0.64 E117: the unsaved entry for the main process to hold; null once it
    *  is on disk or discarded. */
   onDraft?(d: DraftBody | null): void
+  /** Every change of the state, also while the page is hidden.  The page draws
+   *  nothing for it: the bar is the shell's. */
+  onSaveState?(state: MemoirSaveState, err?: MemoirSaveError): void
   /** After the lazy first create, so the shell can refresh the tree. */
   onFirstCreate(): void
   onError(err: unknown, ctx: string): void
@@ -108,6 +118,21 @@ export interface MemoirView {
   /** §0.64 E117: put back the entry a crashed page left unsaved.  Nothing is
    *  read, so an entry changed on disk since still refuses the next save. */
   restoreDraft(d: DraftBody): boolean
+  /* What the bar's buttons do.  None of them rejects: a failure comes as
+     `onSaveState`. */
+  /** Save the text here, after a copy of the version on the disk. */
+  keepMine(): Promise<void>
+  /** Show the version on the disk.  The unsaved words are dropped. */
+  reloadFromDisk(): Promise<void>
+  /** Try the save again now.  Does nothing on a clean page. */
+  retry(): Promise<void>
+  /** Make Memoir.md again, from the text here. */
+  saveAgain(): Promise<void>
+  /** Drop the unsaved text and open the journal as at the first visit. */
+  discard(): void
+  /** Memoir.md is the core's open note again, and may have changed while it was
+   *  not: read it now, or after the next good save when there is unsaved text. */
+  reclaim(): void
   /** Drop the session (vault switch/close): buffer, baseline and panels. */
   reset(): void
 }
@@ -788,6 +813,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       scheduleSave(SAVE_IDLE_MS)
       return true
     },
+    keepMine: async () => {},
+    reloadFromDisk: async () => {},
+    retry: async () => {},
+    saveAgain: async () => {},
+    discard: () => {},
+    reclaim: () => {},
     reset: () => {
       // F50: retire the session FIRST, so a load or write still running from
       // the old vault cannot touch the new one when it lands.

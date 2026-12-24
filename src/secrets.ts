@@ -742,7 +742,8 @@ function section(
  * secret, the safe direction.  Open add-forms survive because typing in them
  * never touches the document; only a commit (which closes the form) does.
  */
-export function renderSecrets(root: HTMLElement, view: EditorView): void {
+export function renderSecrets(root: HTMLElement, view: EditorView, key = ''): void {
+  void key
   root.textContent = ''
   const { totps, secrets } = parseSecretFile(view.state)
   const totpEntries: TotpEntry[] = totps.flatMap((b) => [...b.entries])
@@ -769,4 +770,15 @@ export function renderSecrets(root: HTMLElement, view: EditorView): void {
     })
   )
   paintIcons(root)
+}
+
+/** Is there text in the form of any note that was neither sent nor cancelled? */
+export function hasUnsentCredential(): boolean {
+  return false
+}
+
+/** The note of the form is called `to` now; null when it is gone. */
+export function renameCredentialForm(from: string, to: string | null): void {
+  void from
+  void to
 }
