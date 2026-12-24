@@ -590,6 +590,22 @@ async function flushAndClose(): Promise<void> {
     )
     return
   }
+  const refuseForNote = async (kind: string): Promise<void> => {
+    const quitting = await askToQuit(
+      'This note could not be saved.',
+      'The write was refused (' + kind + '). Your changes are still in the editor.',
+    )
+    // A prompt that was refused because another dialog is up leaves that dialog
+    // open: pulling focus to the editor would steal it from there.
+    if (!quitting && !modalIsOpen()) focusEditor()
+  }
+  const refuseForJournal = async (kind: string): Promise<void> => {
+    const quitting = await askToQuit(
+      'This journal entry could not be saved.',
+      'The write was refused (' + kind + '). Your entry is still on the Memoir page.',
+    )
+    if (!quitting) void openMemoir()
+  }
   // Again when text was typed while the last of these saves ran.
   for (let round = 1; ; round++) {
     const r = await editorFlushAndClose()
@@ -598,7 +614,7 @@ async function flushAndClose(): Promise<void> {
     // window stays open behind the modal.
     if (!r.ok) {
       await confirmClose(false, r.kind)
-      await refuseQuitForNote(r.kind)
+      await refuseForNote(r.kind)
       return
     }
     // F57: the tree's own 1 s debounce would otherwise die with the renderer.
@@ -610,7 +626,7 @@ async function flushAndClose(): Promise<void> {
     const m = await flushMemoirForClose()
     if (!m.ok) {
       await confirmClose(false, m.kind)
-      await refuseQuitForJournal(m.kind)
+      await refuseForJournal(m.kind)
       return
     }
     // The reader has no buffer to refuse, only a position; queue it before the
@@ -621,35 +637,17 @@ async function flushAndClose(): Promise<void> {
     if (!isDirty() && !journal) break
     if (round === 3) {
       await confirmClose(false, 'conflict')
-      await (isDirty() ? refuseQuitForNote('conflict') : refuseQuitForJournal('conflict'))
+      await (isDirty() ? refuseForNote('conflict') : refuseForJournal('conflict'))
       return
     }
   }
-  // Last, because everything else is saved then, whatever becomes of this window.
-  if (hasUnsentCredential()) {
-    await confirmClose(false, 'conflict')
-    await askToQuit('A credential is not saved.', 'It is still in the form. Quitting now discards it.')
+  // Asked last, because everything else is saved then, whatever becomes of this window.
+  if (!hasUnsentCredential()) {
+    await confirmClose(true)
     return
   }
-  await confirmClose(true)
-}
-
-async function refuseQuitForNote(kind: string): Promise<void> {
-  const quitting = await askToQuit(
-    'This note could not be saved.',
-    'The write was refused (' + kind + '). Your changes are still in the editor.',
-  )
-  // A prompt that was refused because another dialog is up leaves that dialog
-  // open: pulling focus to the editor would steal it from there.
-  if (!quitting && !modalIsOpen()) focusEditor()
-}
-
-async function refuseQuitForJournal(kind: string): Promise<void> {
-  const quitting = await askToQuit(
-    'This journal entry could not be saved.',
-    'The write was refused (' + kind + '). Your entry is still on the Memoir page.',
-  )
-  if (!quitting) void openMemoir()
+  await confirmClose(false, 'conflict')
+  await askToQuit('A credential is not saved.', 'It is still in the form. Quitting now discards it.')
 }
 
 /** F26: flush the journal for the quit handshake. A resolved flush is not

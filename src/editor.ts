@@ -2075,7 +2075,7 @@ export async function keepMine(): Promise<void> {
       copied = await keepOtherVersion({
         readNote: ifAsked((path) => t.readNote(path)),
         createNote: ifAsked((parent, name) => t.createNote(parent, name)),
-        writeNote: ifAsked((path, text, flags, base, create) => t.writeNote(path, text, flags, base, create)),
+        writeNote: ifAsked((path, text, flags, base) => t.writeNote(path, text, flags, base, false)),
       }, note.path)
     } catch (e) {
       hooks.onFlushError?.('manual', asVaultError(e))
