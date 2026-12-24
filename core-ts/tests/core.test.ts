@@ -1113,6 +1113,34 @@ test('a change that was still being collected under the old path is announced', 
   assert.deepEqual(rig.told(EXTERNAL), [])
 })
 
+test('what is written before the moved folder is watched again is found by a look', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  rig.core.readNote('Projects/Plan.md', true)
+  rig.core.renameEntry('Projects', 'Work')
+  put(root, 'Work/Plan.md', 'outside\n', OLD + 5)
+  await rig.until('the page is told', () => rig.told(EXTERNAL).length > 0)
+  assert.deepEqual(rig.told(EXTERNAL), [
+    { path: 'Work/Plan.md', mtimeMs: (OLD + 5) * 1000, size: 8 },
+  ])
+
+  /* The watcher tells the same change, and then another one. */
+  const abs = join(root, 'Work/Plan.md')
+  for (const seconds of [OLD + 5, OLD + 6]) {
+    rig.watcher.tell(flush({ contentHits: [{ abs, mtimeMs: seconds * 1000, size: 8 }] }))
+  }
+  const times = rig.told<{ mtimeMs: number }>(EXTERNAL).map((e) => e.mtimeMs / 1000 - OLD)
+  assert.deepEqual(times, [5, 6])
+
+  /* Another vault is open by then. */
+  rig.core.renameEntry('Work', 'Projects')
+  put(root, 'Projects/Plan.md', 'outside again\n', OLD + 9)
+  rig.open(makeVault())
+  rig.core.readNote('Projects/Plan.md', true)
+  await sleep(600)
+  assert.deepEqual(rig.told(EXTERNAL), [])
+})
+
 /* The page answers the event by reading the note, which refuses anything else. */
 test('after a flood an open picture or book is not announced', (t) => {
   const rig = new Rig(t)
@@ -1330,6 +1358,22 @@ test('a patch changes the open note only when it speaks of it', (t) => {
   assert.equal(rig.openNote, 'Projects/Plan.md')
   rig.core.saveUiState({ lastNote: null })
   assert.equal(rig.openNote, null)
+})
+
+/* The page says it a second after it opened the note. */
+test('a patch that is late does not bring back a path that is gone', (t) => {
+  const state = writeState({ recents: [], vaults: {} })
+  const rig = new Rig(t, state)
+  const root = rig.open()
+  rig.core.readNote('Top.md', true)
+  rig.core.moveEntry('Top.md', 'Projects')
+  for (const lastNote of ['Top.md', 'Projects', '']) {
+    rig.core.saveUiState({ lastNote })
+    assert.equal(rig.openNote, 'Projects/Top.md', lastNote)
+  }
+  put(root, 'Projects/Top.md', 'outside\n', OLD + 5)
+  rig.watcher.tell(flush())
+  assert.equal(rig.told(EXTERNAL).length, 1)
 })
 
 test('what the sidebar looked like survives a quit and a new launch', (t) => {

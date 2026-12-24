@@ -72,6 +72,9 @@ export interface CoreHost {
   mayStartPrograms(): boolean
 }
 
+/** Longer than the watcher takes to be in place again and to tell what it saw. */
+const LOOK_AFTER_MOVE_MS = 400
+
 export class Core {
   readonly #host: CoreHost
   readonly #prefs: PrefsStore | undefined
@@ -85,6 +88,10 @@ export class Core {
    *  was told about. It stays there while a book or a preview is shown. */
   #inEditor: { rel: string; mtimeMs: number } | undefined
   readonly #handedOut = new HandedOut()
+  #look: NodeJS.Timeout | undefined
+  /** The time of a change that a look has announced. The watcher may be about to
+   *  tell the same one. */
+  #foundByLook: number | undefined
   #epoch: number
 
   constructor(host: CoreHost, prefsPath: string | null, search = new Search(), epoch = 0) {
@@ -386,7 +393,12 @@ export class Core {
   saveUiState(patch: UiPatch): void {
     if (this.#prefs === undefined) return
     this.#prefs.edit((s) => applyPatch(s, this.#vault?.root, patch))
-    if (patch.lastNote !== undefined) this.#openNote = patch.lastNote
+    const { lastNote } = patch
+    /* The page says it a second after the note was opened, and that note may have
+     * another path by now. */
+    const node = lastNote ? this.#vault?.tree.resolve(lastNote) : undefined
+    const isThere = node !== undefined && node.kind !== 'dir'
+    if (lastNote === null || (lastNote !== undefined && isThere)) this.#openNote = lastNote
     this.#prefs.saveDebounced()
   }
 
@@ -404,6 +416,7 @@ export class Core {
   }
 
   async dispose(): Promise<void> {
+    clearTimeout(this.#look)
     this.#stopWatcher()
     await this.#search.dispose()
   }
@@ -454,7 +467,19 @@ export class Core {
     if (this.#openNote !== null) this.#openNote = after(this.#openNote)
     if (this.#inEditor !== undefined) this.#inEditor.rel = after(this.#inEditor.rel)
     this.#handedOut.clear()
+    this.#lookSoon()
     return { path: to, epoch: this.#repairAndEmit() }
+  }
+
+  /** What another program writes in the moment before a moved folder is watched again
+   *  raises no event. */
+  #lookSoon(): void {
+    const vault = this.#vault
+    clearTimeout(this.#look)
+    this.#look = setTimeout(() => {
+      if (vault === undefined || this.#vault !== vault) return
+      this.#foundByLook = this.#announceMissedChange(vault)
+    }, LOOK_AFTER_MOVE_MS).unref()
   }
 
   /** §3.5: the tree is never patched, always re-read. `undefined` when there is
@@ -548,7 +573,10 @@ export class Core {
     const open = this.#openNote
     const abs = open === null ? undefined : joinAbs(vault.root, open)
     const hit = flush.contentHits.find((h) => h.abs === abs)
-    if (open !== null && hit !== undefined) this.#announce(open, hit.mtimeMs, hit.size)
+    if (open !== null && hit !== undefined && hit.mtimeMs !== this.#foundByLook) {
+      this.#announce(open, hit.mtimeMs, hit.size)
+    }
+    this.#foundByLook = undefined
     const epoch = this.#repair()
     if (epoch !== undefined) this.#host.emit('nc://tree-changed', { epoch })
     if (hit === undefined) this.#announceMissedChange(vault)
@@ -562,14 +590,16 @@ export class Core {
   /** The watcher does not list the open note after a flood, after a time without a
    *  watcher, and when the change was still being collected under the path that the
    *  note had before a rename. Never for an unchanged note: the page would reload it
-   *  and lose its undo history. */
-  #announceMissedChange(vault: Vault): void {
+   *  and lose its undo history. The time of the change, if there was one. */
+  #announceMissedChange(vault: Vault): number | undefined {
     const note = this.#inEditor
-    if (note === undefined || note.rel !== this.#openNote) return
+    if (note === undefined || note.rel !== this.#openNote) return undefined
     const abs = joinAbs(vault.root, note.rel)
     const st = lstatOrUndefined(abs)
-    if (st === undefined || mtimeMs(st) === note.mtimeMs) return
-    if (!this.#selfWrites.matches(abs, st)) this.#announce(note.rel, mtimeMs(st), Number(st.size))
+    if (st === undefined || mtimeMs(st) === note.mtimeMs) return undefined
+    if (this.#selfWrites.matches(abs, st)) return undefined
+    this.#announce(note.rel, mtimeMs(st), Number(st.size))
+    return mtimeMs(st)
   }
 }
 

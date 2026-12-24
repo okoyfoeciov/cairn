@@ -937,10 +937,10 @@ test(
 
     /* What a full event queue leaves behind for a folder it never heard of. */
     made.get(join(root, 'sub'))?.close()
+    writeFileSync(join(root, 'sub/Unheard.md'), 'x')
     writeFileSync(join(root, 'sub/Open.md'), 'two, unheard\n')
-    writeFileSync(join(root, 'Heard.md'), 'x')
-    await page.first(TREE_CHANGED)
-    assert.deepEqual(page.all(EXTERNAL_CHANGE), [], 'premise: nobody watches sub')
+    await sleep(400)
+    assert.deepEqual(page.events, [], 'premise: nobody watches sub')
 
     assert.equal(core.rescanAll().watching, true)
     page.clear()
