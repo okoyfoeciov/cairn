@@ -185,7 +185,7 @@ export async function launch({ files, note, env = {}, state, main, bin, args: sw
     if (!ok) throw new Error('the editor view never resolved through cmTile, or the note never loaded\n' + stderr())
     await evaluate('(V().focus(), 1)')
     await frames()
-    return { pid: child.pid, ended: exited, vault, stateDir, port, send, evaluate, frames, key, click, close, stderr }
+    return { pid: child.pid, child, ended: exited, vault, stateDir, port, send, evaluate, frames, key, click, close, stderr }
   } catch (e) {
     await close()
     throw e

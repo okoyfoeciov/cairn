@@ -32,6 +32,10 @@ import {
 import { askAfterCrashLoop, createCrashLoop, createDraftStore } from './drafts.mjs'
 import { pageArguments, savedSizes, windowSize } from './window-args.mjs'
 
+// Whoever read these messages may have ended.  A line without a reader is lost;
+// without a listener it would be an uncaught error of this process.
+for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {})
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
 const HEADLESS = process.env.CAIRN_HEADLESS === '1'
