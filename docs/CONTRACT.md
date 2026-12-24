@@ -3665,8 +3665,10 @@ is not a hung one; 15 s is the end in any case. **While the main process holds u
 page that is there, the 2,000 ms do not end the close**: a page that is only slow gets the 15 s, and one
 that is gone does not. **Time in which the app did not run counts for neither limit**, so a computer that
 stood still does not throw the text away. **Only the newest counts:** a later click on the ✕ or a
-later answer takes the place of the one before. Sequencing is fixed: **editor buffer
-first, `state.json` second.**
+later answer takes the place of the one before. **The last write of `state.json` has 2 s, and on a disk
+that answers what is left of the 15 s.** When it took more than 2 s and there is new text in the window
+by then, the page is asked once more, but not after *Discard changes and quit*. Sequencing is fixed:
+**editor buffer first, `state.json` second.**
 
 **The page looks twice.** What is typed while the last save runs is saved too: the note in up to 10
 rounds, the journal in up to 4, and right before its yes the page looks at both again, three times in
@@ -4141,7 +4143,9 @@ Two amendments, both normative:
    note are wiped as soon as it has been looked at**, and a credentials note is known by its bytes,
    before any of it becomes a string (one exception: KNOWN-ISSUES X-22). One more thread opens a
    result, so that this never waits for a search; the same 30 s hold for it. A search that is over
-   stops its threads; one that has not stopped after 500 ms waits for a disk, and is left behind.
+   stops its threads; one that has not stopped after 500 ms waits for a disk, and is left behind. The
+   next search does not wait for it. A save of a note that is there does, until 5 s after the end of that
+   search: no program may start meanwhile, and without `cp` the note would lose its tags and rights.
 2. **A pattern has a size limit, and so has what is remembered about it.** A query over 65,536
    characters, or a pattern that compiles to more than 32,768 steps, is refused with an error. A thread
    remembers at most 262,144 table cells for one pattern and then starts again. So an odd pattern is
@@ -5610,12 +5614,13 @@ the core is busy: "loading", and the close handshake (§1.6).
 
 **A disk that does not answer must not take the app with it.** A thread in a system call to a dead
 disk cannot be stopped. When a call that needs nothing of the open vault (opening another one, the
-list of vaults) has waited 2 s, the main process asks `df` whether the disk is alive. If it is not, it
-gives the held thread up, sends `nc://vault-lost`, refuses the calls that were meant for that vault,
-and starts a new thread for the rest. The epoch goes on from where it was (§1.4). Quitting works the
-same way: a thread that does not end in 500 ms is not waited for. The shell that asks has 2 s to start;
-a question about a folder has 300 ms from the moment it is ready, and the vault that the app starts with
-is asked for once more, with 1 s.
+list of vaults) has waited 2 s, the main process asks `df` whether the disk is alive. It has 2 s to
+answer, 8 s while a change is at work, and 30 s during an import, because a disk that has a flush to do
+answers late. If it does not, the main process gives the held thread up, sends `nc://vault-lost`,
+refuses the calls that were meant for that vault, and starts a new thread for the rest. The epoch goes
+on from where it was (§1.4). Quitting works the same way: a thread that does not end in 500 ms is not
+waited for. The shell that asks has 2 s to start; a question about a folder has 300 ms from the moment
+it is ready, and the vault that the app starts with is asked for once more, with 1 s.
 
 **A thread that ends by itself is replaced too** — there was no memory left, or a fault in a program.
 Without that, nothing could be saved until the app is started again. The page gets `nc://vault-lost` first,
