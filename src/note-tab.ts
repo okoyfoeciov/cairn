@@ -291,8 +291,7 @@ export function createNoteTab({ tree, tabs, find, journalMoved }: NoteTabDeps): 
     reader?.cancelOpen()
     preview?.cancelOpen()
     hideFind()
-    const fromJournal = journalInFront()
-    if (fromJournal) await closeMemoir()
+    if (journalInFront()) await closeMemoir()
     if (!here()) return false
     // A book is only stepped aside AFTER the note read succeeds, so a failed
     // open leaves the reader exactly where it was.
@@ -303,7 +302,7 @@ export function createNoteTab({ tree, tabs, find, journalMoved }: NoteTabDeps): 
       // The note that is still in the editor was asked for, and its file is gone.
       if (path === currentPath() && kindOf(r.err) === 'notFound') markDetached()
       // The journal has stepped aside, so that note is what the pane shows.
-      if (fromJournal && currentPath() !== null && !journalInFront()) tabs().setActive('note')
+      if (currentPath() !== null && !journalInFront()) tabs().setActive('note')
       // F54: the tree already moved its active row to the clicked note —
       // put it back on the note that is actually open, or a later
       // disappearance of the clicked row detaches a healthy note.

@@ -131,6 +131,17 @@ test('the note that is still open and cannot be opened again is gone, and its ta
   }
 })
 
+test('a click on the note tab lights it, also when its note cannot be read again', async () => {
+  for (const kind of ['notFound', 'io']) {
+    const app = await boot()
+    await app.openNote('N.md')
+    await app.select('memoir')
+    app.note.open = async () => ({ ok: false, err: { kind } })
+    await app.select('note')
+    assert.deepEqual([app.journal.front, app.lit, app.row], [false, 'note', 'N.md'], kind)
+  }
+})
+
 /* ── the vault is there again (§7.3 case 8) ─────────────────────────────── */
 
 test('the note of a vault that is back is taken up again, and no other is opened over it', async () => {
