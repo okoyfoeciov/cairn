@@ -3873,8 +3873,11 @@ and `README.md` states it in one line; `write_note` emits no warning and shows n
 
 **Test (mandatory), T2.7:** "mixed line endings are unified on CRLF by the first save, and stay
 so" (`dataloss.test.ts`) — the exact byte strings above; a second round trip is
-byte-identical; **no `\r` present on disk is ever absent afterwards**; and a note that is opened but
+byte-identical; **no `\r\n` on the disk is ever absent afterwards**; and a note that is opened but
 never edited is **not written at all**.
+
+**A lone `\r` is a line ending in the editor**, as in Obsidian, so the first save of such a note writes
+the note's own line ending there (`note-frame-edges.test.mjs`). The core alone keeps it.
 
 ## 3. The tree transport (B1, B19, M49, M38)
 
