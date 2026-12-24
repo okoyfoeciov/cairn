@@ -87,7 +87,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | M65 | `current_vault()` returns a discriminated `VaultState` | §1.5, §7.5 |
 | M66 | The parent folder is synced after the rename on Linux (step 8b) | §7.1 |
 | M67 | Temp debris is unlinked on sight when its embedded PID is dead | §7.3 case 1 |
-| M68 | Flat `0o644` for new notes; preserve the destination's mode on overwrite | §7.1 |
+| M68 | `0o644` for a new note, `0o600` for a new credentials note; a conflict copy gets the rights of its note; preserve the destination's mode on overwrite | §7.1 |
 | M69 | A node's mtime is updated on every content hit | §3.5 |
 | M70 | `view.setState()` on vault switch; exactly one `EditorView` per process | §4.3 |
 | X1 | `--row-indent` is the one name for the indent step | §5.2 |
@@ -5047,7 +5047,7 @@ more**: it runs on Debian and on macOS.
    4b copy the old note's extended attributes and ACL to tmp; a failure is logged and ends nothing
    5  write all of it
    6  fdatasync
-   7  restore the destination's prior mode if it existed, else a flat 0o644
+   7  restore the destination's prior group and mode if it existed, else 0o644        [M68]
    7b lstat(tmp) -> mtimeMs, len, for the answer
    7c look at the destination AGAIN: gone -> NotFound; there after all, with create -> AlreadyExists;
       not the same file as in step 1, or changed -> Conflict{diskMtimeMs}
@@ -5057,8 +5057,12 @@ more**: it runs on Debian and on macOS.
    11 on any error between step 4 and step 8: delete tmp
    ```
    `baseMtimeMs` is `number | null` on the wire, and the core's thread refuses `undefined`, which is
-   what a dropped field arrives as. Step 7 uses a flat `0o644` for a new note — what most editors
-   do. Step 7b looks at tmp and not at the note: after the rename that could be another program's file,
+   what a dropped field arrives as. Step 7 uses `0o644` for a new note — what most editors
+   do — and `0o600` when the first text of a new or empty note is a credentials note. A note that has
+   text keeps the rights that somebody gave it. When the old group cannot be kept, the other one gets
+   no right that not everybody has. A file named `<stem>.conflict-<digits>.md`, or with `-<n>` behind
+   the digits, is the copy that *Keep mine* makes (case 7): nobody may read it who may not read
+   `<stem>.md` in the same folder, and it gets `0o644` at most. Step 7b looks at tmp and not at the note: after the rename that could be another program's file,
    and the editor would take its time as its own base and overwrite it. Step 7c is there because steps
    4 to 7 take milliseconds, in which another program can save, delete or create the note; with
    `baseMtimeMs: null` ("Keep mine") only its absence counts. Step 7d is before the rename because the
