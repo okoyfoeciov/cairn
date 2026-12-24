@@ -1057,6 +1057,19 @@ export function rememberCursor(): void {
   }
 }
 
+/** The pane shows the open note again that `rememberCursor` was called for.
+ *
+ *  While it was hidden, CodeMirror drew it for a pane without a size, and what is
+ *  above the reading place can have another height now (a table without the
+ *  focus).  By itself it looks 50 ms after a change of size.  This makes it look
+ *  before the next frame is painted, and go back to the place. */
+export function showAgain(): void {
+  if (!view || !open) return
+  const text = cursors.get(cursorKey(open.path))?.text
+  if (text?.doc.eq(view.state.doc)) goTo(view, text.place)
+  else view.requestMeasure()
+}
+
 /** §7.3 case 4 / §5.4.2: re-key the caret memo in the same step as the path. */
 function rekeyCursor(from: string, to: string): void {
   const memo = cursors.get(cursorKey(from))

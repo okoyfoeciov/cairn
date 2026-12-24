@@ -7,11 +7,13 @@
  * it draws at a place move that place while it learns how tall they are.
  *
  * What counts is what is PAINTED: a note that jumps to its place one frame late is
- * a flicker.  So every painted frame is looked at, and not the last one.
+ * a flicker, and so is one frame of list lines without their indent.  So every
+ * painted frame is looked at, and not the last one.
  */
 
 import { strict as assert } from 'node:assert'
-import { renameSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { after, before, describe, test } from 'node:test'
@@ -27,45 +29,74 @@ const long = (salt) => Array.from({ length: 700 }, (_, i) => {
   if (i % 3 === 0) return words(4 + (i * 13 + salt) % 60, i + salt)
   return `${' '.repeat(4 * (i % 3))}- ${words(5 + (i * 11 + salt) % 40, i + salt)}`
 }).join('\n') + '\n'
-/** Nothing but list lines: their indents alone move a place by whole rows. */
-const list = () => Array.from({ length: 900 }, (_, i) =>
+/** Nothing but list lines behind a table: their indents alone move a place by
+ *  whole rows. */
+const list = () => 'top\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n' + Array.from({ length: 900 }, (_, i) =>
   `${' '.repeat(4 * (i % 3))}- ${words(6 + (i * 7) % 30, i)}`).join('\n') + '\n'
 const creds = (name) => `---\ncairn-type: secrets\n---\n\n\`\`\`secret\n` +
   Array.from({ length: 80 }, (_, i) => `# ${name} ${i}\nfixture-${i}\n`).join('') + '```\n'
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="red"/></svg>'
 
+/** The app, but a note is read slowly while the file `slow` exists: what is on
+ *  screen until the text comes is then painted many times. */
+const main = (slow) => `import { existsSync } from 'node:fs'
+import { ipcMain } from 'electron'
+const handle = ipcMain.handle.bind(ipcMain)
+ipcMain.handle = (channel, answer) => handle(channel, async (e, command, args) => {
+  if (command === 'read_note' && existsSync(${JSON.stringify(slow)})) await new Promise((r) => setTimeout(r, 150))
+  return answer(e, command, args)
+})
+await import(${JSON.stringify(new URL('app-main.mjs', import.meta.url).href)})
+`
+
 describe('the reading place', { skip: SKIP }, () => {
   let app
+  const work = mkdtempSync(join(tmpdir(), 'cairn-reading-place-'))
+  const slow = join(work, 'slow')
 
   before(async () => {
+    writeFileSync(join(work, 'main.mjs'), main(slow))
     app = await launch({
+      main: join(work, 'main.mjs'),
       files: {
-        'Short.md': 'short\n', 'Long.md': long(1), 'List.md': list(), 'Other.md': long(2), 'Changed.md': long(3), 'Found.md': long(4).replace('## Part 600', '## Zanzibar'),
+        'Short.md': 'short\n', 'Memoir.md': 'today\n', 'Long.md': long(1), 'List.md': list(), 'Other.md': long(2), 'Changed.md': long(3), 'Found.md': long(4).replace('## Part 600', '## Zanzibar'),
         'Keys.md': creds('key'), 'More.md': creds('more'), 'Picture.svg': SVG,
       },
       note: 'Short.md', env: { CAIRN_ELECTRON_GEOM: '1200x800' },
     })
-    // A message sent from a frame's callback arrives when that frame is painted.
+    // An element that changes its size in every frame: its observer runs behind
+    // the frame's last layout, so it sees what is painted.
     await app.evaluate(`(() => {
       window.__painted = []
-      const c = new MessageChannel()
+      const probe = document.createElement('div')
+      probe.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;contain:strict'
+      document.body.append(probe)
       const place = window.__place = () => {
         const v = V(), pane = v.scrollDOM.getBoundingClientRect()
         if (pane.height === 0) return null
         for (const e of v.contentDOM.children) {
           const r = e.getBoundingClientRect()
           if (r.bottom <= pane.top + 2 || r.height === 0) continue
-          return { chars: v.state.doc.length, line: v.state.doc.lineAt(v.posAtDOM(e)).number, y: r.top - pane.top }
+          return { chars: v.state.doc.length, line: v.state.doc.lineAt(v.posAtDOM(e)).number, y: r.top - pane.top, bare: bare(v, pane) }
         }
         return null
       }
-      c.port1.onmessage = () => { const p = place(); if (p) window.__painted.push(p) }
-      const frame = () => { requestAnimationFrame(frame); c.port2.postMessage(0) }
+      /** The list lines on screen without their indent. */
+      const bare = (v, pane) => [...v.contentDOM.children].filter((e) => {
+        const r = e.getBoundingClientRect()
+        return /^ *- /.test(e.textContent) && e.style.textIndent === '' && r.bottom > pane.top && r.top < pane.bottom
+      }).length
+      new ResizeObserver(() => { const p = place(); if (p) window.__painted.push(p) }).observe(probe)
+      let n = 0
+      const frame = () => { requestAnimationFrame(frame); probe.style.width = (1 + (n ^= 1)) + 'px' }
       requestAnimationFrame(frame)
       return 1
     })()`)
   })
-  after(() => app?.close())
+  after(async () => {
+    await app?.close()
+    rmSync(work, { recursive: true, force: true })
+  })
 
   const until = async (what, expr) => {
     for (let i = 0; i < 100; i++) {
@@ -82,6 +113,12 @@ describe('the reading place', { skip: SKIP }, () => {
     await until(name + ' in the tab', `document.querySelector('.tab-label').textContent.includes('${name}')`)
     await sleep(350)
     await app.frames()
+  }
+  const journal = async () => {
+    const [x, y] = await app.evaluate(`(() => { const r = [...document.querySelectorAll('.tab')].find((t) => t.textContent.includes('Memoir')).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()`)
+    await app.click(x, y)
+    await until('the journal', `!!document.querySelector('.editor.is-memoir')`)
+    await sleep(350)
   }
   const place = () => app.evaluate('window.__place()')
   const scroll = async (by) => {
@@ -101,6 +138,7 @@ describe('the reading place', { skip: SKIP }, () => {
   const samePlace = (seen, was, what) => {
     for (const p of seen) {
       assert.ok(p.line === was.line && Math.abs(p.y - was.y) < 1, `${what}: left at ${JSON.stringify(was)}, painted at ${JSON.stringify(p)}`)
+      assert.equal(p.bare, 0, `${what}: painted ${p.bare} list lines without their indent`)
     }
   }
 
@@ -115,6 +153,29 @@ describe('the reading place', { skip: SKIP }, () => {
         await press(by)
         samePlace(await openPainted(name), was, `${name}, by ${by}, from ${top}`)
       }
+    }
+  })
+
+  test('and from the journal, which hides the note and shows it again before it is read', async () => {
+    // With the caret in the table, the table changes its height when the note
+    // loses the focus, and that is while it is hidden.
+    for (const [name, caret, top, read] of [
+      ['Long', 1, 20000, 'slow'], ['List', 9, 60, 'slow'], ['List', 4, 60, 'slow'], ['List', 4, 0, 'slow'],
+      ['List', 4, 6000, 'slow'], ['List', 4, 6000, 'fast'],
+    ]) {
+      await press(name)
+      await app.evaluate(`(V().focus(), V().dispatch({ selection: { anchor: V().state.doc.line(${caret}).from } }), V().scrollDOM.scrollTop = ${top}, 1)`)
+      await scroll(0)
+      const was = await place()
+      assert.equal(was.bare, 0, 'fixture')
+      await journal()
+      // One at most: the line with the caret is drawn again without the focus.
+      const bare = await app.evaluate(`[...V().contentDOM.children].filter((e) => /^ *- /.test(e.textContent) && e.style.textIndent === '').length`)
+      assert.ok(bare <= 1, `${bare} hidden lines lost their indent, and the next frame has to measure them all`)
+      if (read === 'slow') writeFileSync(slow, '')
+      const seen = await openPainted(name)
+      rmSync(slow, { force: true })
+      samePlace(seen, was, `${name} from ${top}, caret in line ${caret}, a ${read} disk`)
     }
   })
 

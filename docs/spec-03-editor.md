@@ -732,6 +732,10 @@ the text is the same; otherwise the caret is clamped to the new text and `scroll
 of a credentials note is never kept**, only its viewer's `scrollTop`. A note without an entry opens at
 its top.
 
+The journal only hides the editor, and coming back shows it before the note is read again. So
+`showAgain()` goes to the remembered place in the same frame: CodeMirror would look 50 ms after the
+change of size, and show until then what it drew for a pane without a size.
+
 Keyed by the vault's root and the `VaultPath`, which means two upkeep rules:
 
 * **On an in-app rename** of the open note or one of its ancestors — whether it came from the tree's

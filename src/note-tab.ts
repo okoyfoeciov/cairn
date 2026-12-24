@@ -37,6 +37,7 @@ import {
   markDetached,
   openNote,
   rememberCursor,
+  showAgain,
   showEmpty,
 } from './editor'
 import type { FindPanel } from './find'
@@ -481,6 +482,7 @@ export function createNoteTab({ tree, tabs, find }: NoteTabDeps): NoteTab {
     }
     memoir.hide()
     pane.classList.remove('is-memoir')
+    showAgain()
     return true
   }
 

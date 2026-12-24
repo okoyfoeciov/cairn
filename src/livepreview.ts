@@ -2408,6 +2408,8 @@ class HangingIndent {
     // height it has not seen.  Bare lines show it some; without that, the
     // scrollbar keeps the length the note had at the old width.
     const width = view.scrollDOM.clientWidth
+    // Behind the journal nothing has a size.  The lines stay as they are.
+    if (width === 0) return { sizes: new Map(), isNew: false }
     const resized = this.width !== 0 && width !== this.width
     this.width = width
     if (resized) {

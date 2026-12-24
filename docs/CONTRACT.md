@@ -1034,7 +1034,8 @@ prefix begins (`coordsAtPos(line.from + prefix.length, 1)`) and writes `text-ind
 Obsidian's: it resets the line before it measures. Here a line keeps its indent meanwhile, because the
 two styles cancel on the first row, and only a line that does not show the answer that way is reset
 first, all such lines in one go: its text starts on a later row, its prefix has a loose tab, or it
-holds a picture or a rule. After a change of width every line is reset. (Resetting every line costs
+holds a picture or a rule. After a change of width every line is reset, and behind the journal, where
+nothing has a width, every line stays as it is. (Resetting every line costs
 two layouts at every key and every wheel step.) **A token could not produce `k`:** `- `,
 `- [ ] ` and `1. ` measure **22 / 34 / 28 px** in Cairn's own font, and `--list-indent` is
 Obsidian's `tab-size` — how wide a TAB inside the prefix is — a different quantity.
