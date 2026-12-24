@@ -43,17 +43,24 @@ const space = Buffer.allocUnsafeSlow(256 * 1024)
 let filled = space.subarray(0, 0)
 
 /** Runs `use` on a note, and then wipes its bytes. A thread lives long, and only
- *  the text itself tells that a note is a credentials note. */
-export function withNote<R>(abs: string, use: (note: LoadedNote) => R): R {
+ *  the text itself tells that a note is a credentials note.
+ *
+ *  `stopped` is asked before each read, which can take seconds on a slow disk. The
+ *  note is then `skipped`. */
+export function withNote<R>(
+  abs: string,
+  use: (note: LoadedNote) => R,
+  stopped: () => boolean = () => false
+): R {
   try {
-    return use(loadNote(abs))
+    return use(loadNote(abs, stopped))
   } finally {
     filled.fill(0)
     filled = space.subarray(0, 0)
   }
 }
 
-function loadNote(abs: string): LoadedNote {
+function loadNote(abs: string, stopped: () => boolean): LoadedNote {
   let file: ReturnType<typeof openRegular>
   try {
     file = openRegular(abs)
@@ -62,7 +69,7 @@ function loadNote(abs: string): LoadedNote {
   }
   try {
     if (file.st.size > MAX_SCAN_BYTES) return 'skipped'
-    const bytes = readAll(file.fd, Number(file.st.size))
+    const bytes = readAll(file.fd, Number(file.st.size), stopped)
     if (bytes === undefined || isSecretHead(bytes)) return 'skipped'
     return searchable(bytes)
   } catch {
@@ -72,11 +79,12 @@ function loadNote(abs: string): LoadedNote {
   }
 }
 
-/** `undefined` when the file has grown over the limit. */
-function readAll(fd: number, size: number): Buffer | undefined {
+/** `undefined` when the file has grown over the limit, or when `stopped` says so. */
+function readAll(fd: number, size: number, stopped: () => boolean): Buffer | undefined {
   let into = size < space.length ? space : Buffer.allocUnsafeSlow(size + 1)
   let n = 0
   for (;;) {
+    if (stopped()) return undefined
     const got = readSync(fd, into, n, into.length - n, null)
     n += got
     filled = into.subarray(0, n)

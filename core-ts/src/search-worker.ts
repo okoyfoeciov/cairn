@@ -15,14 +15,16 @@ import {
   CHUNK,
   CURSOR,
   FILES_HIT,
+  LEFT,
   MATCHES,
   MAX_FILES,
   MAX_SNIPPETS_IPC,
   MAX_TOTAL_MATCHES,
   SCANNED,
   SKIPPED,
+  STOP,
 } from './search-job.ts'
-import type { ExpandRequest, ScanRequest, SearchReply, Task } from './search-job.ts'
+import type { ExpandRequest, ScanRequest, SearchReply, SearchRequest, Task } from './search-job.ts'
 
 /* Electron makes a `.asar` file look like a folder to `fs`. */
 ;(process as { noAsar?: boolean }).noAsar = true
@@ -32,14 +34,20 @@ if (port === null) throw new Error('cairn: this file only runs as a worker threa
 
 const post = (reply: SearchReply): void => port.postMessage(reply)
 
-port.on('message', (task: Task) => post({ kind: 'done', snippets: answer(task) }))
+port.on('message', ({ request, signals }: Task) => {
+  const cells = new Int32Array(signals)
+  try {
+    post({ kind: 'done', snippets: answer(request, () => Atomics.load(cells, STOP) !== 0) })
+  } finally {
+    Atomics.store(cells, LEFT, 1)
+    Atomics.notify(cells, LEFT)
+  }
+})
 
-function answer({ request, stop }: Task): Snippet[] {
-  const cell = new Int32Array(stop)
-  const stopped = (): boolean => Atomics.load(cell, 0) !== 0
+function answer(request: SearchRequest, stopped: () => boolean): Snippet[] {
   try {
     const matchers = buildMatchers(parseQuery(request.query), stopped)
-    if (request.kind === 'expand') return expand(request, matchers)
+    if (request.kind === 'expand') return expand(request, matchers, stopped)
     scan(request, matchers, stopped)
     return []
   } catch (e) {
@@ -49,11 +57,16 @@ function answer({ request, stop }: Task): Snippet[] {
   }
 }
 
-function expand({ abs }: ExpandRequest, matchers: ForQuery<Matcher>): Snippet[] {
-  return withNote(abs, (note) => {
+function expand(
+  { abs }: ExpandRequest,
+  matchers: ForQuery<Matcher>,
+  stopped: () => boolean
+): Snippet[] {
+  const linesOf = (note: LoadedNote): Snippet[] => {
     if (typeof note === 'string') return []
     return searchNote(note, matchers, MAX_SNIPPETS_PER_FILE)?.snippets() ?? []
-  })
+  }
+  return withNote(abs, linesOf, stopped)
 }
 
 /** The hits are posted on the way. */
@@ -87,7 +100,7 @@ function scan(
     if (from >= to) return
     for (let id = from; id < to && count(FILES_HIT) < MAX_FILES; id++) {
       if (stopped()) throw new Stopped()
-      withNote(`${root}/${paths[id]}`, (note) => scanNote(id, note))
+      withNote(`${root}/${paths[id]}`, (note) => scanNote(id, note), stopped)
     }
   }
 }

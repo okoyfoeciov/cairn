@@ -22,7 +22,7 @@ import {
   SKIPPED,
 } from './search-job.ts'
 import type { NoteHit, ScanRequest } from './search-job.ts'
-import { SearchThread } from './search-thread.ts'
+import { HELD_MS, SearchThread } from './search-thread.ts'
 import { threadSource } from './thread-source.ts'
 import type { ThreadSource } from './thread-source.ts'
 import type { VaultSnapshot } from './tree.ts'
@@ -217,8 +217,9 @@ export class Search {
   constructor({
     source = threadSource('search-worker', import.meta.url),
     idleMs = IDLE_MS,
-  }: { source?: ThreadSource; idleMs?: number } = {}) {
-    const newThread = (): SearchThread => new SearchThread(source, idleMs)
+    heldMs = HELD_MS,
+  }: { source?: ThreadSource; idleMs?: number; heldMs?: number } = {}) {
+    const newThread = (): SearchThread => new SearchThread(source, idleMs, heldMs)
     this.#threads = Array.from({ length: SEARCH_THREADS }, newThread)
     this.#expander = newThread()
   }
@@ -233,9 +234,14 @@ export class Search {
     return this.#live.size
   }
 
-  /** Threads of earlier searches still wait for a dead disk. */
+  /** Threads of earlier searches still wait for a slow or dead disk. */
   get isHeld(): boolean {
     return [...this.#threads, this.#expander].some((thread) => thread.isHeld)
+  }
+
+  /** Sleeps until that is over, but not for ever. */
+  sleepWhileHeld(): void {
+    for (const thread of [...this.#threads, this.#expander]) thread.sleepWhileHeld()
   }
 
   /** A vault was opened: the threads are started before the first search. On a busy

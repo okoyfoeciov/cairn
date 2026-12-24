@@ -291,6 +291,21 @@ test('the memory that a note was read into is wiped', (t) => {
   assert.equal(left(), false)
 })
 
+test('a note is not read to its end when the search is over', (t) => {
+  let reads = 0
+  const { readSync } = fs
+  patchBuiltin(t, fs, {
+    readSync: ((...args: Parameters<typeof readSync>) => {
+      reads += 1
+      return readSync(...args)
+    }) as typeof readSync,
+  })
+  const path = onDisk('needle\n'.repeat(60_000))
+  // Only the kind of the answer: a report about a whole note of this size fills the memory.
+  assert.equal(withNote(path, (note) => typeof note, () => reads === 1), 'string')
+  assert.equal(reads, 1)
+})
+
 /* ── bytes ────────────────────────────────────────────────────────────────── */
 
 test('a byte order mark is no part of the first line', () => {

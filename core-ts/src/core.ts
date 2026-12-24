@@ -296,6 +296,10 @@ export class Core {
     }
     if (!isMd(args.rel)) throw VaultError.invalidPath(args.rel, 'not a note')
 
+    /* Without `cp` the note loses its tags for good, and a search that was ended may
+     * only wait for one slow answer. Sleeping here keeps the save one uninterrupted
+     * command, like every other. A new note has nothing to lose. */
+    if (!args.create && this.#host.mayStartPrograms()) this.#search.sleepWhileHeld()
     const mayStartPrograms = this.#host.mayStartPrograms() && !this.#search.isHeld
     const receipt = writeNote(
       abs,

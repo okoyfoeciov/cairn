@@ -2,12 +2,15 @@
  * it say, except in the `live` tests at the end. */
 
 import assert from 'node:assert/strict'
-import childProcess from 'node:child_process'
+import childProcess, { execFileSync, spawn } from 'node:child_process'
 import fs, {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   promises,
   readdirSync,
   readFileSync,
@@ -34,6 +37,7 @@ import { probeDir } from '../src/disk-probe.ts'
 import { VaultError } from '../src/error.ts'
 import { FILE_FRAME_HEADER, FILE_FRAME_MAGIC } from '../src/read.ts'
 import { Search } from '../src/search.ts'
+import { STOP_GRACE_MS } from '../src/search-thread.ts'
 import { SORT_MTIME_DESC, SORT_NAME_ASC, SORT_NAME_DESC } from '../src/tree.ts'
 import { degradeHint, VaultWatcher, WatchStartError } from '../src/watcher.ts'
 import type { DegradeReason, WatchEvent } from '../src/watcher.ts'
@@ -41,6 +45,8 @@ import { decodeNote } from './decode-note.ts'
 import { patchBuiltin } from './patch-builtin.ts'
 import { test } from './watching-test.ts'
 
+/** For what would otherwise wait for ever when it goes wrong. */
+const LIMIT = { timeout: 15_000 }
 const NOT_ROOT = { skip: process.getuid?.() === 0 && 'root may open every folder' }
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'cairn-core-')))
@@ -145,7 +151,7 @@ const flush = (what: Partial<Flush> = {}): Flush => ({
 
 class Rig {
   readonly core: Core
-  readonly search = new Search()
+  readonly search: Search
   readonly events: { event: string; payload: unknown }[] = []
   /** What `current_vault` said at each step of an open. */
   readonly loading: { on: boolean; state: string; watched: boolean }[] = []
@@ -159,7 +165,8 @@ class Rig {
   readonly watchers: FakeWatcher[] = []
   watchFails: DegradeReason | undefined
 
-  constructor(t: TestContext, prefsPath: string | null = null) {
+  constructor(t: TestContext, prefsPath: string | null = null, search = new Search()) {
+    this.search = search
     this.core = new Core(
       {
         emit: (event, payload) => this.events.push({ event, payload }),
@@ -1658,9 +1665,8 @@ test('what the page said last is on the disk before a vault opens or a book is i
   assert.equal(statSync(state, { bigint: true }).mtimeNs, mtimeNs, 'there was nothing to write')
 })
 
-test('no program is started while a file on a dead disk is open', (t) => {
-  const rig = new Rig(t)
-  rig.open(makeVault({ 'a.md': 'old' }))
+/** Saves `a.md`, and tells how many programs that started and how long it took. */
+function countedSave(t: TestContext, rig: Rig): (body: string) => { started: number; ms: number } {
   let started = 0
   const { spawnSync } = childProcess
   patchBuiltin(t, childProcess, {
@@ -1669,18 +1675,94 @@ test('no program is started while a file on a dead disk is open', (t) => {
       return spawnSync(...args)
     }) as typeof spawnSync,
   })
-  const save = (body: string): number => {
+  return (body) => {
     started = 0
+    const from = performance.now()
     rig.save('a.md', body)
+    const ms = performance.now() - from
     assert.equal(rig.text('a.md'), body)
-    return started
+    return { started, ms }
   }
-  assert.equal(save('one'), 1)
+}
+
+test('no program is started while a file on a dead disk is open', (t) => {
+  const rig = new Rig(t)
+  rig.open(makeVault({ 'a.md': 'old' }))
+  const save = countedSave(t, rig)
+  assert.equal(save('one').started, 1)
   rig.mayStartPrograms = false
-  assert.equal(save('two'), 0)
+  assert.equal(save('two').started, 0)
   rig.mayStartPrograms = true
   Object.defineProperty(rig.search, 'isHeld', { value: true })
-  assert.equal(save('three'), 0)
+  assert.equal(save('three').started, 0)
+})
+
+/** A vault in which a search has been ended whose thread still waits in the kernel for
+ *  `Slow.md`: its disk is a pipe that nobody has written to yet. */
+async function endedSearch(
+  t: TestContext,
+  heldMs?: number
+): Promise<{ rig: Rig; answerAfter: (seconds: number) => void }> {
+  const dir = mkdtempSync(join(scratch, 'slow-'))
+  const [pipe, waits] = [join(dir, 'pipe'), join(dir, 'waits')]
+  execFileSync('mkfifo', [pipe])
+  const url =
+    'data:text/javascript,' +
+    encodeURIComponent(`
+      import fs from 'node:fs'
+      import { syncBuiltinESMExports } from 'node:module'
+      const { closeSync, openSync, writeFileSync } = fs
+      fs.openSync = (path, ...rest) => {
+        if (String(path).endsWith('/Slow.md')) {
+          writeFileSync(${JSON.stringify(waits)}, '')
+          closeSync(openSync(${JSON.stringify(pipe)}, 'r'))
+        }
+        return openSync(path, ...rest)
+      }
+      syncBuiltinESMExports()
+      await import(${JSON.stringify(new URL('../src/search-worker.ts', import.meta.url).href)})`)
+  const search = new Search({ source: { url }, ...(heldMs !== undefined && { heldMs }) })
+  const rig = new Rig(t, null, search)
+  /* A thread cannot be ended before that. */
+  t.after(() => {
+    if (search.isHeld) closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK))
+  })
+  rig.open(makeVault({ 'a.md': 'old', 'Slow.md': 'needle' }))
+  await rig.core.searchStart('needle', 1, 'search:1')
+  while (!existsSync(waits)) await sleep(5)
+  rig.core.searchCancel(1)
+  await sleep(STOP_GRACE_MS + 100)
+  assert.equal(search.isHeld, true)
+  return {
+    rig,
+    /* By another process, because a save holds this thread. */
+    answerAfter: (seconds) =>
+      void spawn('/bin/sh', ['-c', `sleep ${seconds}; : > "$0"`, pipe], { stdio: 'ignore' }),
+  }
+}
+
+test('a save waits for a slow disk that still holds an ended search', LIMIT, async (t) => {
+  const { rig, answerAfter } = await endedSearch(t)
+  const save = countedSave(t, rig)
+  answerAfter(1)
+  const { started, ms } = save('new')
+  assert.equal(started, 1, 'the note has lost its tags')
+  assert.ok(ms > 900 && ms < 3_000, `${ms} ms`)
+  assert.equal(rig.search.isHeld, false)
+})
+
+test('a dead disk that holds an ended search costs one save, and not for ever', LIMIT, async (t) => {
+  const { rig, answerAfter } = await endedSearch(t, 1_500)
+  const save = countedSave(t, rig)
+  const first = save('one')
+  assert.equal(first.started, 0)
+  assert.ok(first.ms > 500 && first.ms < 1_500, `${first.ms} ms`)
+  const second = save('two')
+  assert.equal(second.started, 0)
+  assert.ok(second.ms < 300, `${second.ms} ms`)
+  answerAfter(0)
+  while (rig.search.isHeld) await sleep(5)
+  assert.equal(save('three').started, 1)
 })
 
 /* ── the lines of one search result ───────────────────────────────────────── */

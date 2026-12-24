@@ -6,6 +6,7 @@
 import type { Worker } from 'node:worker_threads'
 
 import type { Snippet } from '../../src/ipc-types.ts'
+import { LEFT, SIGNALS_BYTES, STOP } from './search-job.ts'
 import type { NoteHit, SearchReply, SearchRequest, Task } from './search-job.ts'
 import { startThread } from './thread-source.ts'
 import type { ThreadSource } from './thread-source.ts'
@@ -13,26 +14,46 @@ import type { ThreadSource } from './thread-source.ts'
 /** A thread looks every few ms whether it should stop. One that has not done so
  *  by then waits for a disk, and that can take for ever. */
 export const STOP_GRACE_MS = 500
+/** How long a disk that is alive may hold it after that sign. The next request does
+ *  not wait for it, but a save does. */
+export const HELD_MS = 5_000
+
+/** A thread that was left behind because it did not stop in time. */
+interface Held {
+  worker: Worker
+  signals: Int32Array
+  /** From then on nobody waits for it. */
+  until: number
+}
 
 export class SearchThread {
   readonly #source: ThreadSource
   readonly #idleMs: number
+  readonly #heldMs: number
   #worker: Worker | undefined
   #idle: NodeJS.Timeout | undefined
   /** Settles when the requests so far are done. */
   #free: Promise<void> = Promise.resolve()
-  /** How many threads were left behind and still wait for their disk. */
-  #held = 0
+  readonly #held = new Set<Held>()
   #isOver = false
 
-  constructor(source: ThreadSource, idleMs: number) {
+  constructor(source: ThreadSource, idleMs: number, heldMs: number) {
     this.#source = source
     this.#idleMs = idleMs
+    this.#heldMs = heldMs
   }
 
-  /** A dead disk still holds a thread, and maybe a file that it has open. */
+  /** A slow or dead disk still holds a thread, and maybe a file that it has open. */
   get isHeld(): boolean {
-    return this.#held > 0
+    return [...this.#held].some(({ signals }) => Atomics.load(signals, LEFT) === 0)
+  }
+
+  /** Sleeps while a disk holds a thread, so nothing else runs meanwhile. The time
+   *  counts from when the thread was told to stop: a dead disk is waited for once. */
+  sleepWhileHeld(): void {
+    for (const { signals, until } of this.#held) {
+      Atomics.wait(signals, LEFT, 0, Math.max(until - performance.now(), 0))
+    }
   }
 
   /** Starts it early, for a request that may come. */
@@ -58,6 +79,7 @@ export class SearchThread {
   async end(): Promise<void> {
     this.#isOver = true
     clearTimeout(this.#idle)
+    for (const { worker } of this.#held) endUnawaited(worker)
     await this.#leave()
   }
 
@@ -83,15 +105,14 @@ export class SearchThread {
     }
     const onExit = (code: number): void =>
       reject(new Error(`the search thread ended with code ${code}`))
-    const task: Task = { request, stop: new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT) }
+    const task: Task = { request, signals: new SharedArrayBuffer(SIGNALS_BYTES) }
+    const signals = new Int32Array(task.signals)
     let grace: NodeJS.Timeout | undefined
     const onOver = (): void => {
-      Atomics.store(new Int32Array(task.stop), 0, 1)
+      Atomics.store(signals, STOP, 1)
+      const until = performance.now() + this.#heldMs
       grace = setTimeout(() => {
-        this.#held += 1
-        void this.#leave().finally(() => (this.#held -= 1))
-        /* `terminate` makes the process wait for the thread again. */
-        worker.unref()
+        this.#leaveBehind({ worker, signals, until })
         resolve([])
       }, STOP_GRACE_MS)
     }
@@ -113,6 +134,19 @@ export class SearchThread {
       if (this.#worker === worker) worker.unref()
       this.#rest()
     }
+  }
+
+  /** It is ended when it says that it is done, and not before: a thread that was
+   *  ended says nothing any more, and `sleepWhileHeld` could not see it leave. */
+  #leaveBehind(held: Held): void {
+    const { worker } = held
+    this.#worker = undefined
+    this.#held.add(held)
+    worker.on('exit', () => this.#held.delete(held))
+    worker.on('message', (reply: SearchReply) => {
+      if (reply.kind === 'done') endUnawaited(worker)
+    })
+    worker.unref()
   }
 
   #start(): Worker {
@@ -137,4 +171,10 @@ export class SearchThread {
       this.#start()
     }, this.#idleMs).unref()
   }
+}
+
+function endUnawaited(worker: Worker): void {
+  void worker.terminate()
+  /* `terminate` makes the process wait for the thread again. */
+  worker.unref()
 }
