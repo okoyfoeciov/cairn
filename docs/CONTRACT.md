@@ -5181,8 +5181,14 @@ in-app with a dirty buffer; assert the prompt from case 3 fires and nothing unde
 *Invariant:* an edit made elsewhere is never silently clobbered. *Mechanism:* the `baseMtimeMs`
 conflict guard. If the disk mtime differs from the base the editor read, the write is refused with
 `Conflict { diskMtimeMs }`, autosave stops for that note, and the bar offers *Keep mine* / *Reload
-from disk*. If the buffer is **clean** when `nc://note-external-change` arrives, the editor silently
-reloads. *Test:* open a note, edit it from a shell, type in the app; assert exactly one `conflict`,
+from disk*. *Keep mine* first puts the other version beside the note, as `<name>.conflict-<seconds>.md`
+(`src/conflict-copy.ts`), and then saves **with the time of the version it copied**; if a newer one came
+meanwhile, the bar is back. When no copy can be made (not UTF-8, more than 8 MB, the disk refuses),
+nothing is written before the user has answered `Overwrite it` to *"The other version could not be
+kept."*; Cancel is the default, and only this answer sends `baseMtimeMs: null`. *Reload from disk* drops
+the unsaved text. If the buffer is **clean** when `nc://note-external-change` arrives, the editor silently
+reloads; the caret, the selection and the line at the top stay with the text around them. While the
+title is being edited or a word is being composed, the reload waits for the end of that. *Test:* open a note, edit it from a shell, type in the app; assert exactly one `conflict`,
 assert the disk file still holds the shell's content, assert no write occurred.
 
 **8 — The vault root is deleted, renamed or unmounted (M57).** *Invariant:* the app never autosaves

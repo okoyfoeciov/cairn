@@ -681,8 +681,8 @@ back `alreadyExists` (CONTRACT.md §7.1 step 1c), so neither value of the header
 a file.
 
 `baseMtimeMs` is sent as-is; it becomes `null` (force-overwrite) in exactly two places — when the
-user picks *Keep mine* on a conflict bar, and on the Save-as write, which has no base to conflict
-against.
+user has answered `Overwrite it` after *Keep mine* could make no copy of the other version, and on the
+Save-as write, which has no base to conflict against.
 
 ### 9.5 When the note stops being the note (external change, conflict, detachment)
 
@@ -720,12 +720,14 @@ drops the buffer to the empty state and **writes nothing, ever**.
 Two editor-side rules that follow and that no other document states:
 
 * **A clean buffer reloads silently.** On `nc://note-external-change` for the open path with
-  `dirty === false`, the editor re-reads the note and calls `view.setState(...)`, preserving the
-  cursor through §9.6's LRU. With `dirty === true` it does nothing at all until the next write
-  refuses — the conflict guard is the detector, not the event.
-* **Leaving `conflict` is a user action, never a timer.** *Keep mine* re-writes with
-  `baseMtimeMs = null`; *Reload from disk* discards the buffer after re-reading. Either way autosave
-  restarts only after the write or the reload succeeds.
+  `dirty === false`, the editor re-reads the note and calls `view.setState(...)`. It takes the common
+  beginning and the common end of the two texts, moves the caret and the selection over the change
+  between them, and keeps the line at the top of the pane where it was. The news waits while the title
+  field is open or a word is being composed. With `dirty === true` it does nothing at all until the next
+  write refuses — the conflict guard is the detector, not the event.
+* **Leaving `conflict` is a user action, never a timer.** *Keep mine* copies the other version and
+  re-writes with the time of that version; *Reload from disk* discards the buffer after re-reading.
+  Either way autosave restarts only after the write or the reload succeeds.
 
 ### 9.6 Per-note cursor memory
 
