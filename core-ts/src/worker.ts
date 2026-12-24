@@ -127,6 +127,7 @@ const COMMANDS: Record<string, (a: Args) => unknown> = {
   currentVault: () => core.currentVault(),
   recentVaults: () => core.recentVaults(),
   rescanAll: () => core.rescanAll(),
+  lookAgain: () => core.lookAgain(),
   forgetVault: ([root]) => core.forgetVault(string(root)),
 
   treeSnapshot: () => core.treeSnapshot(),

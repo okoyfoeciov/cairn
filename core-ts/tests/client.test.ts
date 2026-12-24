@@ -66,6 +66,17 @@ const ON_A_MAC = new URL(
     )
 )
 
+/** The same, where not one event for a change comes. */
+const ON_A_DEAF_MAC = new URL(
+  'data:text/javascript,' +
+    encodeURIComponent(
+      `Object.defineProperty(process, 'platform', { value: 'darwin' })
+       const { seams } = await import(${JSON.stringify(new URL('../src/watcher.ts', import.meta.url).href)})
+       seams.watch = () => ({ on() {}, close() {} })
+       await import(${JSON.stringify(WORKER.href)})`
+    )
+)
+
 /** The same thread with a fault in a timer, which no command waits for. */
 const withABug = (thrown: string): URL =>
   new URL(
@@ -692,6 +703,25 @@ test(
     assert.equal(readFileSync(join(DATA, 'Trash/files/Linux trash.md'), 'utf8'), 'kept\n')
   }
 )
+
+/* ── what no event told (macOS) ───────────────────────────────────────────── */
+
+test('a new text that no event told of is found when the window gets the focus', LIMIT, async (t) => {
+  const rig = await Rig.start(t, { thread: ON_A_DEAF_MAC })
+  const { client } = rig
+  await client.lookAgain() // no vault is open yet
+  const root = makeVault({ 'Top.md': 'old\n', 'Other.md': 'old\n' })
+  await client.openVault(root)
+  await client.readNote('Other.md')
+  /* The look at every file that follows the start is over. */
+  await sleep(2_500)
+  rig.log.length = 0
+  writeFileSync(join(root, 'Top.md'), 'changed in place\n')
+  await sleep(1_500)
+  assert.deepEqual(rig.log, [], 'the time of a folder does not tell of it')
+  await client.lookAgain()
+  await rig.until('it is found', () => rig.log.includes('nc://tree-changed'))
+})
 
 /* ── the thread dies ──────────────────────────────────────────────────────── */
 

@@ -381,6 +381,7 @@ const forward =
 export const openVault = forward('openVault')
 export const recentVaults = forward('recentVaults')
 export const rescanAll = forward('rescanAll')
+export const lookAgain = forward('lookAgain')
 export const forgetVault = forward('forgetVault')
 export const treeSnapshot = forward('treeSnapshot')
 export const setSort = forward('setSort')

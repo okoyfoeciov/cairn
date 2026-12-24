@@ -187,6 +187,11 @@ export class Core {
     return info
   }
 
+  /** Somebody turns to the window. Does something on macOS only (§0.22.7). */
+  lookAgain(): void {
+    this.#watcher?.lookAgain()
+  }
+
   /** §7.5: which vault to reopen, after dropping the ones that no longer exist.
    *  The caller opens it as a second step, so the page can load meanwhile. */
   async startupVault(): Promise<string | undefined> {

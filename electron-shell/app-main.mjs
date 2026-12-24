@@ -670,6 +670,10 @@ app.whenReady().then(async () => {
     if (core.beginClose()) e.preventDefault()
   })
 
+  // §0.22.7: macOS can drop the event for a change.  What nobody told of is found
+  // when the user turns to the window.  A core that has ended needs no answer here.
+  if (process.platform === 'darwin') win.on('focus', () => { core.lookAgain().catch(() => {}) })
+
   // §0.5 E7.  `resize` is for a WM that changes the state without the other two.
   for (const ev of ['maximize', 'unmaximize', 'resize']) win.on(ev, () => emitWindowState())
 
