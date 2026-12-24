@@ -5557,6 +5557,14 @@ gives the held thread up, sends `nc://vault-lost`, refuses the calls that were m
 and starts a new thread for the rest. The epoch goes on from where it was (§1.4). Quitting works the
 same way: a thread that does not end in 500 ms is not waited for.
 
+**A thread that ends by itself is replaced too** — there was no memory left, or a fault in a program.
+Nothing could be saved any more until the app is started again. The page gets `nc://vault-lost` first,
+then every waiting call is refused and none is sent a second time; *Re-open* goes on from there (§7.3
+case 8). It is not replaced when it never answered, or for the fourth time within a minute. Then every
+call is refused with `io`, and the bar of §7.2 says that the note is not saved. The text of both kinds
+of thread is read once, at the start, because a package that is installed over an open Cairn replaces
+the files.
+
 ## 9. Escalations — the user's decisions, now recorded
 
 **Every ruling in this section is settled. Nothing here is open.** E1–E4 are the four escalations
