@@ -187,6 +187,33 @@ test('an overwrite keeps the mode and a new note gets 0644', (t) => {
   }
 })
 
+test('the first text of a credentials note is for its owner only', (t) => {
+  const dir = tempDir(t)
+  const secret = bytes('---\ncairn-type: secrets\n---\n- a\n')
+  const save = (name: string, body: Uint8Array, flags = 0): number => {
+    const abs = join(dir, name)
+    const create = !existsSync(abs)
+    writeNote(abs, { ...args(name, null, create), flags }, body, new SelfWrites())
+    return mode(abs)
+  }
+  assert.equal(save('SaveAs.md', secret), 0o600)
+  assert.equal(save('Windows.md', secret, FLAG_CRLF | FLAG_BOM), 0o600)
+
+  /* A new note is empty first. */
+  for (const [before, after] of [[0o644, 0o600], [0o600, 0o600], [0o444, 0o400]] as const) {
+    const name = `Empty${before}.md`
+    writeFileSync(join(dir, name), '')
+    chmodSync(join(dir, name), before)
+    assert.equal(save(name, secret), after)
+    assert.equal(save(name, secret), after, 'the next save')
+  }
+
+  writeFileSync(join(dir, 'Shared.md'), 'text\n')
+  chmodSync(join(dir, 'Shared.md'), 0o644)
+  assert.equal(save('Shared.md', secret), 0o644, 'somebody gave it these rights')
+  assert.equal(save('Plain.md', bytes('cairn-type: secrets\n')), 0o644)
+})
+
 test('a 255-byte note name saves and leaves no temp', (t) => {
   for (const name of [`${'a'.repeat(252)}.md`, `${'日'.repeat(84)}.md`]) {
     assert.equal(Buffer.byteLength(name), 255)

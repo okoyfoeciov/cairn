@@ -33,6 +33,7 @@ import { log } from './log.ts'
 import { MAX_NOTE_BYTES, denormalise } from './note-frame.ts'
 import type { WriteArgs } from './note-frame.ts'
 import { openRegular } from './read.ts'
+import { isSecretHead } from './secret-head.ts'
 import type { SelfWrites } from './self-writes.ts'
 import { lstatOrUndefined, mtimeMs } from './stat.ts'
 import { tempPath } from './temp-names.ts'
@@ -117,7 +118,11 @@ export function writeNote(
   /* Only from a regular file. A symlink's own mode is 0777, which would leave
    * the note writable by everybody. */
   const replaced = existing?.isFile() ? existing : undefined
-  const st = replaceFile(abs, bytes, replaced ? Number(replaced.mode & 0o7777n) : null, {
+  let mode = replaced ? Number(replaced.mode & 0o7777n) : NEW_FILE_MODE
+  /* A note that has text already keeps the rights that somebody gave it. */
+  const isFirstText = replaced === undefined || replaced.size === 0n
+  if (isFirstText && isSecretHead(bytes)) mode &= 0o600
+  const st = replaceFile(abs, bytes, mode, {
     rel,
     expected:
       existing === undefined ? 'absent' : args.baseMtimeMs === null ? 'present' : existing,

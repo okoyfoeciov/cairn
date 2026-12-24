@@ -11,6 +11,7 @@
 import { spawn } from 'node:child_process'
 import {
   closeSync,
+  fchmodSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -24,7 +25,7 @@ import {
 import type { BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
-import { copyWhole, inFolder } from './copy-file.ts'
+import { copyWhole, forGroup, inFolder } from './copy-file.ts'
 import { about, errnoName, errorText, orIo, quietly, VaultError } from './error.ts'
 import { asciiLower, fileExt, fileStem, isEpub, isMd, validateName } from './path.ts'
 import { MAX_BOOK_BYTES, withRegular } from './read.ts'
@@ -151,8 +152,39 @@ export function createNote(
   if (name !== null) validateNewName(name, fileName)
 
   const abs = join(parentAbs, fileName)
-  about(fileName, () => closeSync(openSync(abs, 'wx', 0o644)))
+  const original = originalOf(parentAbs, fileName)
+  about(fileName, () => makeEmpty(abs, original))
   return created(abs, sw)
+}
+
+/** The form of the name is that of `src/conflict-copy.ts`. */
+const CONFLICT_COPY = /^(.+)\.conflict-\d+(?:-\d+)?\.md$/
+
+/** The note that a copy made by "Keep mine" stands beside. The page sends such a
+ *  copy as any new note, and it may be the text of a private one. */
+function originalOf(dir: string, fileName: string): BigIntStats | undefined {
+  const stem = CONFLICT_COPY.exec(fileName)?.[1]
+  if (stem === undefined) return undefined
+  let names: string[] = [`${stem}.md`]
+  try {
+    names = readdirSync(dir).filter((name) => isMd(name) && fileStem(name) === stem)
+  } catch {
+    /* A folder that one may write to but not list. */
+  }
+  return names.map((name) => lstatOrUndefined(join(dir, name))).find((st) => st?.isFile())
+}
+
+/** Nobody may read the file who may not read `original`. */
+function makeEmpty(abs: string, original: BigIntStats | undefined): void {
+  const mode = original === undefined ? 0o644 : 0o600 | (Number(original.mode) & 0o044)
+  const fd = openSync(abs, 'wx', mode)
+  try {
+    if (original === undefined) return
+    const allowed = forGroup(fd, Number(original.gid), mode)
+    if (allowed !== mode) fchmodSync(fd, allowed)
+  } finally {
+    closeSync(fd)
+  }
 }
 
 export function createFolder(
