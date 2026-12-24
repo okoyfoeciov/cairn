@@ -12,7 +12,7 @@
 
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -164,6 +164,21 @@ describe('a close that the page does not answer', { concurrency: 2 }, () => {
 })
 
 describe('the system ends the app', { concurrency: 2 }, () => {
+  test('a name still being typed in the sidebar is taken', { skip: SKIP }, async () => {
+    const app = await start({ files: { [NOTE]: DISK, 'One.md': 'one\n' } })
+    try {
+      const row = await app.evaluate(`(() => { const r = [...document.querySelectorAll('.tr')].find((x) => x.textContent.trim() === 'One').getBoundingClientRect(); return [r.left + 60, r.top + r.height / 2] })()`)
+      await app.click(...row)
+      await sleep(300)
+      await app.key('F2', 113)
+      await until('the field is open', () => app.evaluate(`document.activeElement.classList.contains('inline-edit-input')`))
+      await app.send('Input.insertText', { text: 'New name' })
+      process.kill(app.pid, 'SIGTERM')
+      assert.equal(await ending(app), 0)
+      assert.deepEqual(readdirSync(app.vault).filter((f) => f.endsWith('.md')).sort(), ['New name.md', NOTE])
+    } finally { await app.close() }
+  })
+
   test('SIGTERM saves, also the second one after "Keep editing"', { skip: SKIP }, async () => {
     const app = await start()
     try {

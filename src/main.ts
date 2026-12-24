@@ -73,7 +73,7 @@ import {
   type VaultErrorLike,
 } from './editor'
 import { loadBookmarks, rememberBookmark } from './bookmarks'
-import { kindOf, parentOf } from './inline-edit'
+import { kindOf, leaveNameField, parentOf } from './inline-edit'
 import {
   confirmClose,
   createNote,
@@ -614,6 +614,8 @@ async function flushAndClose(): Promise<void> {
     )
     if (!quitting) void openMemoir()
   }
+  // A name still being typed in the sidebar would be lost with the window.
+  leaveNameField()
   // Again when text was typed while the last of these saves ran.
   for (let round = 1; ; round++) {
     const r = await editorFlushAndClose()

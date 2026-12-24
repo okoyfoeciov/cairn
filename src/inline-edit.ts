@@ -501,6 +501,13 @@ export function openInlineRow(host: HTMLElement, opts: NameEditorOptions): NameE
   return h
 }
 
+/** Take the name that is still being typed in a row, as when the window loses the focus.
+ *  Not the field of a dialog: there a blur cancels. */
+export function leaveNameField(): void {
+  const field = document.activeElement
+  if (field instanceof HTMLElement && field.closest('.tr-edit')) field.blur()
+}
+
 /* ── placement of the inline message ───────────────────────────────────────── */
 
 /**
