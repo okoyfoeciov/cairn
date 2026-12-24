@@ -17,6 +17,7 @@ import {
   existsSync,
   fsyncSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -28,12 +29,13 @@ import { basename, dirname, join } from 'node:path'
 import type { EpubBookmark, UiPatch } from '../../src/ipc-types.ts'
 import { atomicWrite } from './atomic-write.ts'
 import { writeAll } from './copy-file.ts'
-import { errnoName, errorText, VaultError } from './error.ts'
+import { errnoName, errorText, quietly, VaultError } from './error.ts'
 import { log } from './log.ts'
 import { makeFolders } from './make-folder.ts'
 import { compareUtf8 } from './path.ts'
 import { asRecord, Float, fromPage, parseRecord, printJson } from './state-json.ts'
 import type { Json } from './state-json.ts'
+import { sweepTemp } from './temp-names.ts'
 import { SORT_NAME_ASC, sortFrom } from './tree.ts'
 import type { Sort } from './tree.ts'
 
@@ -43,6 +45,8 @@ export const SCHEMA_VERSION = 1
 export const MAX_EXPANDED = 2_000
 export const MAX_RECENTS = 8
 export const DEBOUNCE_MS = 1_000
+const READ_TRIES = 3
+const READ_AGAIN_MS = 50
 
 /* Bands for "could a drag have produced this", not the layout's limits: the page
  * clamps against the real window. */
@@ -176,7 +180,7 @@ type Unusable = Uint8Array | 'unreadable'
 function readState(path: string): { state: State; unusable: Unusable | undefined } {
   let raw: Uint8Array
   try {
-    raw = readFileSync(path)
+    raw = readPatiently(path)
   } catch (e) {
     const missing = errnoName(e) === 'ENOENT'
     return { state: emptyState(), unusable: missing ? undefined : 'unreadable' }
@@ -185,6 +189,29 @@ function readState(path: string): { state: State; unusable: Unusable | undefined
   if (state !== undefined) return { state, unusable: undefined }
   const blank = raw.every((b) => b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0c || b === 0x0d)
   return { state: emptyState(), unusable: blank ? undefined : raw }
+}
+
+/** A disk that has just woken up can answer the first read with an error, and the
+ *  app would start as if it had never been used. */
+function readPatiently(path: string): Uint8Array {
+  for (let left = READ_TRIES - 1; ; left--) {
+    try {
+      return readFileSync(path)
+    } catch (e) {
+      if (left === 0 || errnoName(e) === 'ENOENT') throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, READ_AGAIN_MS)
+    }
+  }
+}
+
+/** What a power cut in the middle of a write left behind. */
+function sweepOwnTemps(path: string): void {
+  const dir = dirname(path)
+  quietly(() => {
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith(`.${basename(path)}.`)) sweepTemp(join(dir, name))
+    }
+  })
 }
 
 /** Keys in byte order, so a rewrite does not move lines that did not change. */
@@ -380,6 +407,7 @@ export class PrefsStore {
   private constructor(path: string, debounceMs: number) {
     this.path = path
     this.#debounceMs = debounceMs
+    sweepOwnTemps(path)
     const { state, unusable } = readState(path)
     this.#state = state
     this.#unusable = unusable
