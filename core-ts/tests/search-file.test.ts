@@ -219,10 +219,27 @@ test('a long line after enough matches is never reached', () => {
   assert.equal(search(`${'aa\n'.repeat(8)}${long}\n`, 'aa bb'), undefined)
 })
 
+test('a note whose close fails is searched all the same', (t) => {
+  const path = onDisk('needle\n')
+  const { closeSync } = fs
+  let failed = 0
+  patchBuiltin(t, fs, {
+    closeSync: (fd) => {
+      closeSync(fd)
+      failed += 1
+      throw Object.assign(new Error('EIO'), { code: 'EIO', errno: -5 })
+    },
+  })
+  assert.equal(typeof searchPath(path, 'needle'), 'object')
+  assert.equal(failed, 1)
+})
+
 test('a credentials note is never searched', () => {
   for (const text of [
     '---\ncairn-type: secrets\n---\nneedle\n',
     '\ufeff---\r\ncairn-type: secrets\r\n---\r\nneedle\r\n',
+    utf16('---\r\ncairn-type: secrets\r\n---\r\nneedle\r\n', false),
+    utf16('---\r\ncairn-type: secrets\r\n---\r\nneedle\r\n', true),
     `---\n${Array.from({ length: 40 }, (_, i) => `k${i}: ${'x'.repeat(120)}\n`).join('')}cairn-type: secrets\n---\nneedle\n`,
   ]) {
     assert.equal(search(text, 'needle'), 'skipped')

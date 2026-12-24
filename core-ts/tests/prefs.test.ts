@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {
+import fs, {
   chmodSync,
   existsSync,
   lstatSync,
@@ -37,6 +37,7 @@ import {
   touchVault,
 } from '../src/prefs.ts'
 import type { State } from '../src/prefs.ts'
+import { patchBuiltin } from './patch-builtin.ts'
 
 function tempDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'cairn-prefs-'))
@@ -738,6 +739,41 @@ test('a state file that cannot be read is moved aside, not replaced', (t) => {
   assert.equal(badCopies(dir).length, 1, 'a second flush moved the new file')
 })
 
+test('a state file that answers with an error once or twice is read all the same', (t) => {
+  const path = join(tempDir(t), 'state.json')
+  writeFileSync(path, '{"v":1,"vault":"/A","recents":["/A"]}')
+  const { readFileSync: real } = fs
+  const vaultAfter = (errors: number, code = 'EIO'): string | null => {
+    let left = errors
+    const restore = patchBuiltin(t, fs, {
+      readFileSync: ((...args: Parameters<typeof real>) => {
+        if (args[0] !== path || left-- <= 0) return real(...args)
+        throw Object.assign(new Error(code), { code })
+      }) as typeof real,
+    })
+    const { vault } = load(path)
+    restore()
+    return vault
+  }
+  assert.equal(vaultAfter(1), '/A')
+  assert.equal(vaultAfter(2), '/A')
+  assert.equal(vaultAfter(3), null)
+  assert.equal(vaultAfter(1, 'ENOENT'), null, 'a first start does not wait')
+})
+
+test('half a state file that a crash left behind is deleted at the start', (t) => {
+  const dir = tempDir(t)
+  const path = join(dir, 'state.json')
+  /* No system has a process with this number. */
+  const dead = 4_000_000_000
+  const live = `.state.json.tmp-${process.pid}-1`
+  const others = ['.other.json.tmp-1-1x', live, 'state.json.bad-1']
+  for (const name of [`.state.json.tmp-${dead}-3`, ...others]) writeFileSync(join(dir, name), '{')
+  load(path)
+  assert.deepEqual(names(dir), [...others].sort())
+  assert.equal(load(join(dir, 'no/such/state.json')).vault, null)
+})
+
 test('what cannot be moved aside is not replaced, and leaves nothing behind', (t) => {
   const dir = tempDir(t)
   const path = join(dir, 'state.json')
@@ -757,6 +793,22 @@ test('a state file that cannot be read and then goes away does not stop the next
   rmSync(path)
   store.flushNow()
   assert.deepEqual(names(dir), ['state.json'])
+})
+
+/* Not an endless loop, for which every save of a note would wait. */
+test('a folder that cannot be made ends the write with an error', (t) => {
+  const path = join(tempDir(t), 'a/b/state.json')
+  const store = PrefsStore.load(path)
+  store.edit((s) => touchVault(s, '/New'))
+  const restore = patchBuiltin(t, fs, {
+    mkdirSync: (() => {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT', errno: -2 })
+    }) as typeof fs.mkdirSync,
+  })
+  assert.throws(() => store.flushNow(), VaultError)
+  restore()
+  store.flushNow()
+  assert.equal(load(path).vault, '/New')
 })
 
 test('an earlier copy is never overwritten', (t) => {

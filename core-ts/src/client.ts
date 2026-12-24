@@ -5,12 +5,13 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import type { UiPatch, VaultState } from '../../src/ipc-types.ts'
-import { CoreThread, vaultError } from './core-thread.ts'
-import type { OnEvent, Pending, TrashItem } from './core-thread.ts'
+import { CoreThread, STOPPED, vaultError } from './core-thread.ts'
+import type { OnEvent, Pending, ThreadSetup, TrashItem } from './core-thread.ts'
 import { diskAnswers, startAsking, within } from './disk-probe.ts'
 import { errorText } from './error.ts'
 import { log } from './log.ts'
 import type { Call } from './protocol.ts'
+import { threadSource } from './thread-source.ts'
 
 /** How long the page has to answer "flush and close" while nothing is being
  *  written. */
@@ -18,6 +19,9 @@ export const CLOSE_DEADLINE_MS = 2_000
 /** The end even if writes keep going. */
 const CLOSE_HARD_CAP_MS = 15_000
 const CLOSE_POLL_MS = 50
+/** Nobody has run for that long: the computer slept or had no time for this app, so
+ *  the page had none either. */
+const STOOD_STILL_MS = 500
 /** How long the last `state.json` write may take, which first waits for what the
  *  core is doing. */
 export const LAST_FLUSH_MS = 2_000
@@ -34,6 +38,11 @@ const IMPORT_ANSWER_MS = 30_000
 /** How long the core may wait for one answer, of a disk that is alive, while the
  *  user wants to get to another vault. A disk may have to start turning first. */
 const ONE_WAIT_MS = 15_000
+const TRASH_LIMIT_MS = 60_000
+
+/** A core that keeps ending is not started for ever. */
+const MAX_RESTARTS = 3
+const RESTARTS_WITHIN_MS = 60_000
 
 /** Calls that change the vault. While one runs, the close waits for it. */
 const MUTATIONS = new Set([
@@ -58,16 +67,26 @@ const FREE_OF_THE_VAULT = new Set([
 
 /** A patch for the vault that is lost is dropped by the next thread, which has no
  *  vault open; what it says about the window is kept. */
-function canDoWithout(root: string, { method, args }: Call): boolean {
+function canDoWithout(root: string | undefined, { method, args }: Call): boolean {
   if (method === 'openVault') return args[0] !== root
   return FREE_OF_THE_VAULT.has(method) || method === 'saveUiState'
+}
+
+/** The vault that a thread has open, or was just opening. */
+function vaultOf({ atWork, root }: CoreThread): string | undefined {
+  return atWork?.method === 'openVault' ? String(atWork.args[0]) : root
 }
 
 export interface StartOptions {
   /** macOS's trash. Electron's `shell.trashItem` in the app. */
   trashItem?: TrashItem
   closeHardCapMs?: number
+  /** Whether the main process holds unsaved text of a page that is still there.
+   *  Then a page that does not answer gets all the time of `closeHardCapMs`. */
+  held?: () => boolean
   oneWaitMs?: number
+  /** How long one delete may wait for the system trash. */
+  trashLimitMs?: number
 }
 
 /** `stuck`: a thread did not end, so an orderly exit, which waits for every
@@ -79,10 +98,13 @@ class CoreClient {
   readonly #onEvent: OnEvent
   readonly #onQuit: OnQuit
   readonly #hardCapMs: number
+  readonly #held: () => boolean
   readonly #oneWaitMs: number
   #thread: CoreThread
   /** They still wait for their disk. */
   readonly #givenUp = new Set<CoreThread>()
+  /** When a thread took the place of one that had ended. */
+  #restarts: number[] = []
   #nextId = 1
   readonly #writes = new Set<Promise<unknown>>()
   #writeActivity = 0
@@ -99,11 +121,21 @@ class CoreClient {
     this.#onEvent = onEvent
     this.#onQuit = onQuit
     this.#hardCapMs = opts.closeHardCapMs ?? CLOSE_HARD_CAP_MS
+    this.#held = opts.held ?? (() => false)
     this.#oneWaitMs = opts.oneWaitMs ?? ONE_WAIT_MS
     const trashItem =
       opts.trashItem ?? (() => Promise.reject(new Error('there is no Trash in this process')))
     startAsking()
-    this.#startThread = (epoch) => new CoreThread(prefsPath, epoch, onEvent, trashItem)
+    const setup: ThreadSetup = {
+      prefsPath,
+      coreThread: threadSource('worker', import.meta.url),
+      searchThread: threadSource('search-worker', import.meta.url),
+      onEvent,
+      trashItem,
+      trashLimitMs: opts.trashLimitMs ?? TRASH_LIMIT_MS,
+      onStopped: (thread) => this.#threadStopped(thread),
+    }
+    this.#startThread = (epoch) => new CoreThread(epoch, setup)
     this.#thread = this.#startThread(0)
   }
 
@@ -160,7 +192,7 @@ class CoreClient {
       const { atWork } = thread
       /* A disk may take its time to open a vault while nobody waits for more. */
       if (atWork === call) continue
-      const root = atWork?.method === 'openVault' ? String(atWork.args[0]) : thread.root
+      const root = vaultOf(thread)
       if (root === undefined) continue
       const isChange = atWork !== undefined && MUTATIONS.has(atWork.method)
       const isStuck = thread.msInOneWait() >= this.#oneWaitMs && !isChange
@@ -174,20 +206,39 @@ class CoreClient {
   #giveUpThread(root: string): void {
     log(`the disk of ${root} does not answer; going on without that vault`)
     const old = this.#thread
-    const left = old.takeCalls()
     this.#givenUp.add(old)
     void old.end().then(() => {
       this.#givenUp.delete(old)
       this.#thread.mayStartPrograms = this.#givenUp.size === 0
     })
+    this.#goOnWithout(old, root, 'the disk does not answer')
+  }
+
+  /** The thread ended: there was no memory left, or a fault in a program. Without
+   *  another one nothing is saved any more until the app is started again. */
+  #threadStopped(old: CoreThread): void {
+    const root = vaultOf(old)
+    const now = performance.now()
+    this.#restarts = this.#restarts.filter((at) => now - at < RESTARTS_WITHIN_MS)
+    /* One that never answered cannot start here, and the next one could not. */
+    if (old.hasAnswered && this.#restarts.length < MAX_RESTARTS) {
+      this.#restarts.push(now)
+      this.#goOnWithout(old, root, STOPPED)
+      return
+    }
+    for (const call of old.takeCalls()) call.reject(vaultLost(root, STOPPED))
+  }
+
+  /** Another thread takes the place of `old`, whose vault is lost. */
+  #goOnWithout(old: CoreThread, root: string | undefined, why: string): void {
+    const left = old.takeCalls()
     this.#thread = this.#startThread(old.epoch)
-    this.#thread.mayStartPrograms = false
+    this.#thread.mayStartPrograms = this.#givenUp.size === 0
     /* Before the refusals: the page then keeps its unsaved text and stops saving. */
-    this.#onEvent('nc://vault-lost', { path: root })
-    const message = 'the disk does not answer'
+    if (root !== undefined) this.#onEvent('nc://vault-lost', { path: root })
     for (const call of left) {
       if (canDoWithout(root, call)) this.#thread.send(call)
-      else call.reject(vaultError({ kind: 'io', path: root, code: 0, message }))
+      else call.reject(vaultLost(root, why))
     }
   }
 
@@ -201,8 +252,9 @@ class CoreClient {
     const token = ++this.#closeToken
     this.#pageIsAsked = true
     this.#onEvent('nc://flush-and-close', { deadlineMs: CLOSE_DEADLINE_MS })
-    const armedAt = performance.now()
+    let armedAt = performance.now()
     let quietSince = armedAt
+    let lookedAt = armedAt
     let seen = this.#writeActivity
     const timer = setInterval(() => {
       if (this.#closeToken !== token) {
@@ -210,17 +262,24 @@ class CoreClient {
         return
       }
       const now = performance.now()
+      const gap = now - lookedAt
+      lookedAt = now
+      if (gap > STOOD_STILL_MS) {
+        armedAt += gap
+        quietSince += gap
+      }
       if (this.#writeActivity !== seen || this.#writes.size > 0) {
         seen = this.#writeActivity
         quietSince = now
       }
-      const quiet = now - quietSince >= CLOSE_DEADLINE_MS
+      const quiet = now - quietSince >= CLOSE_DEADLINE_MS && !this.#held()
       if (!quiet && now - armedAt < this.#hardCapMs) return
       clearInterval(timer)
+      const ms = quiet ? CLOSE_DEADLINE_MS : this.#hardCapMs
       log(
-        (quiet
-          ? `the frontend did not answer flush-and-close within ${CLOSE_DEADLINE_MS} ms`
-          : `a vault write was still in progress ${this.#hardCapMs} ms after flush-and-close`) +
+        (this.#writes.size === 0
+          ? `the frontend did not answer flush-and-close within ${ms} ms`
+          : `a vault write was still in progress ${ms} ms after flush-and-close`) +
           '; closing anyway and discarding whatever was unflushed'
       )
       void this.#quit(token)
@@ -273,6 +332,9 @@ class CoreClient {
     this.#onQuit(0, !ended)
   }
 }
+
+const vaultLost = (root: string | undefined, message: string): Error =>
+  vaultError({ kind: 'io', path: root ?? '', code: 0, message })
 
 /** Whether `work` comes to an end within `ms`, good or bad. */
 async function inTime(ms: number, work: Promise<unknown>): Promise<boolean> {

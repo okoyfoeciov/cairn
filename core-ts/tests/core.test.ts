@@ -23,7 +23,7 @@ import fs, {
 import type { PathLike } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -39,6 +39,7 @@ import { degradeHint, VaultWatcher, WatchStartError } from '../src/watcher.ts'
 import type { DegradeReason, WatchEvent } from '../src/watcher.ts'
 import { decodeNote } from './decode-note.ts'
 import { patchBuiltin } from './patch-builtin.ts'
+import { test } from './watching-test.ts'
 
 const NOT_ROOT = { skip: process.getuid?.() === 0 && 'root may open every folder' }
 
@@ -152,6 +153,8 @@ class Rig {
   trashFails: string | undefined
   /** Folders on disks that do not answer. */
   readonly silent = new Set<string>()
+  /** These answer when they get more time. */
+  readonly slow = new Set<string>()
   mayStartPrograms = true
   readonly watchers: FakeWatcher[] = []
   watchFails: DegradeReason | undefined
@@ -169,7 +172,10 @@ class Rig {
           const watched = this.watchers.some((w) => !w.closed)
           this.loading.push({ on, state: this.core.currentVault().state, watched })
         },
-        probeDir: async (path) => (this.silent.has(path) ? 'unknown' : probeDir(path, 1_000)),
+        probeDir: async (path, again) =>
+          this.silent.has(path) || (this.slow.has(path) && !again)
+            ? 'unknown'
+            : probeDir(path, 1_000),
         mayStartPrograms: () => this.mayStartPrograms,
       },
       prefsPath,
@@ -403,6 +409,19 @@ test('Save As makes a new note in a folder that exists, and no folder', async (t
   assert.equal(await kindOf(() => rig.save('Top.md', 'x', true)), 'alreadyExists')
   /* A new name has to meet the strict rules, unlike one that is already there. */
   assert.equal(await kindOf(() => rig.save('CON.md', 'x', true)), 'invalidName')
+  /* The tree would never show it. */
+  const said = (run: () => unknown): string => {
+    try {
+      run()
+    } catch (e) {
+      return e instanceof VaultError ? e.message : assert.fail(String(e))
+    }
+    return assert.fail('it was not refused')
+  }
+  assert.equal(
+    said(() => rig.save('Projects/.hidden.md', 'x', true)),
+    said(() => rig.core.createNote('Projects', '.hidden'))
+  )
   assert.equal(await kindOf(() => rig.save('', 'x', true)), 'invalidPath')
   assert.deepEqual(disk(root), before)
   assert.equal(rig.openNote, 'Top2.md', 'a refused one is not opened')
@@ -1078,6 +1097,7 @@ test('after a flood our own save is not taken for a change from outside', (t) =>
    * tell. */
   put(root, 'Top.md', 'older\n')
   rig.watcher.tell(flush())
+  rig.events.length = 0
   writeSeams.afterRename = () => rig.watcher.tell(flush({ fullRescan: true }))
   rig.save('Top.md', '# ours again\n')
   assert.equal(writeSeams.afterRename, undefined, 'the flood came in the middle')
@@ -1086,6 +1106,58 @@ test('after a flood our own save is not taken for a change from outside', (t) =>
   put(root, 'Top.md', '# theirs, longer\n', OLD + 5)
   rig.watcher.tell(flush({ fullRescan: true }))
   assert.equal(rig.told(EXTERNAL).length, 1)
+})
+
+test('a change that was still being collected under the old path is announced', (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  rig.core.readNote('Projects/Plan.md', true)
+  put(root, 'Projects/Plan.md', 'outside\n', OLD + 5)
+  rig.core.renameEntry('Projects', 'Work')
+  /* The watcher finds nothing at the path that it had noted. */
+  rig.watcher.tell(flush())
+  rig.watcher.tell(flush())
+  assert.deepEqual(rig.told(EXTERNAL), [
+    { path: 'Work/Plan.md', mtimeMs: (OLD + 5) * 1000, size: 8 },
+  ])
+
+  /* Nothing is announced that this app did itself. */
+  rig.events.length = 0
+  rig.core.readNote('Work/Plan.md', true)
+  rig.save('Work/Plan.md', 'ours\n')
+  rig.core.renameEntry('Work/Plan.md', 'Again')
+  rig.core.moveEntry('Work/Again.md', '')
+  rig.save('Again.md', 'ours, too\n')
+  rig.watcher.tell(flush())
+  assert.deepEqual(rig.told(EXTERNAL), [])
+})
+
+test('what is written before the moved folder is watched again is found by a look', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  rig.core.readNote('Projects/Plan.md', true)
+  rig.core.renameEntry('Projects', 'Work')
+  put(root, 'Work/Plan.md', 'outside\n', OLD + 5)
+  await rig.until('the page is told', () => rig.told(EXTERNAL).length > 0)
+  assert.deepEqual(rig.told(EXTERNAL), [
+    { path: 'Work/Plan.md', mtimeMs: (OLD + 5) * 1000, size: 8 },
+  ])
+
+  /* The watcher tells the same change, and then another one. */
+  const abs = join(root, 'Work/Plan.md')
+  for (const seconds of [OLD + 5, OLD + 6]) {
+    rig.watcher.tell(flush({ contentHits: [{ abs, mtimeMs: seconds * 1000, size: 8 }] }))
+  }
+  const times = rig.told<{ mtimeMs: number }>(EXTERNAL).map((e) => e.mtimeMs / 1000 - OLD)
+  assert.deepEqual(times, [5, 6])
+
+  /* Another vault is open by then. */
+  rig.core.renameEntry('Work', 'Projects')
+  put(root, 'Projects/Plan.md', 'outside again\n', OLD + 9)
+  rig.open(makeVault())
+  rig.core.readNote('Projects/Plan.md', true)
+  await sleep(600)
+  assert.deepEqual(rig.told(EXTERNAL), [])
 })
 
 /* The page answers the event by reading the note, which refuses anything else. */
@@ -1108,6 +1180,84 @@ test('after a flood an open picture or book is not announced', (t) => {
   }
 })
 
+/* ── the page's version of a note ─────────────────────────────────────────── */
+
+/** What the page has of a note, and saves on top of. */
+function pageOf(rig: Rig, rel: string): { save: (text: string) => Promise<string> } {
+  let base = decodeNote(rig.core.readNote(rel, true)).mtimeMs
+  return {
+    save: (text) =>
+      kindOf(() => {
+        const args = { rel, flags: 0, baseMtimeMs: base, create: false }
+        base = rig.core.writeNote(args, Buffer.from(text)).mtimeMs
+      }),
+  }
+}
+
+test('a change within the millisecond that the page knows is not overwritten', async (t) => {
+  const changes: [string, number][] = [
+    ['# TOP\n', 0.000_7],
+    ['# top, longer\n', 0.000_2],
+  ]
+  for (const [text, at] of changes) {
+    const rig = new Rig(t)
+    const root = rig.open()
+    put(root, 'Top.md', '# top\n', OLD + 0.000_2)
+    const page = pageOf(rig, 'Top.md')
+    put(root, 'Top.md', text, OLD + at)
+    assert.equal(await page.save('mine\n'), 'conflict', text)
+    assert.equal(read(root, 'Top.md'), text)
+
+    /* "Keep mine": the other version is read for a copy, and then saved over. */
+    const { mtimeMs } = decodeNote(rig.core.readNote('Top.md', false))
+    const args = { rel: 'Top.md', flags: 0, baseMtimeMs: mtimeMs, create: false }
+    rig.core.writeNote(args, Buffer.from('mine\n'))
+    assert.equal(read(root, 'Top.md'), 'mine\n')
+  }
+})
+
+test('the same after a save: another program that saves right behind it is seen', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  const page = pageOf(rig, 'Top.md')
+  assert.equal(await page.save('mine\n'), 'done')
+  const { mtimeMs } = statSync(join(root, 'Top.md'))
+  put(root, 'Top.md', 'mine, formatted\n', Math.floor(mtimeMs) / 1_000 + 0.000_5)
+  assert.equal(await page.save('mine, too\n'), 'conflict')
+})
+
+test('nobody else has saved, so nothing is in conflict', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  const page = pageOf(rig, 'Top.md')
+  for (let i = 0; i < 30; i++) assert.equal(await page.save(`${i}\n`), 'done')
+
+  /* The same note under other names, with the time of the last save. */
+  const { mtimeMs } = decodeNote(rig.core.readNote('Top.md', false))
+  const saveAs = (rel: string, base: number): Promise<string> =>
+    kindOf(() => {
+      const args = { rel, flags: 0, baseMtimeMs: base, create: false }
+      rig.core.writeNote(args, Buffer.from('after\n'))
+    })
+  rig.core.renameEntry('Top.md', 'Renamed')
+  assert.equal(await saveAs('Renamed.md', mtimeMs), 'done')
+  const moved = decodeNote(rig.core.readNote('Renamed.md', false)).mtimeMs
+  rig.core.moveEntry('Renamed.md', 'Projects')
+  /* Another note takes the name that it had. */
+  put(root, 'Renamed.md', 'another\n', moved / 1_000 + 0.000_3)
+  rig.watcher.tell(flush())
+  assert.equal(await saveAs('Projects/Renamed.md', moved), 'done')
+  assert.equal(await saveAs('Renamed.md', moved), 'done', 'compared as before, by milliseconds')
+
+  /* A text kept from before a crash: this core has given nobody anything yet. */
+  const draft = decodeNote(rig.core.readNote('Projects/Plan.md', false)).mtimeMs
+  const next = new Rig(t)
+  next.open(root)
+  const args = { rel: 'Projects/Plan.md', flags: 0, baseMtimeMs: draft, create: false }
+  next.core.writeNote(args, Buffer.from('from the draft\n'))
+  assert.equal(read(root, 'Projects/Plan.md'), 'from the draft\n')
+})
+
 test('a save renews the time of its own note, without reading the vault', (t) => {
   const rig = new Rig(t)
   const root = rig.open(makeVault({}))
@@ -1126,6 +1276,84 @@ test('a save renews the time of its own note, without reading the vault', (t) =>
   assert.equal(rig.info.epoch, 2)
   rig.core.setSort(SORT_MTIME_DESC)
   assert.deepEqual(shown(rig.core).paths, ['future', 'c', 'a', 'b'])
+})
+
+/* A disk can report an old error at the close. For a file that was only read it
+ * says nothing about the work, and an error would make the page keep an old time
+ * and then see a conflict that nobody caused. */
+test('a close that fails makes no error of work that is done, except after a write', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open(makeVault({ ...FILES, 'Folder/a.md': 'x', 'Book.epub': 'PK' }))
+  const { openSync, closeSync } = fs
+  const written = new Set<number>()
+  let failed = 0
+  const fails = { read: true, written: false }
+  patchBuiltin(t, fs, {
+    openSync: (path, flags, mode) => {
+      const fd = openSync(path, flags, mode)
+      if (typeof flags === 'string' && flags.startsWith('w')) written.add(fd)
+      return fd
+    },
+    closeSync: (fd) => {
+      closeSync(fd)
+      if (!(written.delete(fd) ? fails.written : fails.read)) return
+      failed += 1
+      throw Object.assign(new Error('EIO'), { code: 'EIO', errno: -5 })
+    },
+  })
+  rig.core.readNote('Top.md', true)
+  rig.save('Top.md', 'one\n')
+  rig.save('New.md', 'two\n', true)
+  rig.core.readEpub('Book.epub')
+  assert.deepEqual(await rig.core.secretNotes(), [])
+  rig.core.deleteEntry('Folder', true)
+  assert.equal(existsSync(join(root, 'Folder')), false)
+  assert.ok(failed > 5, `${failed} closes failed`)
+
+  Object.assign(fails, { read: false, written: true })
+  assert.throws(() => rig.save('Top.md', 'three\n'), VaultError)
+  assert.equal(read(root, 'Top.md'), 'one\n', 'the text may not be on the disk')
+})
+
+/** `unlink` answers with an error for our own temporary files. */
+function keepTemps(t: TestContext): () => void {
+  const { unlinkSync: real } = fs
+  return patchBuiltin(t, fs, {
+    unlinkSync: (path) => {
+      if (!String(path).includes('.tmp-')) return real(path)
+      throw Object.assign(new Error('EIO'), { code: 'EIO', errno: -5 })
+    },
+  })
+}
+
+/* It can hold a whole credentials note, and nobody sees it. */
+test('a temporary file that could not be deleted goes at the next save or opening', (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  const other = makeVault()
+  const temps = (dir = root): number => readdirSync(dir).filter((n) => n.includes('.tmp-')).length
+  const leaveOne = (): void => {
+    const restore = keepTemps(t)
+    writeSeams.beforeRecheck = (abs) => rmSync(abs)
+    assert.throws(() => rig.save('Top.md', 'ours\n'), VaultError)
+    restore()
+    put(root, 'Top.md', 'back\n')
+    assert.equal(temps(), 1)
+  }
+  leaveOne()
+  rig.save('Top.md', 'ours\n')
+  assert.equal(temps(), 0, 'after the next save')
+
+  leaveOne()
+  const restore = keepTemps(t)
+  rig.save('Top.md', 'ours\n')
+  restore()
+  assert.equal(temps(), 1, 'the disk still refused')
+  rig.open(other)
+  rig.save('Top.md', 'ours\n')
+  assert.equal(temps(), 1, 'the other vault may be on a disk that does not answer')
+  rig.open(root)
+  assert.equal(temps(), 0, 'after the opening')
 })
 
 /* ── what is remembered ───────────────────────────────────────────────────── */
@@ -1227,6 +1455,22 @@ test('a patch changes the open note only when it speaks of it', (t) => {
   assert.equal(rig.openNote, 'Projects/Plan.md')
   rig.core.saveUiState({ lastNote: null })
   assert.equal(rig.openNote, null)
+})
+
+/* The page says it a second after it opened the note. */
+test('a patch that is late does not bring back a path that is gone', (t) => {
+  const state = writeState({ recents: [], vaults: {} })
+  const rig = new Rig(t, state)
+  const root = rig.open()
+  rig.core.readNote('Top.md', true)
+  rig.core.moveEntry('Top.md', 'Projects')
+  for (const lastNote of ['Top.md', 'Projects', '']) {
+    rig.core.saveUiState({ lastNote })
+    assert.equal(rig.openNote, 'Projects/Top.md', lastNote)
+  }
+  put(root, 'Projects/Top.md', 'outside\n', OLD + 5)
+  rig.watcher.tell(flush())
+  assert.equal(rig.told(EXTERNAL).length, 1)
 })
 
 test('what the sidebar looked like survives a quit and a new launch', (t) => {
@@ -1357,6 +1601,18 @@ test('a vault on a disk that does not answer is kept, and holds up no other', as
   assert.deepEqual(left.recents, [nas, usb, last], 'no answer is not "gone"')
   assert.equal(left.vaults[nas as string]?.sort, 2)
   assert.deepEqual((await rig.core.recentVaults()).map((r) => r.exists), [false, false, true])
+})
+
+test('the last vault is asked about once more, and is not given up for one slow answer', async (t) => {
+  const last = makeVault()
+  const rig = new Rig(t, writeState({ vault: last, recents: [last], vaults: {} }))
+  rig.slow.add(last)
+  assert.equal(await rig.core.startupVault(), last)
+  rig.silent.add(last)
+  assert.equal(await rig.core.startupVault(), undefined)
+  rig.silent.clear()
+  rmSync(last, { recursive: true })
+  assert.equal(await rig.core.startupVault(), undefined, 'gone stays gone')
 })
 
 test('what the page said last is on the disk before a vault opens or a book is imported', (t) => {

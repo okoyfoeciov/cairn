@@ -23,6 +23,12 @@ function frontmatter(filler: number, eol: string): string {
   return ['---', 'cairn-type: secrets', ...keys, '---', 'body', ''].join(eol)
 }
 
+/** With its mark, in both byte orders. */
+function utf16(text: string): Buffer[] {
+  const little = Buffer.from(`${BOM}${text}`, 'utf16le')
+  return [little, Buffer.from(little).swap16()]
+}
+
 function onDisk(name: string, bytes: string | Uint8Array): boolean | undefined {
   const path = join(dir, name)
   writeFileSync(path, bytes)
@@ -57,6 +63,22 @@ test('the marker is recognised and nothing else is', () => {
     ['a comment is not the marker', '---\n# cairn-type: secrets\n---\n'],
   ] as const) {
     assert.equal(secret(text), false, why)
+  }
+})
+
+test('a note that another app saved as UTF-16 is recognised as well', () => {
+  for (const [text, want] of [
+    ['---\r\ncairn-type: secrets\r\n---\r\n- a\r\n', true],
+    [frontmatter(62, '\r\n'), true],
+    ['---\r\ntitle: x\r\n---\r\n', false],
+    ['one\r\n', false],
+    ['', false],
+    [`---${'x'.repeat(9_000)}`, false],
+  ] as const) {
+    for (const bytes of utf16(text)) {
+      assert.equal(isSecretHead(bytes), want, text)
+      assert.equal(onDisk('wide.md', bytes), want, text)
+    }
   }
 })
 
@@ -111,7 +133,7 @@ function verdictCases(): Buffer[] {
     frontmatter(63, '\r\r\n'),
     frontmatter(62, '\r'),
     `---\n${keys}cairn-type: secrets\r\r\n---\r`,
-  ].map((s) => Buffer.from(s))
+  ].flatMap((s) => [Buffer.from(s), ...utf16(s)])
 }
 
 test('a partial head never decides wrongly', () => {

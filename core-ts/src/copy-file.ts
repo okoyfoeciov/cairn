@@ -3,20 +3,20 @@
  * really on the disk. */
 
 import {
-  closeSync,
   fchmodSync,
+  fchownSync,
   fstatSync,
   fsyncSync,
   openSync,
   readSync,
-  unlinkSync,
   writeSync,
 } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 import { join } from 'node:path'
 
-import { orIo, quietly } from './error.ts'
+import { closeQuietly, orIo } from './error.ts'
 import { sameFile } from './stat.ts'
+import { dropTemp } from './temp-names.ts'
 
 const CHUNK = 1024 * 1024
 
@@ -42,9 +42,7 @@ export function copyWhole(from: OpenFile & { before: BigIntStats }, to: OpenFile
   while (copied <= size) {
     const got = orIo(from.path, () => readSync(from.fd, chunk, 0, CHUNK, null))
     if (got === 0) break
-    orIo(to.path, () => {
-      for (let sent = 0; sent < got; ) sent += writeSync(to.fd, chunk, sent, got - sent)
-    })
+    orIo(to.path, () => writeAll(to.fd, chunk.subarray(0, got)))
     copied += got
   }
   orIo(from.path, () => {
@@ -58,6 +56,33 @@ export function copyWhole(from: OpenFile & { before: BigIntStats }, to: OpenFile
   })
 }
 
+/** `writeFileSync` tries for ever when a disk takes no bytes and gives no error. */
+export function writeAll(fd: number, bytes: Uint8Array): void {
+  for (let sent = 0; sent < bytes.length; ) {
+    const taken = writeSync(fd, bytes, sent, bytes.length - sent)
+    if (taken === 0) throw new Error('the disk took no more bytes')
+    sent += taken
+  }
+}
+
+/** Gives the file to the group `gid`, and says which rights it may have then. When
+ *  that is not allowed, the group it has instead keeps only what everybody has. */
+export function forGroup(fd: number, gid: number, mode: number): number {
+  if (fstatSync(fd).gid === gid) return mode
+  try {
+    fchownSync(fd, -1, gid)
+    return mode
+  } catch {
+    return withoutGroup(mode)
+  }
+}
+
+/** A right that is lost can be given back, a note that was read cannot. */
+export function withoutGroup(mode: number): number {
+  const everybody = (mode & 0o007) << 3
+  return mode & (~0o070 | everybody)
+}
+
 /** Whether a path or a handle still shows exactly the file it did. A replaced one
  *  has another inode, an edited one another time or size. Not ctime: macOS
  *  changes it when only an attribute does. */
@@ -68,8 +93,7 @@ export function isUnchanged(before: BigIntStats, now: BigIntStats): boolean {
 interface Folder {
   /** So that a new name in it survives a power cut. Only Linux needs it. */
   sync: () => void
-  /** Deletes a temporary file, also when the folder has another path by now: it
-   *  can hold a whole credentials note. */
+  /** Deletes a temporary file, also when the folder has another path by now. */
   drop: (name: string) => void
 }
 
@@ -91,13 +115,14 @@ export function inFolder<R>(dir: string | Buffer, use: (folder: Folder) => R): R
         if (fd !== undefined) fsyncSync(fd)
       },
       drop: (name) => {
-        if (fd !== undefined) quietly(() => unlinkSync(`/proc/self/fd/${fd}/${name}`))
         /* The folder can also have been replaced before the file was made. */
-        quietly(() => unlinkSync(join(dir.toString(), name)))
+        const abs = join(dir.toString(), name)
+        if (fd === undefined) dropTemp(abs)
+        else dropTemp(`/proc/self/fd/${fd}/${name}`, abs)
       },
     })
   } finally {
-    if (fd !== undefined) closeSync(fd)
+    if (fd !== undefined) closeQuietly(fd)
   }
 }
 

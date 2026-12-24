@@ -2,7 +2,8 @@
  * not answered yet, and whether it is held by a disk. */
 
 import { readFileSync } from 'node:fs'
-import { MessageChannel, Worker } from 'node:worker_threads'
+import { MessageChannel } from 'node:worker_threads'
+import type { Worker } from 'node:worker_threads'
 
 import type { VaultInfo } from '../../src/ipc-types.ts'
 import { probeDir } from './disk-probe.ts'
@@ -15,7 +16,6 @@ import {
   NO_PROGRAMS,
   OS_THREAD,
   SHARED_BYTES,
-  siblingUrl,
   TRASH_SIGNAL,
 } from './protocol.ts'
 import type {
@@ -29,9 +29,15 @@ import type {
   TrashReply,
   TrashRequest,
 } from './protocol.ts'
+import { startThread } from './thread-source.ts'
+import type { ThreadSource } from './thread-source.ts'
 
 /** How long a vault folder on a dead disk may delay the list of vaults. */
 const DIR_PROBE_MS = 300
+const DIR_PROBE_AGAIN_MS = 1_000
+
+/** A bar of the page shows it. */
+export const STOPPED = 'the vault core stopped'
 
 /** `electron-shell/native.mjs` looks for this in front of a §1.5 error. */
 const VAULT_ERROR = 'cairn.VaultError:'
@@ -48,30 +54,50 @@ export interface Pending extends Call {
 export const vaultError = (wire: VaultErrorWire): Error =>
   new Error(VAULT_ERROR + JSON.stringify(wire))
 
+/** What all the threads of one client have in common. */
+export interface ThreadSetup {
+  prefsPath: string | null
+  coreThread: ThreadSource
+  searchThread: ThreadSource
+  onEvent: OnEvent
+  trashItem: TrashItem
+  trashLimitMs: number
+  /** It ended although nobody asked it to. Its calls are still there. */
+  onStopped: (thread: CoreThread) => void
+}
+
 export class CoreThread {
   /** The vault it has open, or had last. */
   root: string | undefined
   /** The number of the last vault or tree that it told about. */
   epoch: number
+  /** It has started, and could do its work. */
+  hasAnswered = false
+  readonly #setup: ThreadSetup
   readonly #worker: Worker
   readonly #shared = new SharedArrayBuffer(SHARED_BYTES)
   readonly #flags = new Int32Array(this.#shared)
   readonly #pending = new Map<number, Pending>()
-  readonly #onEvent: OnEvent
-  readonly #trashItem: TrashItem
   readonly #trashPort: MessageChannel['port1']
   #dead: Error | undefined
   #wait: { number: string; since: number } | undefined
 
-  constructor(prefsPath: string | null, epoch: number, onEvent: OnEvent, trashItem: TrashItem) {
+  constructor(epoch: number, setup: ThreadSetup) {
     this.epoch = epoch
-    this.#onEvent = onEvent
-    this.#trashItem = trashItem
+    this.#setup = setup
     const { port1, port2 } = new MessageChannel()
     this.#trashPort = port1
     port1.unref()
-    const workerData: CoreInit = { prefsPath, epoch, shared: this.#shared, trashPort: port2 }
-    this.#worker = new Worker(siblingUrl('worker', import.meta.url), {
+    const { prefsPath, coreThread, searchThread, trashLimitMs } = setup
+    const workerData: CoreInit = {
+      prefsPath,
+      epoch,
+      shared: this.#shared,
+      trashPort: port2,
+      searchThread,
+      trashLimitMs,
+    }
+    this.#worker = startThread(coreThread, {
       name: 'cairn-core',
       workerData,
       transferList: [port2],
@@ -159,14 +185,15 @@ export class CoreThread {
       const { root, epoch } = m.payload as Partial<VaultInfo>
       if (m.event === 'nc://vault-opened') this.root = root
       this.epoch = epoch ?? this.epoch
-      this.#onEvent(m.event, m.payload)
+      this.#setup.onEvent(m.event, m.payload)
     } else if ('trash' in m) void this.#trash(m)
     else if ('probe' in m) void this.#probe(m)
     else this.#answered(m)
   }
 
-  async #probe({ probe, request }: ProbeRequest): Promise<void> {
-    const reply: ProbeReply = { request, found: await probeDir(probe, DIR_PROBE_MS) }
+  async #probe({ probe, request, again }: ProbeRequest): Promise<void> {
+    const ms = again ? DIR_PROBE_AGAIN_MS : DIR_PROBE_MS
+    const reply: ProbeReply = { request, found: await probeDir(probe, ms) }
     this.#post(reply)
   }
 
@@ -175,6 +202,7 @@ export class CoreThread {
   }
 
   #answered(r: Reply): void {
+    this.hasAnswered = true
     const p = this.#settle(r.id)
     if (p === undefined) return
     if (r.ok) p.resolve(r.value instanceof Uint8Array ? asBuffer(r.value) : r.value)
@@ -185,7 +213,7 @@ export class CoreThread {
   async #trash({ trash, request }: TrashRequest): Promise<void> {
     const reply: TrashReply = { request, error: null }
     try {
-      await this.#trashItem(trash)
+      await this.#setup.trashItem(trash)
     } catch (e) {
       reply.error = errorText(e)
     }
@@ -196,11 +224,9 @@ export class CoreThread {
 
   #stopped(why: unknown): void {
     if (this.#dead !== undefined) return
-    const text = errorText(why)
-    this.#dead = new Error(`cairn: the vault core stopped (${text})`)
-    log(`the vault core stopped: ${text}`)
-    for (const p of this.#pending.values()) p.reject(this.#dead)
-    this.#pending.clear()
+    this.#dead = vaultError({ kind: 'io', path: this.root ?? '', code: 0, message: STOPPED })
+    log(`${STOPPED}: ${errorText(why)}`)
+    this.#setup.onStopped(this)
   }
 }
 

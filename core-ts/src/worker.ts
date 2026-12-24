@@ -29,15 +29,13 @@ const post = (message: FromCore, transfer: ArrayBuffer[] = []): void => {
   port.postMessage(message, transfer)
 }
 
-/** How long one delete may wait for the system trash. */
-const TRASH_TIMEOUT_MS = 60_000
 let trashRequests = 0
 
 /** macOS: only the main process can reach the system trash. Sleeping here keeps
  *  the delete one uninterrupted command, like every other. */
 function trashInMain(abs: string): void {
   const request = ++trashRequests
-  const deadline = performance.now() + TRASH_TIMEOUT_MS
+  const deadline = performance.now() + init.trashLimitMs
   let seen = Atomics.load(shared, TRASH_SIGNAL)
   post({ trash: abs, request })
   for (;;) {
@@ -61,11 +59,11 @@ if (process.platform === 'linux') {
 const probes = new Map<number, (found: DirProbe) => void>()
 let lastProbe = 0
 
-function probeInMain(path: string): Promise<DirProbe> {
+function probeInMain(path: string, again = false): Promise<DirProbe> {
   const { promise, resolve } = Promise.withResolvers<DirProbe>()
   const request = ++lastProbe
   probes.set(request, resolve)
-  post({ probe: path, request })
+  post({ probe: path, request, again })
   return promise
 }
 
@@ -78,7 +76,7 @@ const core = new Core(
     mayStartPrograms: () => Atomics.load(shared, NO_PROGRAMS) === 0,
   },
   init.prefsPath,
-  new Search(),
+  new Search({ source: init.searchThread }),
   init.epoch
 )
 
@@ -224,7 +222,8 @@ function take({ id, method, args }: Call): void {
   }
 }
 
-/* A bug in one timer or watch callback must not take every later save with it. */
-process.on('uncaughtException', (e) => {
-  log(`the vault core caught an error: ${e.stack ?? e.message}`)
+/* A bug in one timer or watch callback must not take every later save with it. What
+ * was thrown can be anything, and an error in here would end the thread. */
+process.on('uncaughtException', (e: Partial<Error> | null | undefined) => {
+  log(`the vault core caught an error: ${String(e?.stack ?? e?.message ?? e)}`)
 })

@@ -1,15 +1,15 @@
 /* An open vault: its tree, and what is worked out from the tree only when
  * somebody asks (CONTRACT §4.2, §1.5). */
 
-import { closeSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import type { VaultInfo } from '../../src/ipc-types.ts'
+import { closeQuietly } from './error.ts'
 import { openRegular } from './read.ts'
 import { sweepTemps, walkVault } from './scan.ts'
 import { readSecretVerdict } from './secret-head.ts'
-import { recoverRenameTmps } from './temp-names.ts'
+import { dropLeftBehind, recoverRenameTmps } from './temp-names.ts'
 import type { NoteEntry, Sort, VaultSnapshot, VaultTree } from './tree.ts'
 
 /** How long the look for the secret notes keeps the thread at a time. */
@@ -103,7 +103,7 @@ function isSecretFile(abs: string): boolean | undefined {
   try {
     return readSecretVerdict(fd)
   } finally {
-    closeSync(fd)
+    closeQuietly(fd)
   }
 }
 
@@ -115,6 +115,7 @@ export function openAt(
   epoch: number
 ): { vault: Vault; swept: number } {
   recoverRenameTmps(root)
+  dropLeftBehind(root)
   const { tree, sweep } = walkVault(root, sort, epoch)
   return { vault: new Vault(tree), swept: sweepTemps(sweep) }
 }

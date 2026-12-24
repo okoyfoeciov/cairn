@@ -21,11 +21,14 @@ import {
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MessageChannel } from 'node:worker_threads'
 import type { Worker, WorkerOptions } from 'node:worker_threads'
+
+import { build } from 'esbuild'
 
 import type { SearchMsg, VaultInfo, VaultState } from '../../src/ipc-types.ts'
 import { CLOSE_DEADLINE_MS, LAST_FLUSH_MS } from '../src/client.ts'
@@ -33,7 +36,9 @@ import type { StartOptions } from '../src/client.ts'
 import type { VaultErrorWire } from '../src/error.ts'
 import { SHARED_BYTES, TRASH_SIGNAL } from '../src/protocol.ts'
 import type { CoreInit, FromCore, Reply, TrashReply, TrashRequest } from '../src/protocol.ts'
+import { threadSource } from '../src/thread-source.ts'
 import { decodeNote } from './decode-note.ts'
+import { test } from './watching-test.ts'
 
 type Client = typeof import('../src/client.ts')
 
@@ -62,17 +67,18 @@ const ON_A_MAC = new URL(
 )
 
 /** The same thread with a fault in a timer, which no command waits for. */
-const WITH_A_BUG = new URL(
-  'data:text/javascript,' +
-    encodeURIComponent(
-      `import { parentPort } from 'node:worker_threads'
-       await import(${JSON.stringify(WORKER.href)})
-       setTimeout(() => {
-         parentPort.postMessage({ event: 'the timer runs', payload: {} })
-         throw new Error('a bug in a timer')
-       })`
-    )
-)
+const withABug = (thrown: string): URL =>
+  new URL(
+    'data:text/javascript,' +
+      encodeURIComponent(
+        `import { parentPort } from 'node:worker_threads'
+         await import(${JSON.stringify(WORKER.href)})
+         setTimeout(() => {
+           parentPort.postMessage({ event: 'the timer runs', payload: {} })
+           throw ${thrown}
+         })`
+      )
+  )
 
 /* `client.ts` keeps its thread to itself. The tests need it, to stop it at the
  * end and to see what happens when it dies. */
@@ -131,8 +137,8 @@ class Rig {
     this.thread = started ?? assert.fail('no thread was started')
   }
 
-  static async start(t: TestContext, options: Options = {}): Promise<Rig> {
-    const rig = new Rig(await freshClient(), options)
+  static async start(t: TestContext, options: Options = {}, client?: Client): Promise<Rig> {
+    const rig = new Rig(client ?? (await freshClient()), options)
     t.after(() => rig.end())
     return rig
   }
@@ -141,6 +147,8 @@ class Rig {
     await this.client.confirmClose(false, 'the test is over')
     /* A thread that waits for a disk cannot be ended. */
     this.release()
+    /* Not by ending the thread, which another one would then replace. */
+    await this.client.confirmClose(true, null)
     await this.thread.terminate()
   }
   told<T = unknown>(event: string): T[] {
@@ -508,7 +516,15 @@ class Thread {
     this.#flags = new Int32Array(shared)
     const { port1, port2 } = new MessageChannel()
     this.#trashPort = port1
-    const workerData: CoreInit = { prefsPath: null, epoch: 0, shared, trashPort: port2 }
+    const searchThread = threadSource('search-worker', WORKER.href)
+    const workerData: CoreInit = {
+      prefsPath: null,
+      epoch: 0,
+      shared,
+      trashPort: port2,
+      searchThread,
+      trashLimitMs: 60_000,
+    }
     instead = undefined
     this.worker = new threads.Worker(url, { workerData, transferList: [port2] })
     this.worker.on('message', (m: FromCore) => {
@@ -634,6 +650,27 @@ test('on macOS the main process moves the entry to the trash', async (t) => {
   assert.ok(!existsSync(join(root, 'b.md')))
 })
 
+test('a Trash that never answers holds up the next save only for its limit', LIMIT, async (t) => {
+  const rig = await Rig.start(t, {
+    thread: ON_A_MAC,
+    trashItem: () => new Promise(() => {}),
+    trashLimitMs: 100,
+  })
+  const root = makeVault({ 'Top.md': 'old', 'b.md': '' })
+  await rig.client.openVault(root)
+  const [{ vault }] = await Promise.all([
+    refusal(rig.client.deleteEntry('b.md', false)),
+    rig.client.writeNote('Top.md', bytes('saved'), 0, null, false),
+  ])
+  assert.deepEqual(vault, {
+    kind: 'trashUnavailable',
+    path: 'b.md',
+    message: 'the Trash did not answer',
+  })
+  assert.equal(readFileSync(join(root, 'Top.md'), 'utf8'), 'saved')
+  assert.ok(existsSync(join(root, 'b.md')))
+})
+
 test('without a trash in the main process a delete is refused', async (t) => {
   const rig = await Rig.start(t, { thread: ON_A_MAC })
   const root = makeVault()
@@ -659,29 +696,144 @@ test(
 /* ── the thread dies ──────────────────────────────────────────────────────── */
 
 test('a fault in a timer of the core is logged, and the core goes on', LIMIT, async (t) => {
-  const rig = await Rig.start(t, { thread: WITH_A_BUG })
-  await rig.until('the timer throws', () => rig.told('the timer runs').length > 0)
-  const root = makeVault()
-  await rig.client.openVault(root)
-  assert.equal(decodeNote((await rig.client.readNote('Top.md')) as Buffer).text, '# top\n')
+  for (const thrown of ["new Error('a bug')", 'undefined', 'null', "'a text'"]) {
+    const rig = await Rig.start(t, { thread: withABug(thrown) })
+    await rig.until('the timer throws', () => rig.told('the timer runs').length > 0)
+    const root = makeVault()
+    await rig.client.openVault(root)
+    assert.equal(decodeNote((await rig.client.readNote('Top.md')) as Buffer).text, '# top\n', thrown)
+  }
 })
 
-test('when the thread dies, no call waits for ever, and the app can still close', LIMIT, async (t) => {
+const STOPPED = 'the vault core stopped'
+
+/** A vault is open, and a delete that never ends keeps the thread at work. */
+async function busyRig(t: TestContext): Promise<{ rig: Rig; root: string }> {
   const rig = await Rig.start(t, { thread: ON_A_MAC, trashItem: () => new Promise(() => {}) })
+  const root = makeVault({ 'Top.md': '# top\n', 'b.md': '' })
+  await rig.client.openVault(root)
+  rig.log.length = 0
+  return { rig, root }
+}
+
+test('when the thread ends the page is told first, and another one takes its place', LIMIT, async (t) => {
+  const { rig, root } = await busyRig(t)
   const { client } = rig
-  await client.openVault(makeVault())
-  /* The first one never ends, so the other is still in the queue. */
-  const waiting = [client.deleteEntry('Top.md', false), client.currentVault()]
-  const ends = Promise.allSettled(waiting)
+  const note = (name: string, answer: Promise<unknown>): Promise<unknown> =>
+    refusal(answer).then(({ vault }) => {
+      rig.log.push(name)
+      assert.deepEqual(vault, { kind: 'io', path: root, code: 0, message: STOPPED })
+    })
+  /* The delete never ends, so the save is still in the queue. */
+  const lost = Promise.all([
+    note('delete', client.deleteEntry('b.md', false)),
+    note('save', client.writeNote('Top.md', bytes('never saved\n'), 0, null, false)),
+  ])
+  const state = client.currentVault()
   await rig.thread.terminate()
-  for (const end of await ends) {
-    assert.ok(end.status === 'rejected')
-    assert.match(String(end.reason), /the vault core stopped/)
-  }
-  assert.match((await refusal(client.readNote('Top.md'))).message, /the vault core stopped/)
-  assert.equal(client.beginClose(), true)
+  await lost
+  assert.deepEqual(rig.log, ['nc://vault-lost', 'delete', 'save'])
+  assert.deepEqual(rig.told('nc://vault-lost'), [{ path: root }])
+  assert.deepEqual(await state, { state: 'none' }, 'what needs no vault is asked again')
+
+  /* No call was made a second time. */
+  assert.equal(readFileSync(join(root, 'Top.md'), 'utf8'), '# top\n')
+  assert.ok(existsSync(join(root, 'b.md')))
+  const { epoch } = (await client.openVault(root)) as VaultInfo
+  assert.equal(epoch, 2, 'the numbers of the events go on')
+  await client.writeNote('Top.md', bytes('saved\n'), 0, null, false)
+  assert.equal(readFileSync(join(root, 'Top.md'), 'utf8'), 'saved\n')
   await client.confirmClose(true, null)
   assert.deepEqual(rig.quits.map((q) => [q.code, q.stuck]), [[0, false]])
+})
+
+test('a vault whose opening ends the thread is not opened again by itself', LIMIT, async (t) => {
+  const [last, other] = [makeVault({ 'ends the core.md': '' }), makeVault()]
+  const thread = new URL(
+    'data:text/javascript,' +
+      encodeURIComponent(
+        `import fs from 'node:fs'
+         import { syncBuiltinESMExports } from 'node:module'
+         const { lstatSync } = fs
+         fs.lstatSync = (path, ...rest) => {
+           if (String(path).endsWith('ends the core.md')) process.exit(3)
+           return lstatSync(path, ...rest)
+         }
+         syncBuiltinESMExports()
+         await import(${JSON.stringify(WORKER.href)})`
+      )
+  )
+  const rig = await Rig.start(t, { thread, prefs: writeState({ vault: last }) })
+  await rig.client.startupOpen()
+  await rig.until('the page is told', () => rig.told('nc://vault-lost').length > 0)
+  assert.equal(await rig.state(), 'none')
+  await rig.client.openVault(other)
+  assert.deepEqual(rig.log, ['nc://vault-lost', 'nc://vault-opened'])
+})
+
+test('a thread that never answered is not started again, and the app can still close', LIMIT, async (t) => {
+  const rig = await Rig.start(t)
+  const waiting = refusal(rig.client.readNote('Top.md'))
+  await rig.thread.terminate()
+  const nobody = { kind: 'io', path: '', code: 0, message: STOPPED }
+  assert.deepEqual((await waiting).vault, nobody)
+  assert.deepEqual((await refusal(rig.client.currentVault())).vault, nobody)
+  assert.equal(started, rig.thread)
+  assert.deepEqual(rig.events, [], 'no vault was open')
+  assert.equal(rig.client.beginClose(), true)
+  await rig.client.confirmClose(true, null)
+  assert.deepEqual(rig.quits.map((q) => [q.code, q.stuck]), [[0, false]])
+})
+
+/* A new package takes the files away while the app is open. */
+test('threads start without their files once the app is open', LIMIT, async (t) => {
+  const outdir = join(scratch, 'bundle')
+  await build({
+    entryPoints: ['client', 'worker', 'search-worker'].map((n) =>
+      fileURLToPath(new URL(`../src/${n}.ts`, import.meta.url))
+    ),
+    outdir,
+    outExtension: { '.js': '.mjs' },
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'node22',
+    logLevel: 'error',
+  })
+  const bundle = (await import(pathToFileURL(join(outdir, 'client.mjs')).href)) as Client
+  const rig = await Rig.start(t, {}, bundle)
+  rmSync(outdir, { recursive: true })
+  const root = makeVault()
+  await bundle.openVault(root)
+  await rig.thread.terminate()
+  await bundle.openVault(root)
+  await bundle.writeNote('Top.md', bytes('a river\n'), 0, null, false)
+  await bundle.searchStart('river', 1, 'search:1')
+  const last = (): SearchMsg | undefined => rig.told<SearchMsg>('search:1').at(-1)
+  await rig.until('it ends', () => last()?.kind === 'complete')
+  assert.ok(rig.told<SearchMsg>('search:1').some((m) => m.kind === 'batch'))
+})
+
+test('a core that keeps ending is started three times a minute', LIMIT, async (t) => {
+  let now = 0
+  const clock = t.mock.method(performance, 'now', () => now)
+  const rig = await Rig.start(t)
+  const root = makeVault()
+  const endIt = async (at: number): Promise<void> => {
+    now = at
+    await rig.client.openVault(root)
+    await started?.terminate()
+  }
+  const lost = (): number => rig.told('nc://vault-lost').length
+  for (const at of [0, 20_000, 59_000]) await endIt(at)
+  assert.equal(lost(), 3)
+  await endIt(61_000) // the first one is long ago
+  assert.equal(lost(), 4)
+  await endIt(62_000)
+  assert.equal(lost(), 4, 'the page keeps its bar of a note that is not saved')
+  const { vault } = await refusal(rig.client.openVault(root))
+  assert.deepEqual(vault, { kind: 'io', path: root, code: 0, message: STOPPED })
+  clock.mock.restore()
 })
 
 /* ── closing ──────────────────────────────────────────────────────────────── */
@@ -989,6 +1141,68 @@ describe('closing', { concurrency: true }, () => {
     client.beginClose()
     atDeadline((await rig.quit()).at - from, 'the quit')
   })
+})
+
+/** A clock that only a test moves. Its steps are short, so the app is seen to run. */
+function handClock(t: TestContext): { jump: (ms: number) => Promise<void>; run: (ms: number) => Promise<void> } {
+  let now = 1_000
+  t.mock.method(performance, 'now', () => now)
+  /* Longer than the time between two looks. */
+  const jump = async (ms: number): Promise<void> => {
+    now += ms
+    await sleep(120)
+  }
+  const run = async (ms: number): Promise<void> => {
+    for (let left = ms; left > 0; left -= 400) await jump(Math.min(left, 400))
+  }
+  return { jump, run }
+}
+
+test('time in which the app itself stood still is not counted at the close', LIMIT, async (t) => {
+  const { jump, run } = handClock(t)
+  const rig = await Rig.start(t)
+  rig.client.beginClose()
+  await run(CLOSE_DEADLINE_MS - 400)
+  await jump(4_000)
+  assert.equal(rig.quits.length, 0, 'the page had no time to answer')
+  await run(800)
+  assert.equal(rig.quits.length, 1)
+})
+
+test('nor does it use up the time of a save', LIMIT, async (t) => {
+  const { jump, run } = handClock(t)
+  const cap = 3_000
+  const rig = await stuckRig(t, { closeHardCapMs: cap })
+  ignored(rig.client.writeNote('Top.md', bytes('x'), 0, null, false))
+  rig.client.beginClose()
+  await run(cap - 400)
+  await jump(60_000)
+  const said = (): boolean => logged.some((line) => line.includes(`in progress ${cap} ms after`))
+  assert.equal(said(), false)
+  await run(800)
+  assert.equal(said(), true)
+})
+
+test('while the main process holds unsaved text, the page gets more time', LIMIT, async (t) => {
+  const { run } = handClock(t)
+  const cap = 6_000
+  let held = true
+  const rig = await Rig.start(t, { closeHardCapMs: cap, held: () => held })
+  rig.client.beginClose()
+  await run(cap - 400)
+  assert.equal(rig.quits.length, 0)
+  await run(800)
+  assert.equal(rig.quits.length, 1)
+  assert.ok(logged.some((line) => line.includes(`did not answer flush-and-close within ${cap} ms`)))
+
+  held = true
+  const saved = await Rig.start(t, { closeHardCapMs: cap, held: () => held })
+  saved.client.beginClose()
+  await run(CLOSE_DEADLINE_MS + 400)
+  assert.equal(saved.quits.length, 0)
+  held = false
+  await run(400)
+  assert.equal(saved.quits.length, 1, 'a page without unsaved text gets no more than before')
 })
 
 test('the only thing in the trash is what a test put there', () => {

@@ -55,12 +55,14 @@ export class SelfWrites {
   }
 
   /** An expired entry goes only once the disk has moved on from it: a sync
-   *  client's attribute change can arrive long after the save. */
+   *  client's attribute change can arrive long after the save. An older entry of
+   *  the same path goes then, too, whatever its age: that version may come back,
+   *  and then somebody else brought it. */
   #record(abs: string, st: BigIntStats | undefined): void {
     const now = this.#now()
     const left = fingerprint(st)
-    this.#entries = this.#entries.filter(
-      (e) => !(e.abs === abs && equal(e.left, left)) && (e.deadline > now || stillOnDisk(e))
+    this.#entries = this.#entries.filter((e) =>
+      e.abs === abs ? !equal(e.left, left) && stillOnDisk(e) : e.deadline > now || stillOnDisk(e)
     )
     while (this.#entries.length >= SELF_WRITE_CAP) this.#entries.shift()
     this.#entries.push({ abs, left, deadline: now + SELF_WRITE_TTL_MS })
@@ -69,15 +71,13 @@ export class SelfWrites {
   /** Is this what we made of `abs` ourselves? `st` is how it is NOW.
    *
    *  The entry stays after a match: one save raises several events, all with the
-   *  same fingerprint. But a path that went away or came back since is out of our
-   *  hands, and what was recorded before that is dropped: a move out of the vault
-   *  and back keeps the time and the size, and would pass for our old save. */
+   *  same fingerprint. But once a path was seen in another state it is out of our
+   *  hands, and what was recorded for it is dropped: a move out of the vault and
+   *  back, or a backup, keeps the time and the size, and would pass for our save. */
   matches(abs: string, st: BigIntStats | undefined): boolean {
     const now = fingerprint(st)
-    this.#entries = this.#entries.filter(
-      (e) => e.abs !== abs || (e.left === undefined) === (now === undefined)
-    )
-    return this.#entries.some((e) => e.abs === abs && equal(e.left, now))
+    this.#entries = this.#entries.filter((e) => e.abs !== abs || equal(e.left, now))
+    return this.#entries.some((e) => e.abs === abs)
   }
 }
 

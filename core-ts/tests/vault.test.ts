@@ -47,7 +47,8 @@ function readAgain(vault: Vault): void {
 test('openAt walks, then sweeps', (t) => {
   const root = tempDir(t)
   writeFileSync(join(root, 'Ideas.md'), '# Ideas\n')
-  const { pid } = spawnSync('/bin/true')
+  const { pid } = spawnSync(process.execPath, ['--version'])
+  assert.ok(pid > 0)
   writeFileSync(join(root, `.Ideas.md.tmp-${pid}-0`), 'half')
 
   const { vault, swept } = openAt(root, SORT_NAME_ASC, 1)

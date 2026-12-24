@@ -28,12 +28,15 @@ function clock(): { now: number; read: () => number } {
 
 test('a fingerprint matches exactly', () => {
   const s = new SelfWrites()
-  s.recordExisting('/v/a.md', stat(42n, 7n))
-  assert.ok(!s.matches('/v/a.md', stat(42n, 8n)), 'a different length must NOT match')
-  assert.ok(!s.matches('/v/a.md', stat(43n, 7n)), 'a different mtime must NOT match')
-  assert.ok(!s.matches('/v/b.md', stat(42n, 7n)), 'a different path must NOT match')
-  assert.ok(s.matches('/v/a.md', stat(42n, 7n)))
-  assert.ok(!s.matches('/v/a.md', undefined), 'a vanished file is not the one we wrote')
+  const isOurs = (path: string, st: BigIntStats | undefined): boolean => {
+    s.recordExisting('/v/a.md', stat(42n, 7n))
+    return s.matches(path, st)
+  }
+  assert.ok(!isOurs('/v/a.md', stat(42n, 8n)), 'a different length must NOT match')
+  assert.ok(!isOurs('/v/a.md', stat(43n, 7n)), 'a different mtime must NOT match')
+  assert.ok(!isOurs('/v/b.md', stat(42n, 7n)), 'a different path must NOT match')
+  assert.ok(isOurs('/v/a.md', stat(42n, 7n)))
+  assert.ok(!isOurs('/v/a.md', undefined), 'a vanished file is not the one we wrote')
 })
 
 /* One save raises several events with the same fingerprint, so the first match
@@ -75,6 +78,34 @@ test('what the disk has moved on from is forgotten', () => {
   s.recordRemoved('/v/c.md')
   assert.ok(!s.matches('/v/c.md', stat(5n, 1n)), 'restored')
   assert.ok(!s.matches('/v/c.md', undefined), 'and deleted again')
+})
+
+/* A sync client restores a version, or a backup puts one back, with its old time. */
+test('an older version of ours that comes back is news', () => {
+  const s = new SelfWrites()
+  s.recordExisting('/v/a.md', stat(42n, 7n))
+  assert.ok(!s.matches('/v/a.md', stat(50n, 9n)), 'another program’s version')
+  assert.ok(!s.matches('/v/a.md', stat(42n, 7n)), 'ours again, long after it was replaced')
+
+  s.recordExisting('/v/a.md', stat(60n, 7n))
+  s.recordExisting('/v/a.md', stat(61n, 7n))
+  assert.ok(!s.matches('/v/a.md', stat(60n, 7n)), 'the save before the last one')
+  assert.ok(!s.matches('/v/a.md', stat(61n, 7n)), 'which is no longer what is there')
+})
+
+/* A save is recorded before its rename, and the rename can still be refused. */
+test('a save that did not land leaves the one before it ours', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cairn-self-writes-')))
+  try {
+    const s = new SelfWrites()
+    const note = join(root, 'a.md')
+    writeFileSync(note, 'saved\n')
+    s.recordExisting(note, lstatSync(note, { bigint: true }))
+    s.recordExisting(note, stat(42n, 7n))
+    assert.ok(matchesOnDisk(s, note))
+  } finally {
+    rmSync(root, { recursive: true })
+  }
 })
 
 test('one path made and deleted at once is ours in both states', () => {
@@ -130,7 +161,7 @@ test('recording the same fingerprint twice takes one slot', () => {
   assert.equal(s.size, 1)
   s.recordRemoved('/v/a.md')
   s.recordRemoved('/v/a.md')
-  assert.equal(s.size, 2)
+  assert.equal(s.size, 1, 'and what was there before the delete takes none')
 })
 
 /* A late event for our own save (a sync client's attribute change, a chmod) must

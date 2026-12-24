@@ -4,6 +4,7 @@ import fs, {
   accessSync,
   appendFileSync,
   chmodSync,
+  chownSync,
   constants,
   existsSync,
   linkSync,
@@ -45,6 +46,7 @@ import { MAX_BOOK_BYTES, readNote } from '../src/read.ts'
 import { SelfWrites } from '../src/self-writes.ts'
 import { parseTempPid, recoverRenameTmps } from '../src/temp-names.ts'
 import { matchesOnDisk } from './matches-on-disk.ts'
+import { decodeNote } from './decode-note.ts'
 import { patchBuiltin } from './patch-builtin.ts'
 
 const LINUX_ONLY = { skip: process.platform !== 'linux' }
@@ -150,6 +152,41 @@ test('a new note is empty, 0644 at most, and recorded as our own', (t) => {
   assert.ok(matchesOnDisk(sw, abs))
   const folder = createFolder(dir, 'F', sw)
   assert.ok(matchesOnDisk(sw, folder.abs))
+})
+
+/* "Keep mine" puts the other version of the note in it. */
+test('a conflict copy can be read by nobody who may not read the note', (t) => {
+  const dir = tempDir(t)
+  const make = (note: string, mode: number, copy: string): string => {
+    writeFileSync(join(dir, note), 'text')
+    chmodSync(join(dir, note), mode)
+    const { abs, name } = createNote(dir, copy, new SelfWrites())
+    assert.equal(name, `${copy}.md`)
+    return (statSync(abs).mode & 0o777).toString(8)
+  }
+  const old = process.umask(0o022)
+  try {
+    assert.equal(make('Creds.md', 0o600, 'Creds.conflict-1798078268'), '600')
+    assert.equal(make('Creds.md', 0o600, 'Creds.conflict-1798078268-1'), '600')
+    assert.equal(make('Group.md', 0o640, 'Group.conflict-1'), '640')
+    assert.equal(make('Plain.md', 0o664, 'Plain.conflict-1'), '644')
+    assert.equal(make('Locked.md', 0o400, 'Locked.conflict-1'), '600')
+    assert.equal(make('Upper.MD', 0o600, 'Upper.conflict-1'), '600')
+    assert.equal(make('A.conflict-1.md', 0o600, 'A.conflict-1.conflict-2'), '600')
+    /* Not such a copy, or the copy of nothing. */
+    assert.equal(make('Creds.md', 0o600, 'Creds.conflict-x'), '644')
+    assert.equal(make('Creds.md', 0o600, 'Other.conflict-1'), '644')
+  } finally {
+    process.umask(old)
+  }
+
+  const own = statSync(join(dir, 'Group.md')).gid
+  const other = process.getgroups?.().find((gid) => gid !== own)
+  if (other === undefined) return t.diagnostic('this user is in one group only')
+  chownSync(join(dir, 'Group.md'), -1, other)
+  const { abs } = createNote(dir, 'Group.conflict-2', new SelfWrites())
+  assert.equal(statSync(abs).gid, other)
+  assert.equal(statSync(abs).mode & 0o777, 0o640)
 })
 
 test('folders do not get .md', (t) => {
@@ -576,7 +613,17 @@ test('an import from another disk copies the book whole and then deletes the sou
   write(join(dst, 'Holes.epub'), 'already here')
 
   const sw = new SelfWrites()
+  const during = new Set<number>()
+  const { writeSync } = fs
+  const restore = patchBuiltin(t, fs, {
+    writeSync: ((...args: Parameters<typeof writeSync>) => {
+      during.add(fs.fstatSync(args[0]).mode & 0o777)
+      return writeSync(...args)
+    }) as typeof writeSync,
+  })
   const placed = importEpub(source, dst, sw)
+  restore()
+  assert.deepEqual([...during], [0o600], 'others can read a book that is not whole yet')
   assert.equal(placed, join(dst, 'Holes 1.epub'))
   assert.ok(readFileSync(placed).equals(body))
   assert.equal(statSync(placed).mode & 0o7777, 0o640)
@@ -898,7 +945,7 @@ test('no late save brings back a deleted note, or the folder it was in', (t) => 
   for (const [note, victim] of cases) {
     const abs = join(root, note)
     write(abs, 'before\n')
-    const { mtimeMs } = readNote(abs, note)
+    const { mtimeMs } = decodeNote(readNote(abs, note).framed)
     deleteEntry(join(root, victim), victim, true, sw, noTrash)
     for (const baseMtimeMs of [mtimeMs, null]) {
       const args = { rel: note, flags: 0, baseMtimeMs, create: false }

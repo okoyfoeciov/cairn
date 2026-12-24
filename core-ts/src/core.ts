@@ -30,8 +30,10 @@ import {
   renameEntry,
   renameTarget,
   revealInOs,
+  validateNewName,
 } from './entries.ts'
 import { errorText, VaultError } from './error.ts'
+import { HandedOut } from './handed-out.ts'
 import { log } from './log.ts'
 import type { WriteArgs } from './note-frame.ts'
 import {
@@ -40,7 +42,6 @@ import {
   joinAbs,
   joinRel,
   parentRel,
-  validateName,
   validateRelForLookup,
 } from './path.ts'
 import { applyPatch, PrefsStore, touchVault } from './prefs.ts'
@@ -49,6 +50,7 @@ import { walkVault } from './scan.ts'
 import { Search } from './search.ts'
 import { SelfWrites } from './self-writes.ts'
 import { isFolder, lstatOrUndefined, mtimeMs, unixSeconds } from './stat.ts'
+import { dropLeftBehind } from './temp-names.ts'
 import { SORT_NAME_ASC, sortFrom } from './tree.ts'
 import type { TreeNode } from './tree.ts'
 import { openAt, Vault, vaultInfo } from './vault.ts'
@@ -64,12 +66,16 @@ export interface CoreHost {
   /** True from the start of a vault open to its end, so `current_vault` can
    *  answer "loading" while this thread is busy with the walk. */
   setLoading(on: boolean): void
-  /** Answers soon, also for a folder on a dead network disk. */
-  probeDir(path: string): Promise<DirProbe>
+  /** Answers soon, also for a folder on a dead network disk. `again` gives the disk
+   *  more time, for the one vault that the app cannot start without. */
+  probeDir(path: string, again?: boolean): Promise<DirProbe>
   /** False while a thread of this process holds a file on a dead disk: a new
    *  process closes its copy of that first, and whoever starts it waits. */
   mayStartPrograms(): boolean
 }
+
+/** Longer than the watcher takes to be in place again and to tell what it saw. */
+const LOOK_AFTER_MOVE_MS = 400
 
 export class Core {
   readonly #host: CoreHost
@@ -83,6 +89,11 @@ export class Core {
   /** The note in the page's editor, with the time of the text that the page has or
    *  was told about. It stays there while a book or a preview is shown. */
   #inEditor: { rel: string; mtimeMs: number } | undefined
+  readonly #handedOut = new HandedOut()
+  #look: NodeJS.Timeout | undefined
+  /** The time of a change that a look has announced. The watcher may be about to
+   *  tell the same one. */
+  #foundByLook: number | undefined
   #epoch: number
 
   constructor(host: CoreHost, prefsPath: string | null, search = new Search(), epoch = 0) {
@@ -183,7 +194,10 @@ export class Core {
     await this.pruneMissingVaults()
     const path = this.#prefs.snapshot().vault
     if (path === null) return undefined
-    return (await this.#host.probeDir(path)) === 'dir' ? path : undefined
+    let found = await this.#host.probeDir(path)
+    /* It may be a busy computer and not a dead disk. */
+    if (found === 'unknown') found = await this.#host.probeDir(path, true)
+    return found === 'dir' ? path : undefined
   }
 
   /** Only a root that is certainly gone. One that did not answer in time may be
@@ -238,10 +252,11 @@ export class Core {
   readNote(path: string, claimOpen: boolean): Uint8Array {
     const { abs } = this.#resolveFile(path)
     if (!isMd(path)) throw VaultError.invalidPath(path, 'not a note')
-    const { framed, mtimeMs } = readNote(abs, path)
+    const { framed, st } = readNote(abs, path)
+    this.#handedOut.record(abs, st)
     if (claimOpen) {
       this.#openNote = path
-      this.#inEditor = { rel: path, mtimeMs }
+      this.#inEditor = { rel: path, mtimeMs: mtimeMs(st) }
     }
     return framed
   }
@@ -267,7 +282,7 @@ export class Core {
     let abs: string
     if (args.create) {
       const { parentAbs, name } = this.#resolveParent(args.rel)
-      validateName(name)
+      validateNewName(name, name)
       abs = joinAbs(parentAbs, name)
     } else {
       const found = this.#resolve(args.rel)
@@ -277,7 +292,15 @@ export class Core {
     if (!isMd(args.rel)) throw VaultError.invalidPath(args.rel, 'not a note')
 
     const mayStartPrograms = this.#host.mayStartPrograms() && !this.#search.isHeld
-    const receipt = writeNote(abs, args, body, this.#selfWrites, mayStartPrograms)
+    const receipt = writeNote(
+      abs,
+      args,
+      body,
+      this.#selfWrites,
+      mayStartPrograms,
+      this.#handedOut
+    )
+    dropLeftBehind(vault.root)
     vault.invalidateSecret(args.rel)
     if (args.create || this.#inEditor?.rel === args.rel) {
       this.#inEditor = { rel: args.rel, mtimeMs: receipt.mtimeMs }
@@ -342,6 +365,7 @@ export class Core {
   deleteEntry(path: string, permanent: boolean): DeleteResult {
     const { abs } = this.#resolveEntry(path)
     deleteEntry(abs, path, permanent, this.#selfWrites, (p) => this.#host.trash(p))
+    this.#handedOut.clear()
     if (this.#openNote !== null && isAtOrUnder(this.#openNote, path)) this.#openNote = null
     return { epoch: this.#repairAndEmit() }
   }
@@ -375,7 +399,12 @@ export class Core {
   saveUiState(patch: UiPatch): void {
     if (this.#prefs === undefined) return
     this.#prefs.edit((s) => applyPatch(s, this.#vault?.root, patch))
-    if (patch.lastNote !== undefined) this.#openNote = patch.lastNote
+    const { lastNote } = patch
+    /* The page says it a second after the note was opened, and that note may have
+     * another path by now. */
+    const node = lastNote ? this.#vault?.tree.resolve(lastNote) : undefined
+    const isThere = node !== undefined && node.kind !== 'dir'
+    if (lastNote === null || (lastNote !== undefined && isThere)) this.#openNote = lastNote
     this.#prefs.saveDebounced()
   }
 
@@ -393,6 +422,7 @@ export class Core {
   }
 
   async dispose(): Promise<void> {
+    clearTimeout(this.#look)
     this.#stopWatcher()
     await this.#search.dispose()
   }
@@ -442,7 +472,20 @@ export class Core {
       isAtOrUnder(rel, from) ? to + rel.slice(from.length) : rel
     if (this.#openNote !== null) this.#openNote = after(this.#openNote)
     if (this.#inEditor !== undefined) this.#inEditor.rel = after(this.#inEditor.rel)
+    this.#handedOut.clear()
+    this.#lookSoon()
     return { path: to, epoch: this.#repairAndEmit() }
+  }
+
+  /** What another program writes in the moment before a moved folder is watched again
+   *  raises no event. */
+  #lookSoon(): void {
+    const vault = this.#vault
+    clearTimeout(this.#look)
+    this.#look = setTimeout(() => {
+      if (vault === undefined || this.#vault !== vault) return
+      this.#foundByLook = this.#announceMissedChange(vault)
+    }, LOOK_AFTER_MOVE_MS).unref()
   }
 
   /** §3.5: the tree is never patched, always re-read. `undefined` when there is
@@ -486,6 +529,7 @@ export class Core {
     this.#vault = undefined
     this.#openNote = null
     this.#inEditor = undefined
+    this.#handedOut.clear()
     this.#selfWrites = new SelfWrites()
     this.#search.cancelAll()
     this.#stopWatcher()
@@ -535,10 +579,13 @@ export class Core {
     const open = this.#openNote
     const abs = open === null ? undefined : joinAbs(vault.root, open)
     const hit = flush.contentHits.find((h) => h.abs === abs)
-    if (open !== null && hit !== undefined) this.#announce(open, hit.mtimeMs, hit.size)
+    if (open !== null && hit !== undefined && hit.mtimeMs !== this.#foundByLook) {
+      this.#announce(open, hit.mtimeMs, hit.size)
+    }
+    this.#foundByLook = undefined
     const epoch = this.#repair()
     if (epoch !== undefined) this.#host.emit('nc://tree-changed', { epoch })
-    if (flush.fullRescan && hit === undefined) this.#announceMissedChange(vault)
+    if (hit === undefined) this.#announceMissedChange(vault)
   }
 
   #announce(rel: string, mtimeMs: number, size: number): void {
@@ -546,16 +593,19 @@ export class Core {
     this.#host.emit('nc://note-external-change', { path: rel, mtimeMs, size })
   }
 
-  /** After a flood, when the watcher no longer lists each file, and after a time
-   *  without a watcher. Never for an unchanged note: the page would reload it and
-   *  lose its undo history. */
-  #announceMissedChange(vault: Vault): void {
+  /** The watcher does not list the open note after a flood, after a time without a
+   *  watcher, and when the change was still being collected under the path that the
+   *  note had before a rename. Never for an unchanged note: the page would reload it
+   *  and lose its undo history. The time of the change, if there was one. */
+  #announceMissedChange(vault: Vault): number | undefined {
     const note = this.#inEditor
-    if (note === undefined || note.rel !== this.#openNote) return
+    if (note === undefined || note.rel !== this.#openNote) return undefined
     const abs = joinAbs(vault.root, note.rel)
     const st = lstatOrUndefined(abs)
-    if (st === undefined || mtimeMs(st) === note.mtimeMs) return
-    if (!this.#selfWrites.matches(abs, st)) this.#announce(note.rel, mtimeMs(st), Number(st.size))
+    if (st === undefined || mtimeMs(st) === note.mtimeMs) return undefined
+    if (this.#selfWrites.matches(abs, st)) return undefined
+    this.#announce(note.rel, mtimeMs(st), Number(st.size))
+    return mtimeMs(st)
   }
 }
 

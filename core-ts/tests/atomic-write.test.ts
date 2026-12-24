@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import childProcess, { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs, {
   chmodSync,
+  chownSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -19,12 +20,12 @@ import fs, {
 } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { Worker } from 'node:worker_threads'
 
-import { atomicWrite, seams, writeNote } from '../src/atomic-write.ts'
+import { atomicWrite, cpRest, seams, writeNote } from '../src/atomic-write.ts'
 import { VaultError } from '../src/error.ts'
 import type { VaultErrorWire } from '../src/error.ts'
 import {
@@ -47,6 +48,7 @@ const IS_ROOT = process.getuid?.() === 0
 const LINUX_ONLY = { skip: process.platform !== 'linux' }
 
 afterEach(() => {
+  cpRest.until = 0
   seams.beforeRecheck = undefined
   seams.afterRename = undefined
 })
@@ -186,6 +188,33 @@ test('an overwrite keeps the mode and a new note gets 0644', (t) => {
   }
 })
 
+test('the first text of a credentials note is for its owner only', (t) => {
+  const dir = tempDir(t)
+  const secret = bytes('---\ncairn-type: secrets\n---\n- a\n')
+  const save = (name: string, body: Uint8Array, flags = 0): number => {
+    const abs = join(dir, name)
+    const create = !existsSync(abs)
+    writeNote(abs, { ...args(name, null, create), flags }, body, new SelfWrites())
+    return mode(abs)
+  }
+  assert.equal(save('SaveAs.md', secret), 0o600)
+  assert.equal(save('Windows.md', secret, FLAG_CRLF | FLAG_BOM), 0o600)
+
+  /* A new note is empty first. */
+  for (const [before, after] of [[0o644, 0o600], [0o600, 0o600], [0o444, 0o400]] as const) {
+    const name = `Empty${before}.md`
+    writeFileSync(join(dir, name), '')
+    chmodSync(join(dir, name), before)
+    assert.equal(save(name, secret), after)
+    assert.equal(save(name, secret), after, 'the next save')
+  }
+
+  writeFileSync(join(dir, 'Shared.md'), 'text\n')
+  chmodSync(join(dir, 'Shared.md'), 0o644)
+  assert.equal(save('Shared.md', secret), 0o644, 'somebody gave it these rights')
+  assert.equal(save('Plain.md', bytes('cairn-type: secrets\n')), 0o644)
+})
+
 test('a 255-byte note name saves and leaves no temp', (t) => {
   for (const name of [`${'a'.repeat(252)}.md`, `${'日'.repeat(84)}.md`]) {
     assert.equal(Buffer.byteLength(name), 255)
@@ -226,6 +255,47 @@ test('the new text is on the disk before it takes the place of the old one', LIN
   })
   writeNote(abs, args('Misc.md', base), bytes('new\n'), new SelfWrites())
   assert.deepEqual(steps, ['flush new\n, note old\n', `flush ${dir}, note new\n`])
+})
+
+/* Everywhere, also on macOS, where the last step does not exist. */
+test('the text is flushed, and has its rights, before it takes the place of the note', (t) => {
+  const { abs, base } = seed(tempDir(t), 'Misc.md', 'old\n')
+  const steps: string[] = []
+  let temp = -1
+  const real = { ...fs }
+  const step =
+    <A extends unknown[], R>(name: string, run: (...args: A) => R) =>
+    (...stepArgs: A): R => {
+      const fd = stepArgs[0]
+      if (typeof fd !== 'number' || fd === temp) steps.push(name)
+      return run(...stepArgs)
+    }
+  patchBuiltin(t, fs, {
+    openSync: (path, flags, openMode) => {
+      const fd = real.openSync(path, flags, openMode)
+      if (parseTempPid(basename(String(path))) !== undefined) temp = fd
+      return fd
+    },
+    writeSync: step('write', real.writeSync as (...a: unknown[]) => number) as typeof fs.writeSync,
+    fdatasyncSync: step('flush', real.fdatasyncSync),
+    fchmodSync: step('rights', real.fchmodSync),
+    closeSync: step('close', real.closeSync),
+    renameSync: step('rename', real.renameSync),
+  })
+  writeNote(abs, args('Misc.md', base), bytes('new\n'), new SelfWrites())
+  assert.deepEqual(steps, ['write', 'flush', 'rights', 'close', 'rename'])
+})
+
+test('a disk that takes no bytes and gives no error refuses the save', (t) => {
+  const dir = tempDir(t)
+  const { abs, base } = seed(dir, 'Misc.md', 'old\n')
+  patchBuiltin(t, fs, { writeSync: () => 0 })
+  assert.throws(
+    () => writeNote(abs, args('Misc.md', base), bytes('new\n'), new SelfWrites()),
+    /the disk took no more bytes/
+  )
+  assert.equal(text(abs), 'old\n')
+  assert.deepEqual(readdirSync(dir), ['Misc.md'])
 })
 
 test('a save that landed is not called a failure when its folder cannot be flushed', LINUX_ONLY, (t) => {
@@ -381,7 +451,7 @@ test('a note dated before 1970 can still be saved', (t) => {
   const { abs } = seed(tempDir(t), 'Old.md', 'old\n')
   /* A `Date`, because a negative number means "now" to `utimes`. */
   utimesSync(abs, new Date(-1500), new Date(-1500))
-  const base = readNote(abs, 'Old.md').mtimeMs
+  const base = mtimeMs(readNote(abs, 'Old.md').st)
   assert.equal(base, -1500)
   writeNote(abs, args('Old.md', base), bytes('new\n'), new SelfWrites())
   assert.equal(text(abs), 'new\n')
@@ -860,6 +930,30 @@ test('without cp a save lands, and the group gets no right that others lack', LI
   }
 })
 
+test('a save keeps the group of the note, or gives another one no right', (t) => {
+  const { abs } = seed(tempDir(t), 'Shared.md', 'old\n')
+  const own = statSync(abs).gid
+  const other = process.getgroups?.().find((gid) => gid !== own)
+  if (other === undefined) return t.skip('this user is in one group only')
+  const save = (before: number, saveText: string): string => {
+    chmodSync(abs, before)
+    writeNote(abs, args('Shared.md', null), bytes(saveText), new SelfWrites())
+    assert.equal(text(abs), saveText)
+    return `${statSync(abs).gid === own ? 'own' : 'its'} 0${mode(abs).toString(8)}`
+  }
+  chownSync(abs, -1, other)
+  for (const m of [0o640, 0o664, 0o600, 0o2750]) assert.equal(save(m, 'new\n'), `its 0${m.toString(8)}`)
+
+  patchBuiltin(t, fs, {
+    fchownSync: () => {
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM', errno: -1 })
+    },
+  })
+  assert.equal(save(0o640, 'newer\n'), 'own 0600')
+  chownSync(abs, -1, other)
+  assert.equal(save(0o664, 'newest\n'), 'own 0644')
+})
+
 test("an ACL's mask does not become group rights when the ACL is lost", LINUX_ONLY, (t) => {
   const { abs, base } = seed(tempDir(t), 'Private.md', 'old\n')
   chmodSync(abs, 0o600)
@@ -914,9 +1008,43 @@ test('a cp that cannot finish is not started a second time', LINUX_ONLY, (t) => 
     chmodSync(abs, 0o660)
     writeNote(abs, args('Note.md', null), bytes('new\n'), new SelfWrites())
     restore()
+    cpRest.until = 0
     assert.equal(started, 1, command)
     assert.equal(mode(abs), 0o600, command)
   }
+})
+
+test('a cp that hung is left alone for five minutes', LINUX_ONLY, (t) => {
+  const { abs } = seed(tempDir(t), 'Note.md', 'old\n')
+  const real = spawnSync
+  let started = 0
+  let command = '/usr/bin/sleep'
+  patchBuiltin(t, childProcess, {
+    spawnSync: ((_: string, cpArgs: string[], options: object) => {
+      started += 1
+      return command === '/usr/bin/sleep'
+        ? real(command, ['60'], { ...options, timeout: 50 })
+        : real(command, cpArgs, options)
+    }) as typeof spawnSync,
+  })
+  const save = (body: string): string => {
+    chmodSync(abs, 0o640)
+    writeNote(abs, args('Note.md', null), bytes(body), new SelfWrites())
+    assert.equal(text(abs), body)
+    return `${started} 0${mode(abs).toString(8)}`
+  }
+  assert.equal(save('1'), '1 0600')
+  assert.equal(save('2'), '1 0600', 'every save waited for it')
+  command = '/usr/bin/cp'
+  t.mock.method(performance, 'now', () => cpRest.until - 1)
+  assert.equal(save('3'), '1 0600')
+  t.mock.method(performance, 'now', () => cpRest.until)
+  assert.equal(save('4'), '2 0640')
+
+  /* One that says no is asked at every save, and answers at once. */
+  command = '/bin/false'
+  assert.equal(save('5'), '4 0600')
+  assert.equal(save('6'), '6 0600')
 })
 
 test('a broken cp is told once, in one line', LINUX_ONLY, (t) => {

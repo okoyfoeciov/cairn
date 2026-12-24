@@ -26,7 +26,7 @@ import {
 import type { FSWatcher } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { after, test } from 'node:test'
+import { after } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -42,6 +42,7 @@ import { parseTempPid } from '../src/temp-names.ts'
 import { seams } from '../src/watcher.ts'
 import { decodeNote } from './decode-note.ts'
 import type { PageNote } from './decode-note.ts'
+import { test } from './watching-test.ts'
 
 /* Before the core's thread starts, because it gets a copy of the environment:
  * nothing here may land in the real trash. */
@@ -937,10 +938,10 @@ test(
 
     /* What a full event queue leaves behind for a folder it never heard of. */
     made.get(join(root, 'sub'))?.close()
+    writeFileSync(join(root, 'sub/Unheard.md'), 'x')
     writeFileSync(join(root, 'sub/Open.md'), 'two, unheard\n')
-    writeFileSync(join(root, 'Heard.md'), 'x')
-    await page.first(TREE_CHANGED)
-    assert.deepEqual(page.all(EXTERNAL_CHANGE), [], 'premise: nobody watches sub')
+    await sleep(400)
+    assert.deepEqual(page.events, [], 'premise: nobody watches sub')
 
     assert.equal(core.rescanAll().watching, true)
     page.clear()

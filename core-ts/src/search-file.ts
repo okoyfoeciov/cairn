@@ -4,14 +4,15 @@
  * it: a note over 8 MB, a credentials note, and a note with a line of 64 KiB or
  * more (unless enough lines before that one matched already). */
 
-import { closeSync, readSync } from 'node:fs'
+import { readSync } from 'node:fs'
 
 import type { Snippet } from '../../src/ipc-types.ts'
+import { closeQuietly } from './error.ts'
 import { MAX_NOTE_BYTES } from './note-frame.ts'
 import type { ForQuery } from './query.ts'
 import { openRegular } from './read.ts'
 import type { Line, Matcher } from './regex-match.ts'
-import { isSecretHead } from './secret-head.ts'
+import { fromUtf16, isSecretHead } from './secret-head.ts'
 
 /** A larger note can be found by its name only. */
 export const MAX_SCAN_BYTES = MAX_NOTE_BYTES
@@ -67,7 +68,7 @@ function loadNote(abs: string): LoadedNote {
   } catch {
     return 'unreadable'
   } finally {
-    closeSync(file.fd)
+    closeQuietly(file.fd)
   }
 }
 
@@ -90,13 +91,8 @@ function readAll(fd: number, size: number): Buffer | undefined {
 }
 
 function searchable(raw: Buffer): NoteBytes {
-  let bytes = raw
-  if (raw.length >= 2) {
-    const mark = raw.readUInt16BE(0)
-    if (mark === 0xfffe) bytes = Buffer.from(new TextDecoder('utf-16le').decode(raw))
-    else if (mark === 0xfeff) bytes = Buffer.from(new TextDecoder('utf-16be').decode(raw))
-    else if (mark === 0xefbb && raw[2] === 0xbf) bytes = raw.subarray(3)
-  }
+  const hasMark = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf
+  const bytes = fromUtf16(raw) ?? (hasMark ? raw.subarray(3) : raw)
   const { end, tooLong } = searchedLength(bytes, bytes === raw)
   return { bytes: bytes.subarray(0, end), tooLong }
 }

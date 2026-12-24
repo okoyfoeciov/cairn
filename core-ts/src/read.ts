@@ -5,10 +5,10 @@
  * transferred to another thread, which would take a shared buffer with it. */
 
 import { isUtf8 } from 'node:buffer'
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
+import { constants, fstatSync, openSync, readSync } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 
-import { about, errnoName, VaultError } from './error.ts'
+import { about, closeQuietly, errnoName, VaultError } from './error.ts'
 import { MAX_NOTE_BYTES, encodeNote, normalise } from './note-frame.ts'
 import { isEpub, isMd } from './path.ts'
 import { mtimeMs } from './stat.ts'
@@ -47,7 +47,7 @@ export function openRegular(abs: string | Buffer): { fd: number; st: BigIntStats
     if (!st.isFile()) throw noEntry(abs)
     return { fd, st }
   } catch (e) {
-    closeSync(fd)
+    closeQuietly(fd)
     throw e
   }
 }
@@ -73,19 +73,18 @@ export function withRegular<R>(
   try {
     return use(fd, st)
   } finally {
-    closeSync(fd)
+    closeQuietly(fd)
   }
 }
 
 /** A note as the page gets it, in the frame of CONTRACT §2. */
-export function readNote(abs: string, rel: string): { framed: Uint8Array; mtimeMs: number } {
+export function readNote(abs: string, rel: string): { framed: Uint8Array; st: BigIntStats } {
   return withRegular(abs, rel, (fd, st) => {
     const { text, flags } = normalise(readWhole(fd, st, rel, MAX_NOTE_BYTES))
     /* Refused, never decoded with replacement characters: the next autosave
      * would write those over the original bytes. */
     if (!isUtf8(text)) throw VaultError.notUtf8(rel)
-    const mtime = mtimeMs(st)
-    return { framed: encodeNote(mtime, flags, text), mtimeMs: mtime }
+    return { framed: encodeNote(mtimeMs(st), flags, text), st }
   })
 }
 

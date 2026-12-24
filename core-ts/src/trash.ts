@@ -7,6 +7,7 @@
 
 import {
   closeSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -17,13 +18,13 @@ import {
   renameSync,
   symlinkSync,
   unlinkSync,
-  writeFileSync,
 } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
-import { copyWhole, isUnchanged, syncFolder } from './copy-file.ts'
+import { copyWhole, isUnchanged, syncFolder, writeAll } from './copy-file.ts'
 import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
+import { makeFolders } from './make-folder.ts'
 import { withRegular } from './read.ts'
 import { joinBytes, removeTree } from './remove-tree.ts'
 import { isFolder, lstatIfAny } from './stat.ts'
@@ -130,13 +131,13 @@ function moveInto(trash: string, item: string): void {
   const files = join(trash, 'files')
   const infos = join(trash, 'info')
   for (const dir of [files, infos]) {
-    orIo(dir, () => mkdirSync(dir, { recursive: true, mode: PRIVATE }))
+    orIo(dir, () => makeFolders(dir, PRIVATE))
   }
   const { inTrash, record } = claimName(files, infos, basename(item))
   try {
     /* Before the move, so there is never an item in the trash that nobody can
      * put back. */
-    orIo(record, () => writeFileSync(record, recordOf(item), { flush: true }))
+    orIo(record, () => writeRecord(record, recordOf(item)))
     if (renamed(item, inTrash)) return
     copyToTrash(item, inTrash)
   } catch (e) {
@@ -166,6 +167,16 @@ function claimName(files: string, infos: string, name: string): { inTrash: strin
     } catch (e) {
       if (errnoName(e) !== 'EEXIST') throw VaultError.io(record, e)
     }
+  }
+}
+
+function writeRecord(record: string, text: string): void {
+  const fd = openSync(record, 'w')
+  try {
+    writeAll(fd, Buffer.from(text))
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
   }
 }
 

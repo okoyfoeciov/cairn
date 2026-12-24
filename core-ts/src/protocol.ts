@@ -3,6 +3,7 @@
 
 import type { DirProbe } from './disk-probe.ts'
 import type { VaultErrorWire } from './error.ts'
+import type { ThreadSource } from './thread-source.ts'
 
 export interface Call {
   id: number
@@ -35,6 +36,8 @@ export interface TrashRequest {
 export interface ProbeRequest {
   probe: string
   request: number
+  /** It gave no answer before, and may take longer now. */
+  again: boolean
 }
 
 export type FromCore = Reply | CoreEvent | TrashRequest | ProbeRequest
@@ -59,6 +62,10 @@ export interface CoreInit {
   /** Int32Array indices below. */
   shared: SharedArrayBuffer
   trashPort: import('node:worker_threads').MessagePort
+  /** What its search threads run. */
+  searchThread: ThreadSource
+  /** How long one delete may wait for the system trash. */
+  trashLimitMs: number
 }
 
 /** 1 while a vault open is in progress. */
@@ -72,9 +79,3 @@ export const NO_PROGRAMS = 3
 /** What Linux calls the core's thread; 0 on macOS. */
 export const OS_THREAD = 4
 export const SHARED_BYTES = 20
-
-/** The file of a sibling thread: TypeScript source under `node`, a bundle in the
- *  app. */
-export function siblingUrl(name: string, from: string): URL {
-  return new URL(`./${name}${from.endsWith('.ts') ? '.ts' : '.mjs'}`, from)
-}

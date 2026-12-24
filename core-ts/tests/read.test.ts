@@ -82,7 +82,7 @@ test('a note is read as text, time and flags, in a buffer of its own', (t) => {
     const got = readNote(abs, 'n.md')
     const what = JSON.stringify(raw)
     assertOwned(got.framed, what)
-    assert.equal(got.mtimeMs, mtime, what)
+    assert.equal(mtimeMs(got.st), mtime, what)
     assert.deepEqual(decodeNote(got.framed), { text, mtimeMs: mtime, flags }, what)
   }
 })

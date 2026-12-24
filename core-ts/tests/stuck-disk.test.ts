@@ -22,7 +22,7 @@ import { stat } from 'node:fs/promises'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { after, describe } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Worker, WorkerOptions } from 'node:worker_threads'
 
@@ -31,6 +31,7 @@ import { DISK_ANSWER_MS } from '../src/client.ts'
 import type { StartOptions } from '../src/client.ts'
 import { diskAnswers, probeDir } from '../src/disk-probe.ts'
 import { SELF_WRITE_TTL_MS } from '../src/self-writes.ts'
+import { test } from './watching-test.ts'
 
 type Client = typeof import('../src/client.ts')
 type DiskProbe = typeof import('../src/disk-probe.ts')
@@ -209,15 +210,19 @@ const unaskable = new Set<string>()
 /** What this process started. It stands in for the main one of the app. */
 const shells: ChildProcess[] = []
 const realSpawn = childProcess.spawn as (...args: unknown[]) => ChildProcess
+/** What a busy computer does before the shell runs. */
+let beforeShell = ''
 childProcess.spawn = ((...args: unknown[]) => {
-  const shell = realSpawn(...args)
   assert.equal(args[0], '/bin/sh', 'the disk was not asked through the shell')
+  const [program, options] = args
+  const shell = realSpawn(program, ['-c', `${beforeShell} exec /bin/sh`], options)
   shells.push(shell)
   const { stdin } = shell
   assert.ok(stdin)
   const write = stdin.write.bind(stdin) as (line: string) => boolean
   stdin.write = ((line: string) => {
     const question = /(\/bin\/df|test -d) '(.*)'/s
+    if (line.startsWith('echo ')) return write(line)
     const path = question.exec(line)?.[2] ?? assert.fail(line)
     asked.push(path)
     if (unaskable.has(path)) return write(line.replace(question, '/no/such/program'))
@@ -523,7 +528,8 @@ describe('a dead disk', { concurrency: true, timeout: 30_000 }, () => {
   test('long work on a disk that answers is left alone', async () => {
     const nas = newDisk('nas')
     const local = newDisk('local')
-    const app = await App.start()
+    /* Also when it is one wait, as the flush of a big note is. */
+    const app = await App.start({}, { oneWaitMs: 1 })
     await app.client.openVault(nas.vault)
     app.log.length = 0
     nas.die('thread')
@@ -749,6 +755,25 @@ test('without the shell a folder is still found, and no disk is called dead', as
   assert.equal(await diskAnswers(vault, 300), true)
   dead.revive()
   assert.equal(shells.at(-1), shell, 'another one may no longer be started')
+})
+
+test('a disk is not blamed for a shell that starts slowly', async (t) => {
+  const { vault } = newDisk('local')
+  t.after(() => {
+    beforeShell = ''
+  })
+  const answer = async (before: string): Promise<[string, number]> => {
+    beforeShell = before
+    const from = performance.now()
+    const probe = (await import(`../src/disk-probe.ts?${++copies}.ts`)) as DiskProbe
+    return [await probe.probeDir(vault, 300), performance.now() - from]
+  }
+  assert.equal((await answer('sleep 0.7;'))[0], 'dir')
+
+  const [found, ms] = await answer('exec sleep 60;')
+  shells.at(-1)?.kill('SIGKILL')
+  assert.equal(found, 'unknown')
+  assert.ok(ms > 1_900 && ms < 4_000, `the start waits for this: ${ms} ms`)
 })
 
 test('any path can be asked about', async () => {

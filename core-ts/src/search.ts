@@ -10,7 +10,6 @@ import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promi
 import type { FileGroup, SearchMsg, Snippet } from '../../src/ipc-types.ts'
 import { errorText } from './error.ts'
 import { asciiLower, baseName, displayName } from './path.ts'
-import { siblingUrl } from './protocol.ts'
 import { compileQuery, needleLength, parseQuery, smartCaseEngaged, trimQuery } from './query.ts'
 import {
   COUNTS_BYTES,
@@ -24,6 +23,8 @@ import {
 } from './search-job.ts'
 import type { NoteHit, ScanRequest } from './search-job.ts'
 import { SearchThread } from './search-thread.ts'
+import { threadSource } from './thread-source.ts'
+import type { ThreadSource } from './thread-source.ts'
 import type { VaultSnapshot } from './tree.ts'
 
 export const SEARCH_THREADS = 4
@@ -214,10 +215,10 @@ export class Search {
   #warming: NodeJS.Timeout | undefined
 
   constructor({
-    workerUrl = siblingUrl('search-worker', import.meta.url),
+    source = threadSource('search-worker', import.meta.url),
     idleMs = IDLE_MS,
-  }: { workerUrl?: URL; idleMs?: number } = {}) {
-    const newThread = (): SearchThread => new SearchThread(workerUrl, idleMs)
+  }: { source?: ThreadSource; idleMs?: number } = {}) {
+    const newThread = (): SearchThread => new SearchThread(source, idleMs)
     this.#threads = Array.from({ length: SEARCH_THREADS }, newThread)
     this.#expander = newThread()
   }
