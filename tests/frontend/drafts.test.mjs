@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { fakeTime } from './_clock.mjs'
-import { askAfterCrashLoop, createCrashLoop, createDraftStore } from '../../electron-shell/drafts.mjs'
+import { askAfterCrashLoop, createCrashLoop, createDraftStore, createUnsaved } from '../../electron-shell/drafts.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const draft = (over = {}) => ({
@@ -112,6 +112,43 @@ test('a reload waits for a save under way, but not for ever', async (t) => {
   await waiting
   await w.land(200)
   await s.settled(2000) // nothing under way: no timer has to fire
+})
+
+/* ── what a close waits for besides the copies (§1.6) ───────────────────── */
+
+test('a close waits for text that the page has only announced', () => {
+  const u = createUnsaved()
+  assert.equal(u.any(), false)
+  u.put({ kind: 'note', unsaved: true })
+  u.put({ kind: 'memoir', unsaved: true })
+  u.put({ kind: 'note', unsaved: false })
+  assert.equal(u.any(), true, 'the journal is not saved yet')
+  u.put({ kind: 'memoir', unsaved: false })
+  assert.equal(u.any(), false)
+  for (const odd of [null, undefined, {}, { kind: 'epub', unsaved: true }, { kind: 'note', unsaved: 'yes' }]) u.put(odd)
+  assert.equal(u.any(), false)
+  u.put({ kind: 'note', unsaved: true })
+  u.pageGone()
+  assert.equal(u.any(), false, 'the page that announced it is dead')
+})
+
+test('a key counts until the page says something, if it is one that types', () => {
+  let at = 0
+  const u = createUnsaved(() => at)
+  const waitsAfter = (key, more = {}) => {
+    at++; u.heard()
+    at++; u.key({ type: 'keyDown', key, control: false, meta: false, alt: false, ...more })
+    return u.any()
+  }
+  for (const key of ['a', 'Q', 'é', ' ', 'Enter', 'Tab', 'Backspace', 'Delete', 'Process']) assert.equal(waitsAfter(key), true, key)
+  assert.deepEqual([waitsAfter('v', { control: true }), waitsAfter('V', { meta: true }), waitsAfter('x', { control: true })], [true, true, true])
+  // The keys that close the app, or only move about in it: they must not make a close slow.
+  assert.deepEqual([waitsAfter('q', { control: true }), waitsAfter('w', { meta: true }), waitsAfter('F4', { alt: true })], [false, false, false])
+  for (const key of ['Alt', 'Control', 'Shift', 'Escape', 'ArrowDown', 'PageUp', 'F2']) assert.equal(waitsAfter(key), false, key)
+  assert.equal(waitsAfter('a', { type: 'keyUp' }), false)
+  waitsAfter('a')
+  at++; u.heard()
+  assert.equal(u.any(), false)
 })
 
 /* ── the crash loop ────────────────────────────────────────────────────── */

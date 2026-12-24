@@ -118,6 +118,39 @@ export function createDraftStore() {
   }
 }
 
+/** Keys that change the text, as far as the main process can tell. */
+const TEXT_KEYS = new Set(['Enter', 'Tab', 'Backspace', 'Delete', 'Process'])
+
+/** What a close waits for besides the copies above.  The copy of a large note can come
+ *  seconds after its first letter, and a page that is busy has not looked at the last
+ *  keys at all: then nobody but this process knows that there is something to save. */
+export function createUnsaved(now = () => performance.now()) {
+  const kinds = new Set()
+  let keyAt = 0
+  let heardAt = 0
+  return {
+    /** A key on its way to the page (Electron's `before-input-event`). */
+    key({ type, key, control, meta, alt }) {
+      if (type !== 'keyDown') return
+      const types = control || meta ? /^[vx]$/i.test(key) : TEXT_KEYS.has(key) || (key.length === 1 && !alt)
+      if (types) keyAt = now()
+    },
+    /** The page said something, so it is not standing still any more. */
+    heard() { heardAt = now() },
+    put(payload) {
+      if (!KINDS.has(payload?.kind)) return
+      if (payload.unsaved === true) kinds.add(payload.kind)
+      else kinds.delete(payload.kind)
+    },
+    /** The page is gone, and what it held comes back as a draft or not at all. */
+    pageGone() {
+      kinds.clear()
+      keyAt = 0
+    },
+    any: () => kinds.size > 0 || keyAt > heardAt,
+  }
+}
+
 /** True once `limit` crashes fall inside `windowMs`: reloading is not helping. */
 export function createCrashLoop({ limit = 3, windowMs = 60_000 } = {}) {
   let times = []

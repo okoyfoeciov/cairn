@@ -55,7 +55,8 @@ async function until(what, fn, ms = 8000) {
 }
 
 const start = (o = {}) => launch({ files: { [NOTE]: DISK }, note: NOTE, ...o })
-const type = (app, text) => app.evaluate(`(V().dispatch({ changes: { from: V().state.doc.length, insert: ${JSON.stringify(text)} }, userEvent: 'input.type' }), 1)`)
+const typing = (text) => `V().dispatch({ changes: { from: V().state.doc.length, insert: ${JSON.stringify(text)} }, userEvent: 'input.type' })`
+const type = (app, text) => app.evaluate(`(${typing(text)}, 1)`)
 const disk = (app) => readFileSync(join(app.vault, NOTE), 'utf8')
 const click = (app, selector) => app.evaluate(`(document.querySelector(${JSON.stringify(selector)}).click(), 1)`)
 const asked = (app) => app.evaluate(`!!document.querySelector('.nc-modal [data-id="keep"]')`)
@@ -83,7 +84,8 @@ async function conflict(app) {
 }
 
 /** The page does nothing else for `ms`: no key, no answer to a close. */
-const hang = (app, ms) => app.evaluate(`(setTimeout(() => { const end = performance.now() + ${ms}; while (performance.now() < end); }, 0), 1)`)
+const busy = (ms) => `const end = performance.now() + ${ms}; while (performance.now() < end)`
+const hang = (app, ms) => app.evaluate(`(setTimeout(() => { ${busy(ms)}; }, 0), 1)`)
 
 describe('a close that the page does not answer', { concurrency: 2 }, () => {
   test('a page that is only slow gets the time to save what is typed', { skip: SKIP }, async () => {
@@ -97,6 +99,34 @@ describe('a close that the page does not answer', { concurrency: 2 }, () => {
       process.kill(app.pid, 'SIGTERM')
       assert.equal(await ending(app, 12_000), 0)
       assert.equal(disk(app), DISK + 'last words\n')
+    } finally { await app.close() }
+  })
+
+  // The copy of a large note comes seconds late on a slow computer; here none comes at all.
+  test('nor are words lost of which the app has no copy yet', { skip: SKIP }, async () => {
+    const app = await start()
+    try {
+      app.evaluate(`(() => { ${typing('last words\n')}; ${busy(4000)}; return 1 })()`).catch(() => {})
+      await sleep(400)
+      process.kill(app.pid, 'SIGTERM')
+      assert.equal(await ending(app, 12_000), 0)
+      assert.equal(disk(app), DISK + 'last words\n')
+    } finally { await app.close() }
+  })
+
+  test('nor keys that a busy page has not looked at yet', { skip: SKIP }, async () => {
+    const app = await start()
+    try {
+      await hang(app, 4000)
+      await sleep(200)
+      for (const c of 'KEYS') {
+        const key = { key: c, code: 'Key' + c, windowsVirtualKeyCode: c.charCodeAt(0), nativeVirtualKeyCode: c.charCodeAt(0) }
+        for (const type of ['rawKeyDown', 'char', 'keyUp']) app.send('Input.dispatchKeyEvent', { type, ...key, ...(type === 'char' ? { text: c } : {}) }).catch(() => {})
+      }
+      await sleep(200)
+      process.kill(app.pid, 'SIGTERM')
+      assert.equal(await ending(app, 12_000), 0)
+      assert.match(disk(app), /KEYS/)
     } finally { await app.close() }
   })
 

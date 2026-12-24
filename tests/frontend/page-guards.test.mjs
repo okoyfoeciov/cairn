@@ -65,6 +65,19 @@ test('the crash text names its vault, also one that is lost, and null stays null
   assert.deepEqual(sent(got.hooks, body), [['note', { ...body, root: '/tmp/A' }]])
 })
 
+test('the main process hears at once that there is unsaved text, and that it is saved', async () => {
+  let memoirHost
+  const { calls, got, apply } = await bootMain({
+    './memoir:mountMemoir': (a) => { memoirHost = a.find((x) => typeof x?.onDirtyChanged === 'function'); return page({}) },
+  })
+  await apply()
+  calls.clear()
+  got.hooks.onDirtyChanged(true)
+  memoirHost.onDirtyChanged(true)
+  got.hooks.onDirtyChanged(false)
+  assert.deepEqual(calls.argsOf('emitUnsaved'), [['note', true], ['memoir', true], ['note', false]])
+})
+
 test('a held journal text goes to the journal, and does not keep the last note from opening', async () => {
   const back = []
   const { calls, apply } = await bootMain({

@@ -80,6 +80,7 @@ import {
   emitFrontendReady,
   crashDrafts,
   emitDraft,
+  emitUnsaved,
   emitReloadReady,
   onFlushAndClose,
   onFlushForReload,
@@ -360,6 +361,12 @@ let stuckDrafts: HeldDraft[] = []
 
 const sendDraft = (kind: DraftKind) => (d: DraftBody | null): void =>
   emitDraft(kind, d === null ? null : { ...d, root: lostRoot() ?? vaultRoot() })
+
+/** The dot on the tab, and §1.6: the main process must know what a close waits for. */
+const dirtyChanged = (kind: DraftKind) => (dirty: boolean): void => {
+  tabs.setDirty(dirty)
+  emitUnsaved(kind, dirty)
+}
 
 /** Put back the text of a crashed page, for the vault at `root`.  `note` says the
  *  note is in the editor, so the caller must not open another over it.  Text that
@@ -735,7 +742,7 @@ function boot(): void {
       nameNoteTab(path)
       if (!noteTab.memoir()?.visible()) tabs.setActive('note')
     },
-    onDirtyChanged: (dirty) => tabs.setDirty(dirty),
+    onDirtyChanged: dirtyChanged('note'),
     // F66: the conflict/detached states draw the note bar (their Keep mine /
     // Reload / Save as… buttons are wired in `wireChrome` below); every other
     // state removes it. `vault-lost` keeps its sidebar bar.
@@ -762,7 +769,7 @@ function boot(): void {
     const memoir = mountMemoir(pane, {
       path: MEMOIR_PATH,
       transport: { readNote, writeNote, createNote },
-      onDirtyChanged: (dirty) => tabs.setDirty(dirty),
+      onDirtyChanged: dirtyChanged('memoir'),
       onDraft: sendDraft('memoir'),
       onSaveState: (state, err) => {
         saves.journal = state

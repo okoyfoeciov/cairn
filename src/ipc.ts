@@ -573,6 +573,12 @@ export function emitDraft(kind: DraftKind, draft: Draft | null): void {
   bridge().emit('draft', { kind, draft })
 }
 
+/** §1.6.  Whether there is unsaved text of this kind.  At once, because the copy above of
+ *  a large note can come seconds later, and a close must know what to wait for. */
+export function emitUnsaved(kind: DraftKind, unsaved: boolean): void {
+  bridge().emit('unsaved', { kind, unsaved })
+}
+
 /** §0.5 E7.  A three-string union, and the shell IGNORES anything else rather
  *  than defaulting: guessing `close` on drift is unthinkable. */
 export function emitWindowControl(action: 'minimize' | 'toggle-maximize' | 'close'): void {

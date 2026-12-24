@@ -29,7 +29,7 @@ import {
   aiOrigins, aiPatterns, appHandler, clipFetcher, clipHandler, clipOrigin, createVaultGate, egressAllowed, egressHostRules,
   egressProxy, refuseFile, withClips, withCors, withFeaturesOff,
 } from './confine.mjs'
-import { askAfterCrashLoop, createCrashLoop, createDraftStore } from './drafts.mjs'
+import { askAfterCrashLoop, createCrashLoop, createDraftStore, createUnsaved } from './drafts.mjs'
 import { pageArguments, savedSizes, windowSize } from './window-args.mjs'
 
 // Whoever read these messages may have ended.  A line without a reader is lost;
@@ -281,6 +281,7 @@ ipcMain.handle('cairn:invoke', createInvoke(COMMANDS))
 /* §0.64 E117: unsaved text, held in memory here because this process outlives a
    crashed page. Never logged and never written to disk. */
 const drafts = createDraftStore()
+const unsaved = createUnsaved()
 const crashLoop = createCrashLoop()
 ipcMain.on('cairn:drafts', (e) => { e.returnValue = drafts.all() })
 const writeNoteNative = COMMANDS.write_note
@@ -339,6 +340,11 @@ function emitWindowState(force = false) {
 }
 
 ipcMain.on('cairn:emit', (_e, event, payload) => {
+  unsaved.heard()
+  if (event === 'unsaved') {
+    unsaved.put(payload)
+    return
+  }
   // Before the CAIRN_DIAG line below, which would print the note's text.
   if (event === 'draft') {
     drafts.put(payload)
@@ -410,7 +416,7 @@ core.start(
   {
     trashItem: (abs) => shell.trashItem(abs),
     // Whether a page that is slow to answer a close still has text to save.
-    held: () => !pageGone && !drafts.empty(),
+    held: () => !pageGone && (!drafts.empty() || unsaved.any()),
   }
 )
 
@@ -622,6 +628,7 @@ app.whenReady().then(async () => {
   // F27, the second guard: the menu has no reload item, and if one ever comes back
   // the key still does nothing.  A reload skips §1.6's flush.
   win.webContents.on('before-input-event', (e, input) => {
+    unsaved.key(input)
     if ((input.control || input.meta) && (input.key === 'r' || input.key === 'R')) e.preventDefault()
   })
 
@@ -631,6 +638,7 @@ app.whenReady().then(async () => {
     const reason = details ? details.reason : 'unknown'
     console.error('cairn: render-process-gone reason=' + reason)
     pageGone = true
+    unsaved.pageGone()
     if (reason === 'clean-exit' || !win || win.isDestroyed()) return
     pageDown = true
     const reload = () => { if (win && !win.isDestroyed()) win.webContents.reload() }
