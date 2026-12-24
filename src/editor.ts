@@ -2094,16 +2094,24 @@ export async function reloadFromDisk(): Promise<void> {
   const note = open
   if (!note || !ipc || !view) return
   const { path } = note
+  const gen = docGen
+  const saved = saves.get(cursorKey(path))
   const read = await ipc.readNote(path)
-  if (open !== note || note.path !== path) return
-  // A note whose new text cannot render keeps its old base, so the conflict bar
-  // (not a silent overwrite) is what surfaces.
-  try {
-    showRead(note, read)
-  } catch (e) {
-    throw fail('io', 'could not reload ' + path + ': ' + String(e))
-  }
-  setNoteState('live', null)
+  // On the chain: Save as or Keep mine may have been clicked during a slow read, and
+  // they count what is on the screen as saved.
+  await enqueue(async () => {
+    if (open !== note || note.path !== path || saves.get(cursorKey(path)) !== saved) return
+    // Words typed since the click are not the ones that the button drops.
+    if (docGen !== gen) return
+    // A note whose new text cannot render keeps its old base, so the conflict bar
+    // (not a silent overwrite) is what surfaces.
+    try {
+      showRead(note, read)
+    } catch (e) {
+      throw fail('io', 'could not reload ' + path + ': ' + String(e))
+    }
+    setNoteState('live', null)
+  })
 }
 
 /**

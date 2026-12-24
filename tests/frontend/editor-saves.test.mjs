@@ -202,6 +202,44 @@ test('a reload that ends after another note was opened does not touch that note'
   }
 })
 
+test('Save as or Keep mine, clicked while Reload still reads: the words stay on the screen and in the file', async () => {
+  for (const [click, path] of [[() => ED.saveAs('mine.md'), 'mine.md'], [() => ED.keepMine(), 'a.md']]) {
+    const ipc = makeDisk({ 'a.md': 'alpha\n' })
+    await open(ipc)
+    type('mine')
+    ipc.touch('a.md', 'theirs\n')
+    await assert.rejects(ED.flushNow('idle'), { kind: 'conflict' })
+    const readNote = hold(ipc, 'readNote')
+    const reloading = ED.reloadFromDisk()
+    const write = hold(ipc, 'writeNote')
+    const saving = click()
+    readNote()
+    await settle()
+    write()
+    await Promise.all([reloading, saving])
+    assert.deepEqual([shown(), ED.currentPath(), ED.isDirty()], ['alpha\nmine', path, false])
+    type('more ')
+    await ED.flushNow('idle')
+    assert.equal(ipc.disk.get(path).text, 'alpha\nminemore ')
+  }
+})
+
+test('Reload from disk drops the words that were there at the click, and none that came after it', async () => {
+  const ipc = makeDisk({ 'a.md': 'alpha\n' })
+  await open(ipc)
+  type('mine')
+  ipc.touch('a.md', 'theirs\n')
+  await assert.rejects(ED.flushNow('idle'), { kind: 'conflict' })
+  const go = hold(ipc, 'readNote')
+  const reloading = ED.reloadFromDisk()
+  type(' later')
+  go()
+  await reloading
+  assert.deepEqual([shown(), ED.currentNoteState()], ['alpha\nmine later', 'conflict'])
+  await ED.reloadFromDisk()
+  assert.deepEqual([shown(), ED.currentNoteState(), ED.isDirty()], ['theirs\n', 'live', false])
+})
+
 /** `ipc.refuse = err` refuses every write, `null` stops that. */
 function refusable(ipc) {
   const { writeNote } = ipc
