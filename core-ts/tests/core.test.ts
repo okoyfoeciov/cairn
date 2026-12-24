@@ -1160,6 +1160,32 @@ test('what is written before the moved folder is watched again is found by a loo
   assert.deepEqual(rig.told(EXTERNAL), [])
 })
 
+/* The rename notes the time and size of the note as its own work, and the outside
+ * change is in them already. */
+test('what another program wrote just before Cairn renames or moves the note itself is announced', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  rig.core.readNote('Projects/Plan.md', true)
+  put(root, 'Projects/Plan.md', 'outside\n', OLD + 5)
+  rig.core.renameEntry('Projects/Plan.md', 'Goal')
+  rig.watcher.tell(flush())
+  await rig.until('the page is told', () => rig.told(EXTERNAL).length > 0)
+  put(root, 'Projects/Goal.md', 'outside again\n', OLD + 6)
+  rig.core.moveEntry('Projects/Goal.md', '')
+  await rig.until('the page is told again', () => rig.told(EXTERNAL).length > 1)
+  assert.deepEqual(rig.told(EXTERNAL), [
+    { path: 'Projects/Goal.md', mtimeMs: (OLD + 5) * 1000, size: 8 },
+    { path: 'Goal.md', mtimeMs: (OLD + 6) * 1000, size: 14 },
+  ])
+
+  /* Our own work is no news, neither the move nor a save after it. */
+  rig.events.length = 0
+  rig.core.renameEntry('Goal.md', 'Plan')
+  rig.save('Plan.md', 'ours\n')
+  await sleep(600)
+  assert.deepEqual(rig.told(EXTERNAL), [])
+})
+
 /* The page answers the event by reading the note, which refuses anything else. */
 test('after a flood an open picture or book is not announced', (t) => {
   const rig = new Rig(t)

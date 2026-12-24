@@ -489,7 +489,7 @@ export class Core {
     clearTimeout(this.#look)
     this.#look = setTimeout(() => {
       if (vault === undefined || this.#vault !== vault) return
-      this.#foundByLook = this.#announceMissedChange(vault)
+      this.#foundByLook = this.#announceMissedChange(vault, true)
     }, LOOK_AFTER_MOVE_MS).unref()
   }
 
@@ -601,14 +601,17 @@ export class Core {
   /** The watcher does not list the open note after a flood, after a time without a
    *  watcher, and when the change was still being collected under the path that the
    *  note had before a rename. Never for an unchanged note: the page would reload it
-   *  and lose its undo history. The time of the change, if there was one. */
-  #announceMissedChange(vault: Vault): number | undefined {
+   *  and lose its undo history. The time of the change, if there was one.
+   *
+   *  `moved`: the move noted the note as it was then as our own work, and with it what
+   *  another program had just written. Our own saves are in `#inEditor` anyway. */
+  #announceMissedChange(vault: Vault, moved = false): number | undefined {
     const note = this.#inEditor
     if (note === undefined || note.rel !== this.#openNote) return undefined
     const abs = joinAbs(vault.root, note.rel)
     const st = lstatOrUndefined(abs)
     if (st === undefined || mtimeMs(st) === note.mtimeMs) return undefined
-    if (this.#selfWrites.matches(abs, st)) return undefined
+    if (!moved && this.#selfWrites.matches(abs, st)) return undefined
     this.#announce(note.rel, mtimeMs(st), Number(st.size))
     return mtimeMs(st)
   }
