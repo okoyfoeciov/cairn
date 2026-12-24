@@ -1117,10 +1117,6 @@ notes lets others run in between. What it costs:
 - **A UTF-16 note is searched, with two exceptions** that hardly exist: in one with a NUL character
   in its first 64 KiB the part before it is not searched, and in one with two byte order marks the
   second counts as text.
-- **A UTF-16 note that carries the credentials mark is searched like any other note**, so its lines can
-  show in the results (measured). The mark is looked for in the bytes of the file, before they are
-  converted. Cairn never writes such a file and cannot open one. *Closed by:* looking for the mark
-  after the conversion too.
 
 ### X-23 · The Syncthing suite has not run with this core 🟡
 
