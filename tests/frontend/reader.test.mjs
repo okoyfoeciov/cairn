@@ -18,7 +18,7 @@ import { fixture, zip, CONTAINER } from './_epub-fixture.mjs'
 /** @type {any} */ let R
 
 before(async () => {
-  R = await importBundle("export * from './src/reader.ts'")
+  R = await importBundle("export * from './src/reader.ts'; export { renderChapters } from './src/reader-render.ts'")
 
   installGlobals()
   // `_minidom.mjs` covers tree/search; the reader uses the browser spellings
@@ -353,6 +353,29 @@ test('links: same-chapter fragments and structural ids survive rendering', async
   assert.ok(pane.querySelector('[id="ep-c1-tail"]'))
   assert.ok(pane.querySelector('[id="ep-c1-aside1"]'))
   reader.destroy()
+})
+
+/** The ids that a chapter gives to elements with these ids, in order. */
+function namesOf(ids) {
+  const body = { children: ids.map((id) => ({ kind: 'element', name: 'p', attrs: new Map([['id', id]]), children: [] })) }
+  const [section] = R.renderChapters(document, { chapters: [{ index: 1, href: 'a.xhtml', body }] }, {})
+  return section.children.map((p) => p.getAttribute('id'))
+}
+
+test('ids that a book uses twice are numbered, and each number is used once', () => {
+  const [a] = namesOf(['x'])
+  assert.deepEqual(namesOf(['x', 'x', 'x-2', 'x', 'y', 'x-3', 'x-2', 'x']),
+    [a, a + '-2', a + '-2-2', a + '-3', a.replace(/x$/, 'y'), a + '-3-2', a + '-2-3', a + '-4'])
+  assert.deepEqual(namesOf(['x-2', 'x', 'x']), [a + '-2', a, a + '-3'], 'a number that the book has itself is left out')
+})
+
+test('one id for every element does not freeze the page', () => {
+  // Counted, not timed: how often the names in use are asked for one.
+  const has = Set.prototype.has
+  let asked = 0
+  Set.prototype.has = function (v) { asked++; return has.call(this, v) }
+  try { assert.equal(new Set(namesOf(Array(1_000).fill('x'))).size, 1_000) } finally { Set.prototype.has = has }
+  assert.ok(asked < 20_000, asked + ' questions for 1,000 elements')
 })
 
 test('open: a corrupt replacement leaves the readable book in place', async () => {
