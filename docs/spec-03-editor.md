@@ -611,7 +611,11 @@ text lives in widget DOM until commit), cancels both timers, and flushes:
 export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kind: string }> {
   cancelTimers()
   commitFocusedWidgetEditor()
-  try { await flushNow("close") }
+  try {
+    await flushNow("close")
+    // Typed while that save ran: again, at most ten times in all.
+    for (let i = 1; i < 10 && dirty && noteState === "live"; i++) await flushNow("close")
+  }
   catch (e) { return { ok: false, kind: (e as VaultError).kind } }
   // A resolved flush is not proof of a write: a conflicted or detached note
   // resolves "skipped" with the buffer intact. Report it as a refusal.
@@ -688,7 +692,7 @@ and the exact bar copy are the contract's, not restated here.
 
 | State | Entered when | autosave | `editable` compartment | CONTRACT.md |
 |---|---|---|---|---|
-| `live` | normal | on | editable | — |
+| `live` | normal; also after a save that was refused for another reason than the three below, which the editor tells main through `onSaveProblem` and tries again | on | editable | §7.2 |
 | `conflict` | a write rejects with `kind: "conflict"` | **stopped for that note** | editable | §7.2, §7.3 case 7 |
 | `detached` | the tree module reports, after a rebuild, that the open path no longer resolves — renamed or removed outside the app | **stopped** | `EditorState.readOnly.of(true)` | §7.3 case 5 |
 | `vault-lost` | `nc://vault-lost` (chrome owns the banner; the editor owns the buffer) | **stopped** | `EditorState.readOnly.of(true)` | §7.3 case 8 |

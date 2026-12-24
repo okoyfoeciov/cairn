@@ -5056,14 +5056,31 @@ more**: it runs on Debian and on macOS.
 
 800 ms of typing idle, **or** 5 s since the first unsaved keystroke, whichever comes first; and
 unconditionally on note switch, window blur, `visibilitychange` to hidden, and the close handshake.
-`Mod-s` flushes and returns `true` to suppress the engine's own save dialog. The core does no
-autosave timing and holds no dirty buffer. Maximum loss on a hard power cut: **800 ms
-idle-triggered, 5 s under sustained typing.** There is deliberately no journal or WAL.
-A crash of the page alone loses far less: the main process holds the unsaved text in memory and the
-reloaded page puts it back (§0.64 E117).
+The journal page does the same, with 700 ms. `Mod-s` flushes and returns `true` to suppress the
+engine's own save dialog. The core does no autosave timing and holds no dirty buffer. Maximum loss on a
+hard power cut: **800 ms idle-triggered, 5 s under sustained typing.** There is deliberately no journal
+or WAL. A crash of the page alone loses far less: the main process holds the unsaved text in memory and
+the reloaded page puts it back (§0.64 E117). A difference between two times is taken from
+`performance.now()`, never from the clock, which can be set back. A scroll puts a save off in steps of
+120 ms and never cancels the 5 s.
 
-On a `conflict` the buffer stays dirty, **autosave stops for that note**, and a
-non-blocking bar offers *Keep mine* (re-write with `baseMtimeMs: null`) or *Reload from disk*.
+**A save that the app starts by itself** has the known base time and `create: false`, runs on the one
+write chain, and looks at the vault and the note again after each wait. So it cannot overwrite another
+program's text, bring back a note that is gone, or write into another vault. Discard, another note, a
+delete and a lost vault stop every timer.
+
+**A refused save is told, and tried again.** The buffer stays dirty and editable:
+
+- `conflict`: **autosave stops for that note**, and a non-blocking bar offers *Keep mine* (case 7) or
+  *Reload from disk*. Nothing is tried by itself.
+- `notFound` for the note itself: tried again after 1 s, with no bar, because some programs save by
+  deleting the file first. Refused again 2 s after the first time, the note is gone (case 5).
+- `vaultLost`: case 8.
+- anything else: the bar `This note is not saved. <reason>  [ Try again ]` at once, and another try every
+  5 s while the note is dirty; after `tooLarge` only when the text has changed. The first good save
+  takes the bar away.
+
+The journal has the same bar with its own words, drawn while its page is in front.
 
 ### 7.3 The enumerated paths
 
