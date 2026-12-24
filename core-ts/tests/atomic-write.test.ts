@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import childProcess, { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs, {
   chmodSync,
+  chownSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -870,6 +871,30 @@ test('without cp a save lands, and the group gets no right that others lack', LI
     assert.equal(mode(abs), after, `0${before.toString(8)} became 0${mode(abs).toString(8)}`)
     unlinkSync(abs)
   }
+})
+
+test('a save keeps the group of the note, or gives another one no right', (t) => {
+  const { abs } = seed(tempDir(t), 'Shared.md', 'old\n')
+  const own = statSync(abs).gid
+  const other = process.getgroups?.().find((gid) => gid !== own)
+  if (other === undefined) return t.skip('this user is in one group only')
+  const save = (before: number, saveText: string): string => {
+    chmodSync(abs, before)
+    writeNote(abs, args('Shared.md', null), bytes(saveText), new SelfWrites())
+    assert.equal(text(abs), saveText)
+    return `${statSync(abs).gid === own ? 'own' : 'its'} 0${mode(abs).toString(8)}`
+  }
+  chownSync(abs, -1, other)
+  for (const m of [0o640, 0o664, 0o600, 0o2750]) assert.equal(save(m, 'new\n'), `its 0${m.toString(8)}`)
+
+  patchBuiltin(t, fs, {
+    fchownSync: () => {
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM', errno: -1 })
+    },
+  })
+  assert.equal(save(0o640, 'newer\n'), 'own 0600')
+  chownSync(abs, -1, other)
+  assert.equal(save(0o664, 'newest\n'), 'own 0644')
 })
 
 test("an ACL's mask does not become group rights when the ACL is lost", LINUX_ONLY, (t) => {

@@ -26,7 +26,7 @@ import type { BigIntStats } from 'node:fs'
 import { basename, dirname } from 'node:path'
 
 import type { WriteReceipt } from '../../src/ipc-types.ts'
-import { inFolder, isUnchanged, writeAll } from './copy-file.ts'
+import { forGroup, inFolder, isUnchanged, withoutGroup, writeAll } from './copy-file.ts'
 import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
 import { HandedOut } from './handed-out.ts'
 import { log } from './log.ts'
@@ -67,6 +67,8 @@ interface NoteSave {
   rel: string
   expected: Expected
   attributes: Attributes
+  /** The group of the file that is replaced. */
+  gid: number | undefined
   selfWrites: SelfWrites
 }
 
@@ -120,6 +122,7 @@ export function writeNote(
     expected:
       existing === undefined ? 'absent' : args.baseMtimeMs === null ? 'present' : existing,
     attributes: replaced === undefined ? 'none' : mayStartPrograms ? 'keep' : 'lose',
+    gid: replaced && Number(replaced.gid),
     selfWrites,
   })
   /* The same fingerprint again: a burst of saves keeps it from expiring. */
@@ -145,7 +148,7 @@ function replaceFile(
     const { tmp, fd } = createTemp(dir, name)
     let renamed = false
     try {
-      const st = fillTemp(tmp, fd, bytes, priorMode, abs, note?.attributes ?? 'none')
+      const st = fillTemp(tmp, fd, bytes, priorMode, abs, note)
       runSeam('beforeRecheck', abs)
       if (note !== undefined) {
         recheck(abs, note)
@@ -185,24 +188,31 @@ function fillTemp(
   bytes: Uint8Array,
   priorMode: number | null,
   old: string,
-  attributes: Attributes
+  note: NoteSave | undefined
 ): BigIntStats {
   return orIo(tmp, () => {
     let mode = priorMode ?? NEW_FILE_MODE
     try {
-      if (attributes === 'keep') {
+      if (note?.attributes === 'keep') {
         /* First, because on macOS this also copies the old text and time. */
         if (!copyAttributes(old, tmp, fd)) mode = withoutAclMask(mode)
         ftruncateSync(fd, 0)
-      } else if (attributes === 'lose') {
+      } else if (note?.attributes === 'lose') {
         tellLost('another disk does not answer')
         /* On macOS an ACL is not part of the mode. */
         if (process.platform !== 'darwin') mode = withoutAclMask(mode)
       }
+      if (note?.gid !== undefined) {
+        const allowed = forGroup(fd, note.gid, mode)
+        /* Before the text is in it: the attributes brought the old rights along. */
+        if (allowed !== mode) fchmodSync(fd, allowed)
+        mode = allowed
+      }
       writeAll(fd, bytes)
       fdatasyncSync(fd)
-      /* The rename replaces the file, so its permissions have to be put back.
-       * An ACL copied above survives this: its mask is the same group bits. */
+      /* The rename replaces the file, so its permissions have to be put back. The
+       * last step, because a new group and new text take some of them away. An ACL
+       * copied above survives this: its mask is the same group bits. */
       fchmodSync(fd, mode)
     } finally {
       closeSync(fd)
@@ -313,10 +323,6 @@ function tellLost(reason: string): void {
   log(`a save may lose attributes or the ACL of a note: ${line}`)
 }
 
-/** The group bits of a file with an ACL are its mask, which looks the same as
- *  real group rights. Without the ACL the group keeps only what everybody has:
- *  a right that is lost can be given back, a note that was read cannot. */
-function withoutAclMask(mode: number): number {
-  const everybody = (mode & 0o007) << 3
-  return mode & (~0o070 | everybody)
-}
+/** The group bits of a file with an ACL are its mask, which looks the same as real
+ *  group rights. */
+const withoutAclMask = withoutGroup

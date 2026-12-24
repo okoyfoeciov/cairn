@@ -5,6 +5,7 @@
 import {
   closeSync,
   fchmodSync,
+  fchownSync,
   fstatSync,
   fsyncSync,
   openSync,
@@ -63,6 +64,24 @@ export function writeAll(fd: number, bytes: Uint8Array): void {
     if (taken === 0) throw new Error('the disk took no more bytes')
     sent += taken
   }
+}
+
+/** Gives the file to the group `gid`, and says which rights it may have then. When
+ *  that is not allowed, the group it has instead keeps only what everybody has. */
+export function forGroup(fd: number, gid: number, mode: number): number {
+  if (fstatSync(fd).gid === gid) return mode
+  try {
+    fchownSync(fd, -1, gid)
+    return mode
+  } catch {
+    return withoutGroup(mode)
+  }
+}
+
+/** A right that is lost can be given back, a note that was read cannot. */
+export function withoutGroup(mode: number): number {
+  const everybody = (mode & 0o007) << 3
+  return mode & (~0o070 | everybody)
 }
 
 /** Whether a path or a handle still shows exactly the file it did. A replaced one
