@@ -534,14 +534,14 @@ test('opening a vault clears what a crash left and spares a save in progress', (
 
 /* A create and the save of its template fall within one second, and the tree
  * keeps whole seconds. */
-test('a note is marked as secret right after the save that makes it one', (t) => {
+test('a note is marked as secret right after the save that makes it one', async (t) => {
   const { core } = open(t, tempDir(t))
   core.createNote('', 'Creds')
-  assert.deepEqual(core.secretNotes(), [])
+  assert.deepEqual(await core.secretNotes(), [])
   save(core, 'Creds.md', SECRET, null)
-  assert.deepEqual(core.secretNotes(), ['Creds.md'])
+  assert.deepEqual(await core.secretNotes(), ['Creds.md'])
   save(core, 'Creds.md', 'plain\n', null)
-  assert.deepEqual(core.secretNotes(), [])
+  assert.deepEqual(await core.secretNotes(), [])
 })
 
 /* ── paths ────────────────────────────────────────────────────────────────── */
@@ -770,13 +770,13 @@ test('a search has no line from a note that a link replaced', async (t) => {
 })
 
 /* The mark would tell what a file outside the vault holds. */
-test('a note that a link replaced is not marked as secret', (t) => {
+test('a note that a link replaced is not marked as secret', async (t) => {
   const { root, outside, link } = swapFixture(t)
   writeFileSync(join(root, 'Creds.md'), `${SECRET}inner\n`)
   writeFileSync(join(outside, 'creds.md'), `${SECRET}outer\n`)
   const { core } = openUnwatched(t, root)
   link('Other.md', 'creds.md')
-  assert.deepEqual(core.secretNotes(), ['Creds.md'])
+  assert.deepEqual(await core.secretNotes(), ['Creds.md'])
 })
 
 test('a save over a link asks first, and Keep mine replaces the link and not its target', async (t) => {
@@ -801,7 +801,7 @@ test('a save over a link asks first, and Keep mine replaces the link and not its
 
 /* Opening a FIFO waits for a writer, and would stop this process for good. So
  * it is another process, with a time limit. */
-test('a FIFO in the place of an entry blocks no command', (t) => {
+test('a FIFO in the place of an entry blocks no command', async (t) => {
   const { root } = swapFixture(t)
   const url = (name: string): string =>
     JSON.stringify(new URL(`../src/${name}.ts`, import.meta.url).href)
@@ -836,7 +836,7 @@ test('a FIFO in the place of an entry blocks no command', (t) => {
       readEpub: kind(() => core.readEpub('Book.epub')),
       readFile: kind(() => core.readFile('photo.png', 1 << 20)),
       openNote: core.currentVault().info.lastNote,
-      secrets: core.secretNotes(),
+      secrets: await core.secretNotes(),
       expand: await core.searchExpand('CONFINE', 'Top.md'),
     }
     await core.searchStart('CONFINE', 1, 'search:1')

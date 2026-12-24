@@ -3,13 +3,22 @@
 
 import { closeSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import type { VaultInfo } from '../../src/ipc-types.ts'
 import { openRegular } from './read.ts'
 import { sweepTemps, walkVault } from './scan.ts'
 import { readSecretVerdict } from './secret-head.ts'
 import { recoverRenameTmps } from './temp-names.ts'
-import type { Sort, VaultSnapshot, VaultTree } from './tree.ts'
+import type { NoteEntry, Sort, VaultSnapshot, VaultTree } from './tree.ts'
+
+/** How long the look for the secret notes keeps the thread at a time. */
+const LOOK_MS = 20
+
+interface Verdict {
+  mtimeMs: number
+  secret: boolean
+}
 
 export class Vault {
   /** Replaced as a whole when the vault is read again. */
@@ -17,7 +26,7 @@ export class Vault {
   #snapshot: VaultSnapshot | undefined
   /** Verdicts by path, each with the note's time when it was read, so that only
    *  a note that changed is opened again. */
-  #secrets = new Map<string, { mtimeMs: number; secret: boolean }>()
+  #secrets = new Map<string, Verdict>()
 
   constructor(tree: VaultTree) {
     this.tree = tree
@@ -35,16 +44,43 @@ export class Vault {
   }
 
   /** The notes marked `cairn-type: secrets`, in display order. Only for the mark
-   *  in the tree: the viewer and search look for themselves. */
-  secretNotes(): string[] {
-    const { root, files } = this.snapshot()
-    /* A new map each time, so the paths that are gone fall out. */
-    const next = new Map<string, { mtimeMs: number; secret: boolean }>()
-    for (const { rel, mtimeMs } of files) {
-      const known = this.#secrets.get(rel)
-      const secret = known?.mtimeMs === mtimeMs ? known.secret : isSecretFile(join(root, rel))
-      /* Not remembered when it could not be read, so the next call tries again. */
-      if (secret !== undefined) next.set(rel, { mtimeMs, secret })
+   *  in the tree: the viewer and search look for themselves.
+   *
+   *  The first look opens every note, which takes minutes on a slow disk, and no
+   *  save may wait for that. So this command, and no other, lets the next ones run
+   *  in between. Whatever they change, the answer is right for the tree of the
+   *  moment it is given: a verdict is read and kept in one go, and a note without
+   *  one is looked at before the end. */
+  async secretNotes(isOpen: () => boolean = () => true): Promise<string[]> {
+    const unreadable = new Set<string>()
+    const isDone = ({ rel, mtimeMs }: NoteEntry): boolean =>
+      this.#secrets.get(rel)?.mtimeMs === mtimeMs || unreadable.has(rel)
+    let since = performance.now()
+    for (;;) {
+      const { root, files } = this.snapshot()
+      const left = isOpen() ? files.filter((note) => !isDone(note)) : []
+      if (left.length === 0) return this.#marked(files)
+      for (const note of left) {
+        if (isDone(note)) continue // by another look, meanwhile
+        const secret = isSecretFile(join(root, note.rel))
+        if (secret === undefined) {
+          this.#secrets.delete(note.rel)
+          unreadable.add(note.rel)
+        } else this.#secrets.set(note.rel, { mtimeMs: note.mtimeMs, secret })
+        if (performance.now() - since < LOOK_MS) continue
+        await nextTurn()
+        if (!isOpen()) break
+        since = performance.now()
+      }
+    }
+  }
+
+  /** And forgets the paths that are gone. */
+  #marked(files: readonly NoteEntry[]): string[] {
+    const next = new Map<string, Verdict>()
+    for (const { rel } of files) {
+      const verdict = this.#secrets.get(rel)
+      if (verdict !== undefined) next.set(rel, verdict)
     }
     this.#secrets = next
     return [...next].filter(([, verdict]) => verdict.secret).map(([rel]) => rel)

@@ -1,6 +1,7 @@
 /* The vault core: which vault is open, every command on it, and what a change on
  * disk means to the page. One command runs at a time, to completion, so nothing
- * here needs a lock; `worker.ts` is the thread it runs in. */
+ * here needs a lock (`secretNotes` alone lets others run in between); `worker.ts`
+ * is the thread it runs in. */
 
 import { basename } from 'node:path'
 
@@ -226,8 +227,9 @@ export class Core {
     return epoch
   }
 
-  secretNotes(): string[] {
-    return this.#vault?.secretNotes() ?? []
+  async secretNotes(): Promise<string[]> {
+    const vault = this.#vault
+    return vault === undefined ? [] : vault.secretNotes(() => this.#vault === vault)
   }
 
   /* ── reading ────────────────────────────────────────────────────────────── */

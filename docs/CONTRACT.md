@@ -3374,7 +3374,7 @@ a dated record of a ruling that added none.
 | 22 | `open_external` | `openExternal(url: string): Promise<void>` | **shell** (`shell.openExternal`), allowlist in the MAIN process (§0.38 E85); then only while the page holds a real click's or key press's activation, else `invalidPath` (§0.62 E115) |
 | 23 | `copy_text` | `copyText(text: string): Promise<void>` | **shell** (main-process `clipboard`); no allowlist, a 4,096-char sanity cap (§0.46 E94) |
 | 24 | `move_entry` | `moveEntry(path: VaultPath, destParent: VaultPath): Promise<RenameResult>` | JSON; drag-to-move |
-| 25 | `secret_notes` | `secretNotes(): Promise<string[]>` | JSON; `[]` with no vault open, never an error |
+| 25 | `secret_notes` | `secretNotes(): Promise<string[]>` | JSON; `[]` with no vault open, never an error; other commands run while it looks (§8.5) |
 | 26 | `read_text` | `readText(): Promise<string>` | **shell** (main-process `clipboard`); the note/memoir context menu's Paste probe — the renderer is never granted `clipboard-read`, so `navigator.clipboard.readText()` rejects there |
 | 27 | `copy_image` | `copyImage(dataUrl: string): Promise<void>` | **shell** (main-process `clipboard.writeImage`); a base64 PNG or JPEG data URL, refused when it does not decode or is over 256 MiB (§0.54 E107) |
 | 28 | `read_epub` | `readEpub(path: VaultPath): Promise<ArrayBuffer>` | **raw out**; an EPUB's bytes, no frame; 256 MiB cap, `.epub` paths only (§0.55 E108) |
@@ -5490,7 +5490,11 @@ below are kept as tombstones because code cites them.
 | `/bin/sh`, a child process that asks `df` and `test -d` | ≤ 1 | from the first question about a disk |
 
 **There are no locks.** One command runs to its end before the next one starts, which is what keeps a
-save and a delete of one note apart. What the main process keeps itself is only what must work while
+save and a delete of one note apart. **The one exception is `secret_notes`:** it opens every note once,
+which on a slow disk takes longer than a close waits for a save (§1.6), and by then the last note is
+open and can be typed in. So it lets the waiting commands run after every 20 ms. It changes nothing on
+disk, and its answer is right for the tree of the moment it is given, whatever ran in between. What the
+main process keeps itself is only what must work while
 the core is busy: "loading", and the close handshake (§1.6).
 
 **A disk that does not answer must not take the app with it.** A thread in a system call to a dead

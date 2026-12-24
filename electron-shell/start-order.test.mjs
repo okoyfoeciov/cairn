@@ -11,11 +11,15 @@
  * "Never on screen" needs every frame and not the last one, so a second preload
  * looks at the page's rendered text from its first frame on.
  *
+ * And the note is there to be written in while the core is still busy with every
+ * other one, so the last test makes each of them slow to open, as a network disk
+ * does, types a line and closes the window.
+ *
  * NO REAL SECRET IS USED.
  */
 
 import { strict as assert } from 'node:assert'
-import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -101,6 +105,52 @@ test('a credentials note is never an ordinary one while the core still looks for
     renameSync(join(app.vault, 'Later.md'), join(app.vault, 'Renamed.md'))
     await until('the mark of a renamed note', `[...document.querySelectorAll('.tr.is-secret')].some((r) => !r.hidden && r.textContent === 'Renamed')`)
     assert.deepEqual(await marked(), ['Creds', 'Renamed'])
+  } finally {
+    await app?.close()
+    rmSync(work, { recursive: true, force: true })
+  }
+})
+
+/** The core's thread, with a wait of 8 ms in front of each opening of a note. */
+const slowThread = (url) => `import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+const { openSync } = fs
+const wait = new Int32Array(new SharedArrayBuffer(4))
+fs.openSync = (path, ...rest) => {
+  if (String(path).endsWith('.md')) Atomics.wait(wait, 0, 0, 8)
+  return openSync(path, ...rest)
+}
+syncBuiltinESMExports()
+await import(${JSON.stringify(url)})
+`
+const slowMain = (thread) => `import { createRequire, syncBuiltinESMExports } from 'node:module'
+import { pathToFileURL } from 'node:url'
+const threads = createRequire(import.meta.url)('node:worker_threads')
+threads.Worker = class extends threads.Worker {
+  constructor(url, options) { super(options.name === 'cairn-core' ? pathToFileURL(${JSON.stringify(thread)}) : url, options) }
+}
+syncBuiltinESMExports()
+await import(${JSON.stringify(new URL('app-main.mjs', import.meta.url).href)})
+`
+
+test('a line typed while the core still looks for the marks is on disk when the window is closed', { skip: SKIP, timeout: 90_000 }, async () => {
+  const work = mkdtempSync(join(tmpdir(), 'cairn-start-order-'))
+  writeFileSync(join(work, 'thread.mjs'), slowThread(new URL('core/worker.mjs', import.meta.url).href))
+  writeFileSync(join(work, 'main.mjs'), slowMain(join(work, 'thread.mjs')))
+  // 20 s of looking, and the close gives up on a save after 15.
+  const files = Object.fromEntries(Array.from({ length: 2500 }, (_, i) => [`n${i}.md`, 'plain\n']))
+  let app
+  try {
+    app = await launch({ files: { ...files, 'Zz creds.md': CREDS, 'Diary.md': 'diary\n' }, note: 'Diary.md', main: join(work, 'main.mjs') })
+    await app.evaluate(`(V().dispatch({ selection: { anchor: 5 } }), 1)`)
+    await app.send('Input.insertText', { text: ' of today' })
+    assert.equal(await app.evaluate(`document.querySelectorAll('.tr.is-secret').length`), 0, 'fixture: the marks are there already')
+    await app.evaluate(`(document.querySelector('.win-close').click(), 1)`)
+    const isRunning = () => { try { return process.kill(app.pid, 0) } catch { return false } }
+    const from = Date.now()
+    while (isRunning() && Date.now() - from < 40_000) await sleep(50)
+    assert.equal(readFileSync(join(app.vault, 'Diary.md'), 'utf8'), 'diary of today\n', app.stderr().split('\n').filter((l) => /cairn:/.test(l)).join('\n'))
+    assert.ok(Date.now() - from < 5_000, `the window took ${Date.now() - from} ms to close`)
   } finally {
     await app?.close()
     rmSync(work, { recursive: true, force: true })

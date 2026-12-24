@@ -53,6 +53,9 @@ async function until(what: string, done: () => boolean | Promise<boolean>): Prom
   }
 }
 
+const manyNotes = (n: number): Record<string, string> =>
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`${i}.md`, 'x']))
+
 /* ── the disk ─────────────────────────────────────────────────────────────── */
 
 /** `<scratch>/<name>/` is one disk. While it holds a file `dead`, every call to
@@ -466,20 +469,55 @@ describe('a dead disk', { concurrency: true, timeout: 30_000 }, () => {
   })
 
   test('a long reading that gets on is left alone', async () => {
-    const names = Array.from({ length: 80 }, (_, i) => [`${i}.md`, 'x'])
-    const nas = newDisk('nas', Object.fromEntries(names) as Record<string, string>)
+    const nas = newDisk('nas', manyNotes(80))
     const app = await App.start({}, { oneWaitMs: 1_000 })
     await app.client.openVault(nas.vault)
     app.log.length = 0
     nas.getSlow()
     const from = performance.now()
-    const marks = app.end('marks', app.client.secretNotes())
+    const reading = app.end('reading', app.client.rescanAll())
     await app.client.recentVaults()
-    assert.equal(await marks, 'done')
     /* Else it was over before anybody looked twice. */
     const ms = performance.now() - from
     assert.ok(ms > 3_000, `${ms} ms`)
-    assert.deepEqual(app.log, ['marks done'])
+    assert.equal(await reading, 'done')
+    assert.deepEqual(app.log, ['nc://tree-changed', `nc://vault-opened ${nas.vault}`, 'reading done'])
+  })
+
+  test('a save, and then the close, do not wait for the look for the marks', async () => {
+    const nas = newDisk('nas', manyNotes(80))
+    const app = await App.start()
+    await app.client.openVault(nas.vault)
+    app.log.length = 0
+    nas.getSlow()
+    void app.end('marks', app.client.secretNotes())
+    /* It is in the middle of it when the save comes. */
+    await sleep(500)
+    await app.end('save', app.save('0.md', 'the last line\n'))
+    assert.deepEqual(app.log, ['save done'])
+    assert.equal(nas.text('0.md'), 'the last line\n')
+    await app.client.confirmClose(true, null)
+    assert.deepEqual([app.log, app.quits], [['save done'], [false]])
+  })
+
+  test('a disk that dies during the look for the marks is given up', async () => {
+    const nas = newDisk('nas', manyNotes(80))
+    const local = newDisk('local')
+    const app = await App.start()
+    await app.client.openVault(nas.vault)
+    app.log.length = 0
+    nas.getSlow()
+    const marks = app.end('marks', app.client.secretNotes())
+    await sleep(500)
+    nas.die()
+    await nas.holds('the core')
+    await app.client.openVault(local.vault)
+    assert.equal(await marks, NO_ANSWER)
+    assert.deepEqual(app.log, [
+      `nc://vault-lost ${nas.vault}`,
+      `marks ${NO_ANSWER}`,
+      `nc://vault-opened ${local.vault}`,
+    ])
   })
 
   test('long work on a disk that answers is left alone', async () => {

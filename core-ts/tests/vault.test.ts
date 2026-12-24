@@ -197,22 +197,22 @@ test('the snapshot is lazy, cached and renewed by the epoch', (t) => {
 
 /* ── the secret notes ─────────────────────────────────────────────────────── */
 
-test('a verdict can be made again after a write in the same second', (t) => {
+test('a verdict can be made again after a write in the same second', async (t) => {
   const root = tempDir(t)
   const abs = join(root, 'Creds.md')
   writeFileSync(abs, '')
   const { atime, mtime } = statSync(abs)
   const vault = open(root)
-  assert.deepEqual(vault.secretNotes(), [])
+  assert.deepEqual(await vault.secretNotes(), [])
 
   writeFileSync(abs, SECRET)
   utimesSync(abs, atime, mtime)
-  assert.deepEqual(vault.secretNotes(), [], 'the verdict is remembered while the time stands')
+  assert.deepEqual(await vault.secretNotes(), [], 'the verdict is remembered while the time stands')
   vault.invalidateSecret('Creds.md')
-  assert.deepEqual(vault.secretNotes(), ['Creds.md'])
+  assert.deepEqual(await vault.secretNotes(), ['Creds.md'])
 })
 
-test('the secret notes follow edits, renames and deletes', (t) => {
+test('the secret notes follow edits, renames and deletes', async (t) => {
   const root = tempDir(t)
   mkdirSync(join(root, 'Z'))
   const put = (rel: string, text: string, seconds: number): void => {
@@ -224,33 +224,33 @@ test('the secret notes follow edits, renames and deletes', (t) => {
   put('Z/c.md', SECRET, 1_000)
   put('d.txt', SECRET, 1_000)
   const vault = open(root)
-  assert.deepEqual(vault.secretNotes(), ['Z/c.md', 'b.md'], 'in display order, notes only')
+  assert.deepEqual(await vault.secretNotes(), ['Z/c.md', 'b.md'], 'in display order, notes only')
 
   put('a.md', SECRET, 2_000)
   put('b.md', 'plain\n', 2_000)
   renameSync(join(root, 'Z/c.md'), join(root, 'c2.md'))
   readAgain(vault)
-  assert.deepEqual(vault.secretNotes(), ['a.md', 'c2.md'])
+  assert.deepEqual(await vault.secretNotes(), ['a.md', 'c2.md'])
 
   unlinkSync(join(root, 'a.md'))
   readAgain(vault)
-  assert.deepEqual(vault.secretNotes(), ['c2.md'])
+  assert.deepEqual(await vault.secretNotes(), ['c2.md'])
 })
 
-test('a note that cannot be read is not marked, and is tried again', (t) => {
+test('a note that cannot be read is not marked, and is tried again', async (t) => {
   const root = tempDir(t)
   const abs = join(root, 'a.md')
   writeFileSync(abs, SECRET)
   const vault = open(root)
   renameSync(abs, join(root, 'away'))
-  assert.deepEqual(vault.secretNotes(), [])
+  assert.deepEqual(await vault.secretNotes(), [])
   renameSync(join(root, 'away'), abs)
-  assert.deepEqual(vault.secretNotes(), ['a.md'], 'a passing failure must not stick')
+  assert.deepEqual(await vault.secretNotes(), ['a.md'], 'a passing failure must not stick')
 })
 
 /* A read that blocked would stop this process, so it runs in one of its own with
  * a time limit. */
-test('a FIFO in a note’s place blocks nothing', (t) => {
+test('a FIFO in a note’s place blocks nothing', async (t) => {
   const root = tempDir(t)
   writeFileSync(join(root, 'a.md'), SECRET)
   writeFileSync(join(root, 'pipe.md'), 'plain\n')
@@ -263,16 +263,16 @@ test('a FIFO in a note’s place blocks nothing', (t) => {
     const before = vault.snapshot().files.map((f) => f.rel)
     unlinkSync(root + '/pipe.md')
     execFileSync('mkfifo', [root + '/pipe.md'])
-    const stale = vault.secretNotes()
+    const stale = await vault.secretNotes()
     const again = openAt(root, 0, 2).vault
     const files = again.snapshot().files.map((f) => f.rel)
-    process.stdout.write(JSON.stringify([before, stale, files, again.secretNotes()]))`
+    process.stdout.write(JSON.stringify([before, stale, files, await again.secretNotes()]))`
   const args = ['--input-type=module-typescript', '--no-warnings', '-e', script, root]
   const out = execFileSync(process.execPath, args, { timeout: 5_000, encoding: 'utf8' })
   assert.deepEqual(JSON.parse(out), [['a.md', 'pipe.md'], ['a.md'], ['a.md'], ['a.md']])
 })
 
-test('a note swapped for a symlink says nothing about the file outside', (t) => {
+test('a note swapped for a symlink says nothing about the file outside', async (t) => {
   const base = tempDir(t)
   const root = join(base, 'vault')
   mkdirSync(root)
@@ -281,5 +281,5 @@ test('a note swapped for a symlink says nothing about the file outside', (t) => 
   const vault = open(root)
   unlinkSync(join(root, 'a.md'))
   symlinkSync(join(base, 'outside.md'), join(root, 'a.md'))
-  assert.deepEqual(vault.secretNotes(), [])
+  assert.deepEqual(await vault.secretNotes(), [])
 })

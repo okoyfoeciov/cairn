@@ -1022,7 +1022,8 @@ that leaves:
 ### X-20 · One thread runs every command, so a long one holds the next 🟡
 
 **Opened 2026-12-23.** The core answers one command at a time (CONTRACT §8.5), which is what keeps a
-save and a delete of one note apart. Search has threads of its own. What it costs:
+save and a delete of one note apart. Search has threads of its own, and the look for the credentials
+notes lets others run in between. What it costs:
 
 - **A save waits behind an import.** 250 MB from a slow disk can take many seconds. The text is safe
   in the editor meanwhile. If the user quits, the close waits up to 15 s and then ends without the

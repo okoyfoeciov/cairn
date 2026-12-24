@@ -29,7 +29,7 @@ own. The page never sees it.
 | Thread | File | What it does |
 |---|---|---|
 | Electron's main thread | `client.ts`, `core-thread.ts` | Sends each command on and hands back the answer. It owns what must work while the core is busy or stuck: the close (CONTRACT §1.6), "loading", and dead disks (§7). |
-| `cairn-core`, one | `worker.ts`, `core.ts` | Checks the arguments of a command, runs it to its end, answers. Then the next one. |
+| `cairn-core`, one | `worker.ts`, `core.ts` | Checks the arguments of a command, runs it to its end, answers. Then the next one. (One exception, below.) |
 | Search, four | `search-worker.ts` | Read and match notes. They never write and never change the tree. |
 | Search, one more | `search-worker.ts` | Reads the lines of one result when it is opened. |
 | `/bin/sh`, one child process | `disk-probe.ts` | Asks `df` and `test` about disks that may not answer. It starts before the first thread does. |
@@ -37,7 +37,9 @@ own. The page never sees it.
 **One command at a time is the design.** `core.ts` has no locks, because nothing else can run between
 two of its lines. A save and a delete of the same note cannot overlap, and a save is written without
 an `await`, so a second one cannot pass its conflict check in the middle of the first. The price is in
-KNOWN-ISSUES X-20.
+KNOWN-ISSUES X-20. `Vault.secretNotes` alone gives the thread back every 20 ms (CONTRACT §8.5), so
+whatever it reads is kept in the same step, and a verdict that a save threw away is made again before
+it answers.
 
 **Every thread is `unref`ed,** so a process that is done can exit. An error that no command caught is
 logged and the core's thread goes on: the page's text must stay savable.

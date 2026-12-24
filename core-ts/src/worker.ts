@@ -1,5 +1,5 @@
 /* The thread the vault core runs in: takes one call at a time, checks its
- * arguments, answers it. */
+ * arguments, answers it. A call that waits for something lets the next one in. */
 
 import { readlinkSync } from 'node:fs'
 import { basename } from 'node:path'

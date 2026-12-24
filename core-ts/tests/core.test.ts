@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -22,7 +22,7 @@ import {
 } from 'node:fs'
 import type { PathLike } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -482,9 +482,9 @@ test('a vault folder that went away leaves the last tree in place', async (t) =>
 
 /* ── credentials notes ────────────────────────────────────────────────────── */
 
-test('the marked notes are listed, and nothing else', (t) => {
+test('the marked notes are listed, and nothing else', async (t) => {
   const rig = new Rig(t)
-  assert.deepEqual(rig.core.secretNotes(), [], 'no vault is not an error')
+  assert.deepEqual(await rig.core.secretNotes(), [], 'no vault is not an error')
   rig.open(
     makeVault({
       ...FILES,
@@ -494,35 +494,117 @@ test('the marked notes are listed, and nothing else', (t) => {
       'notes.txt': SECRET,
     })
   )
-  assert.deepEqual(rig.core.secretNotes(), ['Projects/Keys.md', 'Creds.md'])
-  assert.deepEqual(rig.core.secretNotes(), ['Projects/Keys.md', 'Creds.md'])
+  assert.deepEqual(await rig.core.secretNotes(), ['Projects/Keys.md', 'Creds.md'])
+  assert.deepEqual(await rig.core.secretNotes(), ['Projects/Keys.md', 'Creds.md'])
 })
 
-test('a note that lost its mark, or is gone, leaves the list', (t) => {
+test('a note that lost its mark, or is gone, leaves the list', async (t) => {
   const rig = new Rig(t)
   const root = rig.open(makeVault({ 'Creds.md': SECRET }))
-  assert.deepEqual(rig.core.secretNotes(), ['Creds.md'])
-  const change = (body: string, seconds: number): string[] => {
+  assert.deepEqual(await rig.core.secretNotes(), ['Creds.md'])
+  const change = (body: string, seconds: number): Promise<string[]> => {
     put(root, 'Creds.md', body, seconds)
     rig.watcher.tell(flush())
     return rig.core.secretNotes()
   }
-  assert.deepEqual(change('# now plain\n', OLD + 2), [])
-  assert.deepEqual(change(SECRET, OLD + 4), ['Creds.md'])
+  assert.deepEqual(await change('# now plain\n', OLD + 2), [])
+  assert.deepEqual(await change(SECRET, OLD + 4), ['Creds.md'])
   unlinkSync(join(root, 'Creds.md'))
   rig.watcher.tell(flush())
-  assert.deepEqual(rig.core.secretNotes(), [])
+  assert.deepEqual(await rig.core.secretNotes(), [])
 })
 
-test('a save shows in the list at once, even within the second of the last look', (t) => {
+test('a save shows in the list at once, even within the second of the last look', async (t) => {
   const rig = new Rig(t)
   rig.open(makeVault({}))
   const { path } = rig.core.createNote('', 'Creds')
-  assert.deepEqual(rig.core.secretNotes(), [])
+  assert.deepEqual(await rig.core.secretNotes(), [])
   rig.save(path, SECRET)
-  assert.deepEqual(rig.core.secretNotes(), ['Creds.md'])
+  assert.deepEqual(await rig.core.secretNotes(), ['Creds.md'])
   rig.save(path, 'plain\n')
-  assert.deepEqual(rig.core.secretNotes(), [])
+  assert.deepEqual(await rig.core.secretNotes(), [])
+})
+
+/** Every opening of a note takes longer than the look for the marks may go on
+ *  without a pause. Returns the names, in the order they were opened. */
+function slowNotes(t: TestContext): string[] {
+  const opened: string[] = []
+  const { openSync } = fs
+  patchBuiltin(t, fs, {
+    openSync: ((path: PathLike, ...rest: [number]) => {
+      if (String(path).endsWith('.md')) {
+        opened.push(basename(String(path)))
+        const end = performance.now() + 25
+        while (performance.now() < end);
+      }
+      return openSync(path, ...rest)
+    }) as typeof openSync,
+  })
+  return opened
+}
+const many = (n: number): Files =>
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`n${i + 10}.md`, 'plain\n']))
+
+test('a save does not wait for the look for the marks, and is in its answer', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open(makeVault({ 'a.md': SECRET, 'b.md': 'plain\n', 'c.md': SECRET, ...many(12) }))
+  const opened = slowNotes(t)
+  let isOver = false
+  const marks = rig.core.secretNotes().finally(() => (isOver = true))
+  await rig.until('the first notes were looked at', () => opened.includes('n11.md'))
+  rig.save('a.md', 'plain\n')
+  rig.save('b.md', SECRET)
+  assert.equal(read(root, 'b.md'), SECRET)
+  assert.equal(isOver, false)
+  assert.deepEqual(await marks, ['b.md', 'c.md'])
+})
+
+test('a rename, a delete and another program during the look are in its answer', async (t) => {
+  const rig = new Rig(t)
+  const files = { 'a.md': SECRET, 'b.md': SECRET, 'c.md': 'plain\n', ...many(12) }
+  const root = rig.open(makeVault(files))
+  const opened = slowNotes(t)
+  const marks = rig.core.secretNotes()
+  await rig.until('the first notes were looked at', () => opened.includes('n11.md'))
+  rig.core.renameEntry('a.md', 'z')
+  rig.core.deleteEntry('b.md', true)
+  put(root, 'c.md', SECRET, OLD + 2)
+  rig.watcher.tell(flush())
+  assert.deepEqual(await marks, ['c.md', 'z.md'])
+})
+
+test('two looks at once open each note once, and give one answer', async (t) => {
+  const rig = new Rig(t)
+  rig.open(makeVault({ ...many(12), 'z.md': SECRET }))
+  const opened = slowNotes(t)
+  const first = rig.core.secretNotes()
+  await rig.until('it has begun', () => opened.length > 2)
+  assert.deepEqual(await Promise.all([first, rig.core.secretNotes()]), [['z.md'], ['z.md']])
+  assert.equal(opened.length, 13, opened.join(' '))
+})
+
+test('a note that cannot be read does not hold the look for the marks', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open(makeVault({ ...many(3), 'z.md': SECRET }))
+  unlinkSync(join(root, 'n11.md'))
+  const opened = slowNotes(t)
+  assert.deepEqual(await rig.core.secretNotes(), ['z.md'])
+  assert.deepEqual(opened, ['n10.md', 'n11.md', 'n12.md', 'z.md'])
+})
+
+test('the look for the marks ends with its vault', async (t) => {
+  const rig = new Rig(t)
+  rig.open(makeVault({ 'a.md': SECRET, ...many(12) }))
+  const next = makeVault({ 'other.md': SECRET })
+  const opened = slowNotes(t)
+  const marks = rig.core.secretNotes()
+  await rig.until('it has begun', () => opened.length > 2)
+  rig.open(next)
+  const { length } = opened
+  /* What it knew. A page that shows a vault it lost keeps the marks it has. */
+  assert.deepEqual(await marks, ['a.md'])
+  assert.equal(opened.length, length, 'it went on in a closed vault')
+  assert.deepEqual(await rig.core.secretNotes(), ['other.md'])
 })
 
 /* ── the open note ────────────────────────────────────────────────────────── */
