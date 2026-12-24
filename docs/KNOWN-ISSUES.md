@@ -1062,7 +1062,8 @@ notes lets others run in between. What it costs:
   (measured: 2.76 s). Every file is flushed before the original goes, on purpose. A trash on the same
   disk is one rename.
 - **A `cp` that hangs costs one save 5 s.** It is then not asked again for 5 minutes, and saves in that
-  time lose Finder tags, extended attributes and access lists.
+  time lose Finder tags, extended attributes and access lists; a note that only its group may read
+  (0640) becomes 0600.
 
 *Closed by:* nobody has asked for it.
 
@@ -1092,6 +1093,9 @@ notes lets others run in between. What it costs:
 - **A trash folder that another user has prepared** at the top of a shared disk is used as it is. A
   private note in it stays closed, but that user can see its name and remove it.
 - **A folder that is swapped for a link during a command** is followed (X-16).
+- **A folder that cannot be listed at one moment** (a disk error, no free file handles) is empty in the
+  tree until something in the vault changes. An open note in it is locked meanwhile, behind the bar for a
+  note that was removed; its text stays, and it comes back with the next reading.
 - **A disk that lies:** a false "no such file" at a rename, or an NFS server that carries out a move a
   second time, is believed. The same is true for `state.json`: a false "no such file" at the start gives
   the settings of a first start.
@@ -1165,6 +1169,8 @@ process holds the text of a page that crashes (§0.64). What is left:
   app loses it. When another program has changed the entry meanwhile, even only its comment, an edit
   comes back as a filled Add form: sending it makes a second entry and overwrites nothing. When another
   program has deleted the note, the quit still asks, about a form that nobody can reach any more.
+- **Keys that are pressed while the window is already closing**, after the last save, are lost: about
+  25 ms of typing in a note, 100 ms in the journal (measured).
 - **The Add form of a `totp` block in an ordinary note** does not keep unsent text: it is gone after a
   change of note or an outside change. Only the viewer of a credentials note keeps it.
 - **While the journal is in conflict** nothing is written until the user chooses. A killed app or a power

@@ -4090,7 +4090,9 @@ core's own thread, and that is correct for every event kind including ones nobod
 
 **The open note is also looked at without an event.** After every flush that does not name it, and once
 more 400 ms after a rename or a move, the core compares it with the disk, because what another program
-writes just before a moved folder is watched again raises no event. One change is announced once.
+writes just before a moved folder is watched again raises no event. That second look does not ask
+whether the change is our own: the fingerprint of a move holds what was written just before it. One
+change is announced once.
 `lastNote` in `save_ui_state` makes a note the open one only when it is a file in the tree: the page says
 it a second late, and the note may have another path by then.
 
