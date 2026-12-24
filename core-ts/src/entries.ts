@@ -67,7 +67,7 @@ function rejectPathComponent(name: string): void {
 /** Both the typed name and the one that lands on disk, because each catches
  *  what the other hides: `Ideas ` becomes `Ideas .md`, whose last character is
  *  no space, and only `CON.md` shows that `CON` is reserved. */
-function validateNewName(typed: string, final: string): void {
+export function validateNewName(typed: string, final: string): void {
   validateName(typed)
   validateName(final)
   rejectPathComponent(final)
@@ -363,7 +363,8 @@ function copyBook(sourceAbs: string, tmp: string): void {
   withRegular(sourceAbs, sourceAbs, (input, st) => {
     /* Checked again on the open file: it may have been swapped since. */
     requireBook(sourceAbs, st)
-    const output = orIo(tmp, () => openSync(tmp, 'wx', 0o644))
+    /* The book's own rights come with its last byte, and it may be private. */
+    const output = orIo(tmp, () => openSync(tmp, 'wx', 0o600))
     try {
       copyWhole({ fd: input, path: sourceAbs, before: st }, { fd: output, path: tmp })
     } finally {

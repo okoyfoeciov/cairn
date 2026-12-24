@@ -613,7 +613,17 @@ test('an import from another disk copies the book whole and then deletes the sou
   write(join(dst, 'Holes.epub'), 'already here')
 
   const sw = new SelfWrites()
+  const during = new Set<number>()
+  const { writeSync } = fs
+  const restore = patchBuiltin(t, fs, {
+    writeSync: ((...args: Parameters<typeof writeSync>) => {
+      during.add(fs.fstatSync(args[0]).mode & 0o777)
+      return writeSync(...args)
+    }) as typeof writeSync,
+  })
   const placed = importEpub(source, dst, sw)
+  restore()
+  assert.deepEqual([...during], [0o600], 'others can read a book that is not whole yet')
   assert.equal(placed, join(dst, 'Holes 1.epub'))
   assert.ok(readFileSync(placed).equals(body))
   assert.equal(statSync(placed).mode & 0o7777, 0o640)
