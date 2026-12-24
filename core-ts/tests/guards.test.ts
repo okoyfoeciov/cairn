@@ -298,6 +298,43 @@ for (const code of ['EPERM', 'ENOTSUP']) {
   })
 }
 
+/* An empty `Bank.md` would be an ordinary note under the name of a secret one. */
+test('a publish that fails takes back the empty file that held the name', (t) => {
+  const dir = tempDir(t)
+  const { linkSync, renameSync } = fs
+  const make = (): unknown =>
+    refusal(() => createNote(dir, 'Bank', new SelfWrites(), '---\ncairn-type: secrets\n---\n')).kind
+  /* Another computer that shares the folder can delete it: it does not know our pid. */
+  let restore = patchBuiltin(t, fs, {
+    linkSync: (from, to) => {
+      unlinkSync(from)
+      linkSync(from, to)
+    },
+  })
+  assert.equal(make(), 'io')
+  assert.deepEqual(entries(dir), [])
+  restore()
+
+  let theirs = ''
+  restore = patchBuiltin(t, fs, {
+    linkSync: () => {
+      throw osError('EPERM')
+    },
+    renameSync: (from, to) => {
+      if (to !== join(dir, 'Bank.md')) return renameSync(from, to)
+      writeFileSync(to, theirs)
+      throw osError('EIO')
+    },
+  })
+  assert.equal(make(), 'io')
+  assert.deepEqual(entries(dir), [])
+  theirs = 'theirs'
+  assert.equal(make(), 'io')
+  assert.deepEqual(entries(dir), ['Bank.md'])
+  assert.equal(read(join(dir, 'Bank.md')), 'theirs')
+  restore()
+})
+
 test('publishing without hard links into a folder that refuses is an error, not a success', (t) => {
   if (process.getuid?.() === 0) return t.skip('root can write anywhere')
   const dir = tempDir(t)

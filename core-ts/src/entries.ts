@@ -425,7 +425,16 @@ function publishByClaim(tmp: string, dst: string): boolean {
     if (errnoName(e) === 'EEXIST') return false
     throw e
   }
-  renameSync(tmp, dst)
+  try {
+    renameSync(tmp, dst)
+  } catch (e) {
+    /* An empty note would keep the name, and look like one that was made. By now the
+     * file can be another program's, or the rename can have worked after all. */
+    quietly(() => {
+      if (lstatSync(dst, BIGINT).size === 0n) unlinkSync(dst)
+    })
+    throw e
+  }
   return true
 }
 
