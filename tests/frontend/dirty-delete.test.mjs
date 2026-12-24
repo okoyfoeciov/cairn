@@ -44,6 +44,7 @@
 import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { importBundle } from './_bundle.mjs'
+import { fakeTime } from './_clock.mjs'
 import { installSafariNavigator, viewShim } from './_editor-shim.mjs'
 import { installGlobals, AElement, ADocument } from './_minidom.mjs'
 
@@ -300,6 +301,66 @@ test('§7.3 case 3 — Escape on the prompt is CANCEL, never a discard', async (
   assert.equal(ED.isDirty(), true)
   assert.equal(ED.currentPath(), 'Misc.md')
   assert.deepEqual(writes(ipc), [])
+})
+
+test('§7.3 case 3 — after Cancel the text is saved by itself again', async (t) => {
+  fakeTime(t)
+  const ipc = await openDirty()
+  const g = ED.guardDeleteOfOpenNote('Misc')
+  await settle()
+  t.mock.timers.tick(10_000)
+  await settle()
+  assert.deepEqual(writes(ipc), [], 'saved behind the question')
+  clickModal('cancel')
+  assert.equal(await g, 'abort')
+  t.mock.timers.tick(1000)
+  await settle()
+  assert.equal(ipc.files['Misc.md'], 'alpha\nbeta\n')
+})
+
+/* The dialog is gone and the file is not yet: the keys go into the note again. */
+test('§7.3 case 3 — words typed after the answer are asked about, not dropped', async () => {
+  for (const answer of ['save', 'delete', 'nothing to ask']) {
+    const ipc = await openDirty()
+    // Work on the write chain that is not a write of this note: a slow move.
+    let free = () => { ipc.holdWrites = false; ipc.release() }
+    const busy = async () => { void ED.runOnWriteChain(() => new Promise((r) => { free = r })); await settle() }
+    if (answer === 'nothing to ask') {
+      await ED.flushNow('manual')
+      await busy()
+    }
+    const g = ED.guardDeleteOfOpenNote('Misc')
+    await settle()
+    if (answer === 'delete') await busy()
+    if (answer === 'save') ipc.holdWrites = true
+    if (answer !== 'nothing to ask') clickModal(answer)
+    await settle()
+    type('gamma\n')
+    free()
+    await settle(); await settle()
+    assert.equal(backdrops().length, 1, `${answer}: the new words went without a question`)
+    clickModal('cancel')
+    assert.equal(await g, 'abort')
+    assert.equal(view().state.doc.toString(), 'alpha\nbeta\ngamma\n')
+    assert.deepEqual([ED.isDirty(), ipc.flushErrors], [true, []])
+  }
+})
+
+test('§7.3 case 3 — a save refused after "Delete without saving" says nothing any more', async () => {
+  const ipc = await openDirty()
+  const problems = []
+  ED.setEditorHooks({ onSaveProblem: (e) => problems.push(e) })
+  const g = ED.guardDeleteOfOpenNote('Misc')
+  await settle()
+  ipc.holdWrites = true
+  globalThis.window.fire('blur')
+  await settle()
+  clickModal('delete')
+  await settle()
+  ipc.failWriteWith = { kind: 'io' }
+  ipc.release()
+  assert.equal(await g, 'proceed')
+  assert.deepEqual(problems, [])
 })
 
 /* Another note can take the pane during any wait of the guard: a slow open ends,

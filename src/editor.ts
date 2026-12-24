@@ -1699,6 +1699,8 @@ function saveRefused(note: OpenNote, err: VaultErrorLike): void {
     setNoteState('conflict', err)
     return
   }
+  // Given up meanwhile, by "Delete without saving".
+  if (!dirty) return
   const missing = err.kind === 'notFound' && (err.path ?? note.path) === note.path
   // *Keep mine*, and the version it was about is gone too.
   if (noteState === 'conflict' && missing) markDetached()
@@ -1858,16 +1860,25 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
   // to prompt about.
   cancelTimers()
   const note = open
-  await settleWrites()
 
-  // Another note can take the pane during any wait here: a slow open ends, or
-  // the vault is switched.  Either wrote this note before it replaced it, so
-  // there is nothing left to ask or to drop, and what is open now, its text and
-  // its dirty flag, is not this guard's.
-  if (note === null || open !== note) return 'proceed'
+  // Round again whenever text was typed after the answer: nobody has said yet what
+  // is to become of that.  Nothing is awaited between the last look at `dirty` and
+  // the end.
+  for (;;) {
+    // Not only before the question: §7.2 flushes unconditionally on window blur and
+    // `visibilitychange`, and the user can blur the window while the modal below is
+    // open, so a write can have been issued since.
+    await settleWrites()
 
-  // Step 2.
-  if (dirty) {
+    // Another note can take the pane during any wait here: a slow open ends, or
+    // the vault is switched.  Either wrote this note before it replaced it, so
+    // there is nothing left to ask or to drop, and what is open now, its text and
+    // its dirty flag, is not this guard's.
+    if (note === null || open !== note) return 'proceed'
+    if (!dirty) break
+
+    // Step 2.
+    const gen = docGen
     const pick = await openModal({
       title: `${displayName} has unsaved changes.`,
       detail: 'Deleting it now will move the file to the Trash without these changes.',
@@ -1882,13 +1893,17 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
     // Cancel.  F52: and anything else that is not one of the two deletes —
     // including a refusal answered with another dialog's default.  Reading an
     // unknown id as 'delete' discarded the buffer and deleted the note.
-    if (pick !== 'save' && pick !== 'delete') return 'abort'
+    if (pick !== 'save' && pick !== 'delete') {
+      if (dirty) scheduleAutosave()
+      return 'abort'
+    }
     if (open !== note) return 'proceed'
 
     if (pick === 'save') {
       // Step 3.  ON REJECT, ABORT THE DELETE AND SHOW THE ERROR.  The file on
       // disk is then the only copy of the old content and the buffer is the
       // only copy of the edits; deleting anyway destroys both in one move.
+      const saving = docGen
       try {
         await flushNow('delete')
       } catch (e) {
@@ -1897,17 +1912,15 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
       }
       // A RESOLVED FLUSH IS NOT PROOF OF A WRITE — see `flushWouldSkip()`.
       // `write()` returns `'skipped'`, resolving, when `noteState !== 'live'`
-      // and the reason is not `manual`; and when `docGen` moved during the
-      // write it re-arms autosave instead of clearing `dirty`.  Either way the
-      // buffer is still dirty and "Save and delete" has not saved anything, so
-      // treat it exactly like a rejection.  Without this row the conflict state
-      // is a silent data-loss path straight through the button whose label
-      // promises a save.
-      if (dirty) {
+      // and the reason is not `manual`.  The buffer is then still dirty and
+      // "Save and delete" has not saved anything, so treat it exactly like a
+      // rejection.  Without this row the conflict state is a silent data-loss
+      // path straight through the button whose label promises a save.
+      if (dirty && docGen === saving) {
         hooks.onFlushError?.('delete', lastError ?? fail('conflict', 'the note was not saved'))
         return 'abort'
       }
-    } else {
+    } else if (docGen === gen) {
       // 'delete' — the explicitly labelled destructive choice.  Clearing dirty
       // is step 4's first half and is what stops every later flush point:
       // `write()` returns on `!dirty && !create`.
@@ -1915,13 +1928,7 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
     }
   }
 
-  // Step 4, second half.  The SECOND settle is not belt and braces: §7.2
-  // flushes unconditionally on window blur and `visibilitychange`, and the user
-  // can blur the window while the modal above is open — so a write can have
-  // been issued between the first settle and here.
-  await settleWrites()
-  if (open !== note) return 'proceed'
-
+  // Step 4, second half.
   // "Clear the frontend's activePath."  Dropping the handle is what makes a
   // further write IMPOSSIBLE rather than merely unlikely: `scheduleAutosave()`
   // returns on `!open`, `write()` returns on `!note`, and `flushNow` therefore
