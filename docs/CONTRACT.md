@@ -4890,6 +4890,7 @@ src/totp.ts              03  the totp block (§0.46)
 src/secrets.ts           03  secret notes
 src/credential-form.ts   03  the form that writes one credential, for the totp block and secret notes
 src/memoir.ts            03  the Memoir tab
+src/conflict-copy.ts     03  the copy of the other version before Keep mine, for a note and for the journal; the reasons on the bars
 src/draft.ts             03  E117: sends the unsaved text to main, spaced by what a send costs
 src/clip.ts              03  the clipboard's text: Copy tries the browser, then command 23; Paste asks command 26
 src/epub.ts              02  the EPUB container, OPF/spine/TOC and image headers
