@@ -3476,6 +3476,7 @@ note, below, is the one path it keeps for the page: the note, book or attachment
 | `nc://flush-for-reload` | `{}` | **dev shell only:** a rebuilt bundle was detected; flush before the window reloads | editor / memoir / state |
 | `reload-ready` | `{ ok: boolean, detail?: string }` | the page's answer to `nc://flush-for-reload` | `electron-shell/app-main.mjs` |
 | `draft` | `{ kind: "note" \| "memoir", draft: Draft \| null }` | unsaved text, for main to hold in memory; `null` once it is safe (§0.64 E117). Never logged, `CAIRN_DIAG` included | `electron-shell/app-main.mjs` |
+| `unsaved` | `{ kind: "note" \| "memoir", unsaved: boolean }` | at once when the note or the journal becomes unsaved or saved, for the close (§1.6) | `electron-shell/app-main.mjs` |
 | `nc://window-state` | `{ maximized: boolean }` | the WM maximizes/unmaximizes, or the app toggles it | chrome (§0.5 E7) |
 | `geometry-report` | the probe result object | `--pixeltest` only | `electron-shell/harness/pixeltest.mjs` — §5.11 |
 
@@ -3485,9 +3486,9 @@ monotonic whole number (it cannot reach 2^53) and is the **same counter** as
 the blob header's `epoch` and every mutating command's returned `epoch`. There is exactly one such
 counter in the process.
 
-**`geometry-report`, `reload-ready` and `draft` are deliberately outside the `nc://` namespace.**
-`nc://` is the bus from the core and the shell to the page; these three go the other way, from the
-page to the shell, and none is a command. `geometry-report` exists under a harness only.
+**`geometry-report`, `reload-ready`, `draft` and `unsaved` are deliberately outside the `nc://`
+namespace.** `nc://` is the bus from the core and the shell to the page; these four go the other way,
+from the page to the shell, and none is a command. `geometry-report` exists under a harness only.
 
 Search never uses the global event bus; it uses the per-call subscription (§1.3 command 14).
 
@@ -3672,10 +3673,10 @@ that is there, the 2,000 ms do not end the close.** It knows of it in three ways
   that key yet. Text from an input method that sends no key is not noticed in this way.
 
 So a page that is only slow gets the 15 s, and a page that hangs with text unsaved is closed after 15 s. With
-nothing typed, or with the page gone, the limit stays 2 s. **Time in which the app did not run counts for neither limit**, so a computer that
-stood still does not throw the text away. **Only the newest counts:** a later click on the ✕ or a
-later answer takes the place of the one before. Sequencing is fixed: **editor buffer
-first, `state.json` second.**
+nothing typed, or with the page gone, the limit stays 2 s. **Time in which the app did not run counts
+for neither limit**, so a computer that stood still does not throw the text away. **Only the newest
+counts:** a later click on the ✕ or a later answer takes the place of the one before. Sequencing is
+fixed: **editor buffer first, `state.json` second.**
 
 **A name that is still being typed in the sidebar is taken first**, as when the window loses the focus.
 
