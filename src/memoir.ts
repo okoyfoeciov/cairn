@@ -41,7 +41,7 @@
  * list.  `menu.ts` imports only `icons.ts`, so this is not a cycle — and
  * like the transport, `ipc.ts` itself is never imported here (§6.4). */
 import { clipMenu, openMenu } from './menu'
-import { kindOf } from './inline-edit'
+import { kindOf, messageOf } from './inline-edit'
 import { createDraftSender } from './draft'
 import { probeClipboard, writeClipboard } from './clip'
 import type { DraftBody } from './draft'
@@ -68,8 +68,8 @@ export interface MemoirTransport {
  *  `failed`: a save was refused for any other reason. */
 export type MemoirSaveState = 'ok' | 'conflict' | 'gone' | 'failed'
 
-/** What was refused, for `kindOf` and `messageOf`. */
-export interface MemoirSaveError { kind: string; message?: string }
+/** Why, for `kindOf` and `saveProblem`.  `bytes`: of an entry that is too long. */
+export interface MemoirSaveError { kind: string; message?: string; bytes?: number }
 
 export interface MemoirDeps {
   /** Vault-relative path of the journal file (`MEMOIR_PATH`, owned by tree.ts). */
@@ -159,6 +159,12 @@ interface CheckResult {
 const SAVE_IDLE_MS = 700 // memoir's own autosave beat (the note editor's is 800, editor.ts)
 /** §7.2: the longest that typing without a pause can put a save off. */
 const SAVE_MAX_MS = 5000
+/** After a refused save, and after a reading that failed twice. */
+const RETRY_MS = 5000
+/** A program that replaces Memoir.md can leave a moment without it: it is looked
+ *  for again soon, and counts as gone only after GONE_MS. */
+const SOON_MS = 1000
+const GONE_MS = 2000
 /** Saves that one `flush` makes while somebody goes on typing. */
 const FLUSH_ROUNDS = 4
 
@@ -243,6 +249,16 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
   /** When the first key came that no save has taken yet.  `performance.now()`: the
    *  clock of the computer can be set back. */
   let unsavedSince: number | null = null
+  let saveState: MemoirSaveState = 'ok'
+  let saveError: MemoirSaveError | undefined
+  /** Was a state told since the last click on the bar? */
+  let told = false
+  let answering = false
+  /** When a save first found no Memoir.md, with none that found it since. */
+  let missingSince: number | null = null
+  let retryTimer: number | null = null
+  let rereadTimer: number | null = null
+  let rereads = 0
   let inFlight = false
   let queued = false
   // F50: the session token. A load or write that is still running when the
@@ -310,6 +326,59 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
 
   function setStatus(text: string): void {
     statusEl.textContent = text
+  }
+
+  /** The same refusal again is no news; another reason for it is. */
+  function setSaveState(next: MemoirSaveState, err?: MemoirSaveError): void {
+    if (next === saveState && err?.kind === saveError?.kind
+        && err?.message === saveError?.message && err?.bytes === saveError?.bytes) return
+    saveState = next
+    saveError = err
+    told = true
+    deps.onSaveState?.(next, err)
+  }
+
+  /** Every try goes out with the base we know and never makes a file, so it can
+   *  neither overwrite nor bring back what another program did (§7.1 rule 1). */
+  function retryIn(ms: number): void {
+    stopRetry()
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null
+      saveQuietly()
+    }, ms)
+  }
+
+  function stopRetry(): void {
+    if (retryTimer !== null) window.clearTimeout(retryTimer)
+    retryTimer = null
+  }
+
+  /** What follows from a refused save.  The text stays here, and editable. */
+  function refused(err: unknown): void {
+    const kind = kindOf(err, 'io')
+    const e: MemoirSaveError = err !== null && typeof err === 'object' && 'kind' in err
+      ? err as MemoirSaveError
+      : { kind, message: messageOf(err) }
+    const path = (err as { path?: unknown } | null)?.path
+    if (kind === 'notFound' && (path === undefined || path === deps.path)) {
+      missingSince ??= performance.now()
+      const left = missingSince + GONE_MS - performance.now()
+      if (left > 0 && saveState !== 'gone') {
+        retryIn(Math.min(SOON_MS, left))
+        return
+      }
+      setSaveState('gone', e)
+      retryIn(RETRY_MS)
+      return
+    }
+    missingSince = null
+    if (kind === 'conflict') {
+      setSaveState('conflict', e)
+      return
+    }
+    setSaveState('failed', e)
+    // The same text will be too long again, and a lost vault is opened again by a click.
+    if (kind !== 'tooLarge' && kind !== 'vaultLost') retryIn(RETRY_MS)
   }
 
   /* entry load / save (the vault is the store) */
@@ -396,16 +465,21 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
    * of writing over the disk version.
    */
   async function refreshIfClean(): Promise<void> {
+    stopReread()
     if (!loaded || loading || dirty || inFlight) return
     const gen = generation
     let r: { text: string; mtimeMs: number; flags: number }
     try {
       r = await t.readNote(deps.path)
     } catch (err) {
-      if (gen === generation) deps.onError(err, 'reload-memoir')
+      if (gen !== generation) return
+      if (rereads === 0) deps.onError(err, 'reload-memoir')
+      if (kindOf(err) !== 'vaultLost') rereadIn(rereads === 0 ? SOON_MS : RETRY_MS)
+      rereads++
       return
     }
     if (gen !== generation) return
+    rereads = 0
     if (dirty || inFlight) return // typed while the read was in flight
     if (r.text !== editor.value) editor.value = r.text
     baseMtime = r.mtimeMs
@@ -413,8 +487,25 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     setStatus('Saved')
   }
 
+  /** Only while the journal is in front.  A reading makes Memoir.md the core's
+   *  open note, and behind a note that would take the note's place.  The next
+   *  `show()` reads anyway. */
+  function rereadIn(ms: number): void {
+    stopReread()
+    rereadTimer = window.setTimeout(() => {
+      rereadTimer = null
+      if (!host.hidden) void refreshIfClean()
+    }, ms)
+  }
+
+  function stopReread(): void {
+    if (rereadTimer !== null) window.clearTimeout(rereadTimer)
+    rereadTimer = null
+  }
+
   async function flushSave(): Promise<void> {
     if (!loaded || inFlight || !dirty) return
+    stopRetry()
     unsavedSince = null
     setDirty(false)
     inFlight = true
@@ -423,8 +514,13 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     try {
       await put()
       if (gen !== generation) return
-      if (dirty) drafts.touch()
-      else drafts.clear()
+      missingSince = null
+      setSaveState('ok')
+      if (dirty) {
+        drafts.touch()
+        // Keys typed under a conflict have set no timer.
+        if (saveTimer === null && !queued) scheduleSave(SAVE_IDLE_MS)
+      } else drafts.clear()
       setStatus('Saved')
     } catch (err) {
       // F50: a write retired mid-flight reports, but must not dirty the NEW
@@ -433,6 +529,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
         setDirty(true)
         drafts.touch()
         setStatus('Unsaved — will retry')
+        refused(err)
       }
       deps.onError(err, 'flush-memoir')
       throw err
@@ -447,7 +544,43 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     }
   }
 
+  /** A save that nobody waits for: what is wrong with it is told by `refused`. */
+  function saveQuietly(): void {
+    void flushSave().catch(() => {})
+  }
+
+  async function saveSettled(): Promise<void> {
+    while (inFlight) {
+      await new Promise((res) => setTimeout(res, 50))
+    }
+  }
+
+  /**
+   * One button of the bar.  `run` may write or replace text only while `here()`
+   * is true: the vault can be switched under every wait.  The bar may have gone
+   * at the click, so a state that is still not good is told once more.
+   */
+  async function answer(run: (here: () => boolean) => Promise<void>): Promise<void> {
+    if (!loaded || answering) return
+    answering = true
+    told = false
+    const gen = generation
+    const here = (): boolean => gen === generation
+    try {
+      await saveSettled()
+      if (here()) await run(here)
+    } catch (err) {
+      if (here()) refused(err)
+    }
+    if (!here()) return
+    answering = false
+    if (saveState !== 'ok' && !told) deps.onSaveState?.(saveState, saveError)
+  }
+
   function scheduleSave(ms: number): void {
+    // §7.2: after a conflict nothing is written before the user has said which
+    // version it shall be.
+    if (saveState === 'conflict') return
     if (saveTimer !== null) window.clearTimeout(saveTimer)
     const limit = unsavedSince === null ? ms : unsavedSince + SAVE_MAX_MS - performance.now()
     saveTimer = window.setTimeout(() => {
@@ -457,9 +590,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
         queued = true
         return
       }
-      void flushSave().catch(() => {
-        /* reported inside; the buffer stays dirty for the next beat */
-      })
+      saveQuietly()
     }, Math.max(0, Math.min(ms, limit)))
   }
 
@@ -762,6 +893,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       // F47: after an outside edit (sync from the other machine) a page that
       // never re-read would conflict on every later save. A clean page
       // re-reads; a dirty one keeps its unsaved buffer.
+      rereads = 0
       void refreshIfClean()
       focusTextarea()
     } else if (!loading) {
@@ -785,9 +917,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     hide,
     visible: () => !host.hidden,
     externalChange: () => {
-      void refreshIfClean().catch(() => {
-        /* reported inside */
-      })
+      void refreshIfClean()
     },
     flush: async () => {
       if (saveTimer !== null) {
@@ -803,9 +933,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       // More than once, because a key that comes during a save is not in it, and
       // that is no refusal.  A refused save ends this at once: it throws.
       for (let i = 0; i < FLUSH_ROUNDS; i++) {
-        while (inFlight) {
-          await new Promise((res) => setTimeout(res, 50))
-        }
+        await saveSettled()
         await flushSave()
         if (!dirty) return
       }
@@ -832,7 +960,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
     },
     keepMine: async () => {},
     reloadFromDisk: async () => {},
-    retry: async () => {},
+    retry: () => answer(() => flushSave().catch(() => {})),
     saveAgain: async () => {},
     discard: () => {},
     reclaim: () => {},
@@ -852,7 +980,12 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       // discards the landing, and no timer must revive it.
       inFlight = false
       queued = false
+      answering = false
       unsavedSince = null
+      missingSince = null
+      stopRetry()
+      stopReread()
+      rereads = 0
       // F49: a switch that leaves the page visible strands a dead page (and a
       // dead tab) in the new vault — `openMemoir` early-returns on visible.
       host.hidden = true
@@ -861,6 +994,7 @@ export function mountMemoir(pane: HTMLElement, deps: MemoirDeps): MemoirView {
       baseMtime = null
       setDirty(false)
       drafts.clear()
+      setSaveState('ok')
       editor.value = ''
       editor.readOnly = true
       fillDrawer()

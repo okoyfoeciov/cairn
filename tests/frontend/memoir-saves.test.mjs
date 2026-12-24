@@ -391,6 +391,108 @@ test('a clock that is set back does not put the save off', async (t) => {
   assert.equal(j.log.writes.length, 1)
 })
 
+/* ═══ After a refused save ════════════════════════════════════════════════ */
+
+test('a save that failed is said at once and tried again every 5 s, on the same base', async (t) => {
+  const j = await journal(t)
+  await j.type('one ')
+  j.refuse = EIO
+  await j.wait(PAUSE)
+  assert.deepEqual(j.told(), [['failed', 'io']])
+  assert.equal(j.editor.readOnly, false)
+  await j.wait(20_000)
+  assert.equal(j.log.writes.length, 5, 'no key, and still four more tries')
+  assert.deepEqual(j.told(), [], 'the same state is not told again')
+  assert.ok(j.log.writes.every((w) => w.base === 1000 && w.create === false))
+  j.refuse = { ...EIO, message: 'ENOSPC: no space left on device' }
+  await j.wait(5_000)
+  assert.deepEqual(j.told(), [['failed', 'io']], 'another reason is news')
+  j.refuse = null
+  await j.wait(5_000)
+  assert.equal(j.disk.text, 'day one\none ')
+  assert.deepEqual(j.told(), [['ok']])
+  const n = j.log.writes.length
+  await j.wait(20_000)
+  assert.equal(j.log.writes.length, n, 'and then nothing more')
+})
+
+test('an entry that is too long is tried again after the next key, a lost vault not by itself', async (t) => {
+  for (const kind of ['tooLarge', 'vaultLost']) {
+    const j = await journal(t)
+    await j.type('one ')
+    j.refuse = { kind, bytes: 9_000_000 }
+    await j.wait(PAUSE)
+    assert.deepEqual(j.told(), [['failed', kind]])
+    await j.wait(20_000)
+    assert.equal(j.log.writes.length, 1, kind)
+    j.refuse = null
+    if (kind === 'tooLarge') { await j.type('two '); await j.wait(PAUSE) } else await j.view.retry()
+    assert.equal(j.disk.text, j.editor.value)
+    assert.deepEqual(j.told(), [['ok']])
+    t.mock.timers.reset()
+  }
+})
+
+test('after a conflict nothing is written by itself, and typing goes on', async (t) => {
+  const j = await journal(t)
+  await j.type('one ')
+  j.outside('theirs\n')
+  await j.wait(PAUSE)
+  assert.deepEqual(j.told(), [['conflict', 'conflict']])
+  await j.type('two ')
+  j.editor.dispatch('blur', {})
+  await j.wait(30_000)
+  assert.equal(j.log.writes.length, 1)
+  assert.deepEqual([j.editor.value, j.editor.readOnly, j.disk.text], ['day one\none two ', false, 'theirs\n'])
+  assert.equal(await j.view.flush().then(() => 'saved', (e) => e.kind), 'conflict', 'a quit must hear of it')
+  await j.wait(PAUSE)
+  assert.equal(j.log.drafts.at(-1).text, 'day one\none two ', 'the crash text goes on')
+})
+
+test('a vault that is let go is not written to by a retry', async (t) => {
+  const j = await journal(t)
+  await j.type('one ')
+  j.refuse = EIO
+  await j.wait(PAUSE)
+  j.told()
+  j.view.reset()
+  assert.deepEqual(j.told(), [['ok']])
+  j.refuse = null
+  await j.wait(20_000)
+  assert.equal(j.log.writes.length, 1)
+  assert.equal(j.disk.text, 'day one\n')
+})
+
+test('a reading that failed is tried again after 1 s, then every 5 s, while the journal is in front', async (t) => {
+  const j = await journal(t)
+  j.outside('theirs\n')
+  j.readFails = EIO
+  j.view.externalChange()
+  await beats()
+  const start = j.log.reads
+  await j.wait(900)
+  assert.equal(j.log.reads, start)
+  await j.wait(200)
+  assert.equal(j.log.reads, start + 1)
+  await j.wait(10_000)
+  assert.equal(j.log.reads, start + 3)
+  assert.deepEqual(j.log.errors, [['reload-memoir', 'io']])
+  j.view.hide()
+  await j.wait(20_000)
+  assert.ok(j.log.reads <= start + 4, 'behind a note it would take the place of the open note in the core')
+  j.view.show()
+  await beats()
+  j.readFails = null
+  await j.wait(1_100)
+  assert.equal(j.editor.value, 'theirs\n')
+  await j.type('mine ')
+  await j.wait(PAUSE)
+  assert.equal(j.disk.text, 'theirs\nmine ')
+  const end = j.log.reads
+  await j.wait(20_000)
+  assert.equal(j.log.reads, end)
+})
+
 /* ═══ A quit while somebody types (§1.6) ══════════════════════════════════ */
 
 test('flush saves what was typed during its save, up to four times, and stops at a refusal', async (t) => {
