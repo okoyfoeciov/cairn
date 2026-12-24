@@ -6,7 +6,8 @@
  * not gain a second home on disk.  Nothing here writes, and nothing here may be
  * logged: a draft can be the credentials note.
  *
- * No `electron` import, so tests/frontend/drafts.test.mjs runs it under node.
+ * No `electron` import, so tests/frontend/drafts.test.mjs and
+ * draft-store.test.mjs run it under node.
  */
 
 const KINDS = new Set(['note', 'memoir'])
@@ -33,6 +34,8 @@ export function createDraftStore() {
   const held = new Map()
   /** path -> { from, to }: the last save that landed there. */
   const landed = new Map()
+  /** The journal's path: a note's saves are all the others. */
+  let memoirPath = null
   const underway = new Set()
   let seq = 0
 
@@ -42,6 +45,15 @@ export function createDraftStore() {
     const w = landed.get(d.path)
     if (!w || w.from !== d.baseMtimeMs) return d
     return { ...d, baseMtimeMs: w.to, state: d.state === 'conflict' ? 'live' : d.state }
+  }
+
+  /** The page has nothing unsaved of this kind, so it knows its base from here on.
+   *  With an old save still remembered, text typed on an even older reading would
+   *  get a base it was not typed on, and overwrite that save without a conflict. */
+  function forgetLanded(kind) {
+    for (const path of [...landed.keys()]) {
+      if ((path === memoirPath) === (kind === 'memoir')) landed.delete(path)
+    }
   }
 
   function onLanded(call, mtimeMs) {
@@ -64,10 +76,12 @@ export function createDraftStore() {
       if (!KINDS.has(kind)) return false
       if (payload.draft === null) {
         held.delete(kind)
+        forgetLanded(kind)
         return true
       }
       const d = parse(payload.draft)
       if (d === null) return false
+      if (kind === 'memoir') memoirPath = d.path
       held.set(kind, { d: rebase(d), at: ++seq })
       return true
     },
