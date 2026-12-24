@@ -311,6 +311,13 @@ what it costs in any note. *Closed by:* pictures kept outside the text, which is
 frame the first word of a list item outgrows its row. 2 of 8 such bursts, sent by a program; 0 of 8
 with a frame between the inputs, which is what typing is. *Closed by:* nobody has met it.
 
+### LP-27 · Heavy pictures take much memory 🟡
+
+**Opened 2026-12-24.** Looking at large pictures again and again, pasted ones or previews, takes the
+page's process to 1.1 to 1.4 GB (measured). It is most likely Chromium's own store of decoded pictures;
+Cairn keeps none. There is no memory goal (CLAUDE.md), and nothing is lost if the page dies of it
+(CONTRACT §0.64).
+
 ## 2. The Properties block (§5.4.5, CONTRACT §0.24)
 
 ### PR-2 · The fold state is remembered per note-open, not per file
@@ -420,6 +427,22 @@ such feature under the block is already offset, so deleting one *lowers* the cou
 *Closed by:* inputs for number and date (with PR-7), and PR-3's list editing for the list half.
 
 ---
+
+### PR-9 · Text in a Properties field is saved when the field is left 🟡
+
+**Opened 2026-12-24.** The text of a field goes into the note when the field is left: Enter, Tab, a
+click elsewhere, another window, a quit. Until then it is in the page only. A power cut, a killed app
+or a crashed page (CONTRACT §0.64) loses it, however long ago it was typed.
+
+*Closed by:* writing the field into the note after a pause in typing, without closing it.
+
+### PR-10 · A note that ends right behind its closing `---` has no line to type in 🟡
+
+**Opened 2026-12-24.** Only other programs write such notes; in Cairn neither Backspace, Delete, a cut
+nor Ctrl+A takes that line away (tried in the app). The block is all there is on the screen, so a click
+below it goes into its last field, and `tags: work` becomes `tags: workhello`.
+
+*Closed by:* a caret behind the closing `---` that adds the line end with the first letter.
 
 ## 3. Cross-cutting
 
@@ -1049,6 +1072,27 @@ notes lets others run in between. What it costs:
 - **After a flood of changes the watcher starts again.** If the vault folder itself cannot be watched
   at that moment, the bar asks for a Refresh and only that brings the watcher back;
   `VaultInfo.watching` still says `true` meanwhile.
+- **Between the last look at a note and the rename over it lie 50 to 90 microseconds** (measured). What
+  another program writes in them is overwritten. Two Cairns on one vault are such programs for each other.
+- **A lone `\r` becomes a line ending** at the first save of a note that has one (CONTRACT §2.4.1).
+- **A conflict copy of a private note can be readable for others.** It takes the rights of the note
+  beside it, which it finds by its own name; when that had to be shortened to fit 255 bytes, it gets
+  0644.
+- **What is flushed:** on macOS the folder is not flushed after a save, and on both systems the name of a
+  new folder is not. A power cut in that moment can bring the old text back, or lose the empty folder.
+- **In a folder with a default ACL** a note without an ACL of its own takes the folder's at a save, so the
+  users named there can read it. A note with the rights 0600 stays closed (measured).
+- **A trash folder that another user has prepared** at the top of a shared disk is used as it is. A
+  private note in it stays closed, but that user can see its name and remove it.
+- **A folder that is swapped for a link during a command** is followed (X-16).
+- **A disk that lies:** a false "no such file" at a rename, or an NFS server that carries out a move a
+  second time, is believed.
+- **A helper program of the core inherits its open files.** It is `/bin/sh`, `cp` or `df`, and lives for
+  moments.
+- **A hostile page of Cairn can hold up saves** with many commands. No text from outside runs as code
+  (CONTRACT §0.60).
+- **A row of a file that was gone stayed in the sidebar once** for more than 3.5 s. The cause was not
+  found, and it did not happen again in 459 rounds of files that another program replaced.
 
 ### X-22 · Search: the edges of its pattern engine 🟡
 
@@ -1064,7 +1108,12 @@ notes lets others run in between. What it costs:
   ripgrep, or the other way round. A class with more than 256 properties and negations in it is
   refused.
 - **A pattern that counts** is slow: `/a.{50}\d{5}/` takes 0.3 to 0.45 s per thread on the 10 MB
-  corpus, where ordinary queries take 15 to 35 ms. A new key press ends it.
+  corpus, where ordinary queries take 15 to 35 ms. A few that are made to be slow run up to 40 s. A new
+  key press ends them.
+- **A note with a pasted picture is not found by its text.** The picture is one line of base64, and a note
+  with a line of 64 KiB or more is skipped (spec-05 §5.4); the count line says "1 skipped" and no name.
+  **For the user to decide:** leaving the data of a picture out of the search was tried in a copy, about 25
+  lines, and then all 8 searches found their note.
 - **A UTF-16 note is searched, with two exceptions** that hardly exist: in one with a NUL character
   in its first 64 KiB the part before it is not searched, and in one with two byte order marks the
   second counts as text.
@@ -1094,6 +1143,36 @@ back. The cost is only the cap: with more than 2,000 entries the newest are not 
 browser that was not running when a link was clicked has 12 of 14 cores until it is closed (measured on
 the one such processor there is here). *Closed by:* giving the cores back around `open_external`, which
 costs about 14 ms for each link.
+
+### X-26 · Where the last words can still be lost 🟡
+
+**Opened 2026-12-24.** A quit, a shutdown and a `SIGTERM` save first (CONTRACT §1.6), and the main
+process holds the text of a page that crashes (§0.64). What is left:
+
+- **A logout that ends every process at once** gives nobody the time to save: what was typed since the
+  last save is gone, at most 5 s. Two ways were tried and not taken. Writing the held text from the main
+  process when the page dies came too late in 14 of 16 runs and left hidden files with the whole text in
+  the vault. The switch that keeps the main process alive longer would make a computer with a broken
+  graphics driver start that process for ever.
+- **A credential that was typed and not sent** waits in the page alone, on purpose. A quit asks about it;
+  a crash of the page loses it.
+- **The first keys after Mod-2** go nowhere while `Memoir.md` is still being read. That takes a slow
+  disk.
+- **Text typed past 8 MB cannot be saved.** The bar says so at once, and the text stays on the screen.
+
+### X-27 · Installing a package over an open Cairn 🟡
+
+**Opened 2026-12-24.** Quit Cairn before you install another package: as long as the old one is open,
+starting Cairn only brings its window to the front. Use `sudo dpkg -i`; `apt install` does nothing,
+because every build is version 1.0.0. After an install over an open Cairn, a crash of its page can leave
+a dead window for about 33 s (measured), and then it goes on.
+
+### X-28 · Four refusals of the disk that nobody sees 🟡
+
+**Opened 2026-12-24. For the user to decide.** A click on a note that may not be read or is not UTF-8,
+New note in a read-only folder, and a drop on one do nothing and say nothing; the reason is only in the
+console. After the click the old note stays open, so one can type into the wrong note. No text is lost.
+*Closed by:* the dialog that a refused delete already uses, with the reason.
 
 ## 4. What is verified, and what only looks it
 
