@@ -25,7 +25,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { after } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -358,6 +358,14 @@ test('nothing goes to the trash while the trash is not ours', (t) => {
 
 /* ══ case 1: killed in the middle of a save ══ */
 
+/** On macOS a save starts `cp` with paths, and that goes on for a moment when the core
+ *  is killed. It can make the temporary file anew after the sweep; the next open takes
+ *  it. Here there is no next one. */
+async function orphansEnded(dir: string): Promise<void> {
+  if (process.platform !== 'darwin') return
+  while (spawnSync('pgrep', ['-f', `/bin/cp .*${basename(dir)}`]).status === 0) await sleep(5)
+}
+
 test('killed at any moment, the note is whole and the next open cleans up', async (t) => {
   const text = Buffer.from('NEW '.repeat(1024 * 1024))
   let wrote = 0
@@ -392,6 +400,7 @@ test('killed at any moment, the note is whole and the next open cleans up', asyn
       child.kill('SIGKILL')
     }
     assert.equal(await ended, 'SIGKILL', 'the writer ended by itself')
+    await orphansEnded(f.root)
 
     const now = readFileSync(f.abs('Misc.md'))
     const isNew = now.equals(text)

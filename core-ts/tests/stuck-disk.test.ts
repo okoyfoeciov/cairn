@@ -270,9 +270,17 @@ class App {
   save(rel: string, text: string): Promise<unknown> {
     return this.client.writeNote(rel, new TextEncoder().encode(text), 0, null, false)
   }
+  /** Until a change of another program is told. On macOS a new watch hears nothing for
+   *  a moment; what it missed is looked for, but not on a disk that is dead by then. */
+  async watches(vault: string): Promise<void> {
+    const told = this.epochs.length
+    writeFileSync(join(vault, 'Before.md'), 'x')
+    await until('the watcher tells', () => this.epochs.length > told)
+  }
   /** Another program makes a note, and the watcher has heard of it when this ends.
    *  It waits for more before it says so. */
   async noteAppears(vault: string): Promise<void> {
+    await this.watches(vault)
     writeFileSync(join(vault, 'New.md'), 'x')
     for (let i = 0; i < 2; i++) await this.client.currentVault()
   }
@@ -613,6 +621,7 @@ describe('a dead disk', { concurrency: true, timeout: 30_000 }, () => {
     const local = newDisk('local')
     const app = await App.start()
     await app.client.openVault(nas.vault)
+    await app.watches(nas.vault)
     writeFileSync(join(nas.vault, 'New.md'), 'x')
     nas.die()
     await nas.holds('the core')

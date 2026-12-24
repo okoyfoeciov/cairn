@@ -83,6 +83,17 @@ async function until(what: string, done: () => boolean): Promise<void> {
   }
 }
 
+/** On macOS a new watch hears nothing for a moment, and then also of what was made
+ *  before it. The page is told nothing of this file. */
+async function untilHeard(root: string, heard: (name: string) => boolean): Promise<void> {
+  await until('the watch hears', () => {
+    writeFileSync(join(root, '.heard'), 'x')
+    return heard('.heard')
+  })
+  unlinkSync(join(root, '.heard'))
+  await sleep(300)
+}
+
 /** Everything the core says to the page. Its trash takes nothing. */
 class Page implements CoreHost {
   readonly events: { event: string; payload: unknown }[] = []
@@ -275,6 +286,8 @@ test('a whole session writes the user’s notes into the vault and nothing else'
   const seen = new Set<string>()
   const spy = watch(root, (_event, name) => seen.add(name ?? ''))
   t.after(() => spy.close())
+  await untilHeard(root, (name) => seen.has(name))
+  seen.clear()
 
   /** Runs one command. `change` is all it may do to the vault: a new text for a
    *  path, or null for a path that goes. */
@@ -988,9 +1001,12 @@ test('a refresh announces a change once when the watcher had just heard of it', 
   writeFileSync(note, 'before\n')
   utimesSync(note, 1_000_000_000, 1_000_000_000)
   const event = Promise.withResolvers<void>()
-  recordWatches(t, (abs) => abs === note && event.resolve())
+  let isWritten = false
+  const { heard } = recordWatches(t, (abs) => isWritten && abs === note && event.resolve())
   const { core, page } = open(t, root)
   read(core, 'Open.md')
+  await untilHeard(root, (name) => heard.includes(join(root, name)))
+  isWritten = true
   writeFileSync(note, 'after\n')
   await event.promise
   assert.deepEqual(page.events, [], 'premise: it still waits for a quiet moment')
@@ -1027,6 +1043,7 @@ test('a linked folder is neither listed nor watched, and no command goes through
   const { made, heard } = recordWatches(t)
   const { core, page, info } = open(t, root)
   assert.deepEqual([info.nNotes, info.nDirs], [1, 0])
+  await untilHeard(root, (name) => heard.includes(join(root, name)))
 
   /* One that appears while the vault is open, too. */
   symlinkSync(outside, join(root, 'later'))
@@ -1039,7 +1056,9 @@ test('a linked folder is neither listed nor watched, and no command goes through
   await page.first(TREE_CHANGED)
 
   assert.deepEqual([...made.keys()], [root])
-  assert.deepEqual([...new Set(heard)], [join(root, 'Real2.md')])
+  assert.ok(heard.includes(join(root, 'Real2.md')))
+  const inLinks = heard.filter((abs) => !abs.startsWith(root) || /\/(link|later)\//.test(abs))
+  assert.deepEqual(inLinks, [], 'nothing behind a link is heard')
   assert.ok(treeHolds(core, 'Real2') && !treeHolds(core, 'link') && !treeHolds(core, 'later'))
   for (const rel of ['link', 'link/Linked.md', 'later/Deep/New.md']) {
     assert.deepEqual(await refusal(() => save(core, rel, 'x', null)), { kind: 'notFound', path: rel })

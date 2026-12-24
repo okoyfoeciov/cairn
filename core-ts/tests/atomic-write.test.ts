@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
 
 import { atomicWrite, cpRest, seams, writeNote } from '../src/atomic-write.ts'
@@ -717,6 +718,14 @@ test('killed between the write and the rename: the old text, and debris the swee
   assert.deepEqual(readdirSync(dir), ['Note.md'])
 })
 
+/** On macOS a save starts `cp` with paths, and that goes on for a moment when the core
+ *  is killed. It can make the temporary file anew after the sweep; the next open takes
+ *  it. Here there is no next one. */
+async function orphansEnded(dir: string): Promise<void> {
+  if (process.platform !== 'darwin') return
+  while (spawnSync('pgrep', ['-f', `/bin/cp .*${basename(dir)}`]).status === 0) await sleep(5)
+}
+
 test('killed at any moment: the note is the old text or the new, never torn', async (t) => {
   const before = Buffer.from('OLD '.repeat(256 * 1024))
   const after = Buffer.from('NEW '.repeat(1024 * 1024))
@@ -749,6 +758,7 @@ test('killed at any moment: the note is the old text or the new, never torn', as
     const gone = new Promise((resolve) => child.once('exit', resolve))
     child.kill('SIGKILL')
     await gone
+    await orphansEnded(dir)
 
     const now = readFileSync(abs)
     assert.ok(
