@@ -22,6 +22,7 @@
 import { paintIcons } from './icons'
 import { saveProblem } from './conflict-copy'
 import { emitGeometryReport, emitWindowControl, onWindowState } from './ipc'
+import type { MemoirView } from './memoir'
 import { modalIsOpen } from './modal'
 import { hideTabUntilWired, type TabId } from './tabstrip'
 
@@ -557,7 +558,9 @@ export function clearWatchDegraded(root: ParentNode = document): void {
  * from `main.editor`, which outlives every bar, following the sidebar-banner
  * rule one section up. */
 
-export type NoteBarState = 'conflict' | 'detached' | 'unsaved'
+export type NoteBarState =
+  | 'conflict' | 'detached' | 'unsaved'
+  | 'journal-conflict' | 'journal-gone' | 'journal-unsaved'
 
 export const NOTE_BAR_TEXT: Record<NoteBarState, { line: string; buttons: Array<[string, string]> }> = {
   conflict: {
@@ -573,6 +576,19 @@ export const NOTE_BAR_TEXT: Record<NoteBarState, { line: string; buttons: Array<
     line: 'This note is not saved.',
     buttons: [['Try again', 'note-retry']],
   },
+  /* The Memoir page has a buffer of its own, and the same three troubles. */
+  'journal-conflict': {
+    line: 'The journal changed on disk.',
+    buttons: [['Keep mine', 'note-keep'], ['Reload from disk', 'note-reload']],
+  },
+  'journal-gone': {
+    line: 'The journal was renamed or removed outside the app.',
+    buttons: [['Save it again', 'note-saveagain'], ['Discard', 'note-discard']],
+  },
+  'journal-unsaved': {
+    line: 'This journal entry is not saved.',
+    buttons: [['Try again', 'note-retry']],
+  },
 }
 
 /** `err` is what refused the save, for the state that says why. */
@@ -586,7 +602,7 @@ export function setNoteBar(state: NoteBarState | null, root: ParentNode = docume
     return
   }
   const copy = NOTE_BAR_TEXT[state]
-  const text = state === 'unsaved' ? copy.line + ' ' + saveProblem(err) : copy.line
+  const text = state.endsWith('unsaved') ? copy.line + ' ' + saveProblem(err) : copy.line
   if (existing) {
     if (existing.dataset.state !== state) {
       existing.remove()
@@ -669,6 +685,8 @@ export interface ChromeDeps {
   reloadFromDisk(): Promise<void>
   saveAsPrompt(): void
   discardNote(): void
+  /** The same bar over the Memoir page. */
+  journal: Pick<MemoirView, 'keepMine' | 'reloadFromDisk' | 'retry' | 'saveAgain' | 'discard'>
   onError(err: unknown, context: string): void
 }
 
@@ -865,6 +883,16 @@ export function wireChrome(deps: ChromeDeps, root: ParentNode = document): Chrom
   on(root.querySelector('main.editor'), 'click', (ev) => {
     const t = ev.target
     if (!(t instanceof Element)) return
+    if (t.closest<HTMLElement>('.note-bar')?.dataset.state?.startsWith('journal-')) {
+      // None of them rejects: what comes of it is a new state, and a new bar.
+      const { journal } = deps
+      if (t.closest('.note-keep')) void journal.keepMine()
+      else if (t.closest('.note-reload')) void journal.reloadFromDisk()
+      else if (t.closest('.note-retry')) void journal.retry()
+      else if (t.closest('.note-saveagain')) void journal.saveAgain()
+      else if (t.closest('.note-discard')) journal.discard()
+      return
+    }
     if (t.closest('.note-keep')) guard(deps.keepMine(), 'keep-mine')
     else if (t.closest('.note-reload')) guard(deps.reloadFromDisk(), 'reload-note')
     else if (t.closest('.note-saveas')) deps.saveAsPrompt()

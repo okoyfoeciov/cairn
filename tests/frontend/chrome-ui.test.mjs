@@ -2574,6 +2574,35 @@ test('F66: every button reaches its dep', () => {
   // the keydown listener dies with this test's document anyway.
 })
 
+test('the bar over the journal has its own words, and its buttons go to the journal alone', () => {
+  const { doc } = installDom()
+  const { root, main } = editorFixture(doc)
+  const calls = []
+  const called = (who, own = {}) => new Proxy(own, {
+    get: (_t, name) => own[name] ?? ((...a) => { calls.push([who, name, ...a]); return Promise.resolve() }),
+  })
+  const handle = C.wireChrome(called('note', { journal: called('journal') }), root)
+  const bars = [
+    ['journal-conflict', undefined, 'The journal changed on disk.',
+      [['Keep mine', 'note-keep', 'keepMine'], ['Reload from disk', 'note-reload', 'reloadFromDisk']]],
+    ['journal-gone', undefined, 'The journal was renamed or removed outside the app.',
+      [['Save it again', 'note-saveagain', 'saveAgain'], ['Discard', 'note-discard', 'discard']]],
+    ['journal-unsaved', { kind: 'io', message: 'ENOSPC: no space left on device' },
+      'This journal entry is not saved. ENOSPC: no space left on device', [['Try again', 'note-retry', 'retry']]],
+  ]
+  for (const [state, err, line, buttons] of bars) {
+    handle.noteState(state, err)
+    const [bar] = noteBar(main)
+    assert.equal(bar.querySelectorAll('.note-bar-line')[0].textContent, line)
+    assert.deepEqual(barButtons(bar), buttons.map(([label]) => label))
+    for (const [, cls, does] of buttons) {
+      calls.length = 0
+      main.dispatch('click', { target: bar.querySelectorAll('.' + cls)[0] })
+      assert.deepEqual(calls, [['journal', does]])
+    }
+  }
+})
+
 /* F56: shortcuts stay dead under a modal. ⌘⇧O under a delete confirm opened
  * the vault popover above the dialog; switching vaults re-resolved the
  * pending relative path in the new vault. */
