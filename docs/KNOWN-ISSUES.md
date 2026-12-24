@@ -969,35 +969,38 @@ These are their edges, recorded so nobody mistakes them for regressions or for c
   (measured). The packaged `cairn` does not (measured).
 - **ai-service logs a 404 for the CORS preflight,** once per burst (Chromium caches the preflight).
 
-### X-18 · The core has never run on macOS 🔴
+### X-18 · The core on macOS: what nobody has tried, and what is weaker there 🟡
 
-**Opened 2026-12-23.** Everything in `core-ts/` was written and tested on Debian. Its tests run some
-macOS branches with a changed `process.platform`, which shows the logic and not the system. Never run
-on a Mac:
+**Opened 2026-12-23.** `release.yml` runs the core's tests on GitHub's Mac (macOS 15, APFS) with Node 24,
+then the engine suites and `trash-refused`. Nothing is published before they pass. With Electron's own
+node the core's tests passed there too, but by hand (X-26). Never run on a Mac:
 
-- the core's own tests, five of which need a disk that ignores case and skip here;
-- the trash through Electron's `shell.trashItem` (CONTRACT §7.3.1), a refusal of it included
-  (`electron-shell/trash-refused.test.mjs` runs there, and touches nothing of the user's);
-- one recursive `fs.watch` for the whole vault;
-- `/bin/cp` for a note's Finder tags and access list, and the permanent delete of a folder with
-  folders in it;
-- the shell that asks whether a disk answers (`disk-probe.ts`), with `/bin/df` on a dead mount.
+- a trash that is ACCEPTED, through Electron's `shell.trashItem` (CONTRACT §7.3.1). The tests have a
+  stand-in for it, and only the refusal is the real one;
+- a note with a Finder tag or an access list, in the signed app. An extended attribute is tested;
+- `/bin/df` on a dead mount (`disk-probe.ts`), and a disk that is not APFS. HFS+ and exFAT were only
+  played on Linux.
 
 Known to be weaker there, by construction:
 
-- **an edit of the open note is also looked for every 500 ms**, because FSEvents can stay silent about
-  a file that is written through an open handle;
+- **a change that no event told is found by a look** (CONTRACT §0.22.7), up to two seconds later, and
+  in a vault of several hundred folders up to three. If it is only another text in a note that is not
+  open, it is found when the window gets the focus. On exFAT a folder's time may not move when
+  something in it changes (not measured), and then the focus finds that, too;
+- **a file that is written through an open handle is told only when it is closed.** The open note is
+  looked at every 500 ms, so an edit of it is found meanwhile;
 - **a permanent delete goes by paths.** Between the look at a folder and the delete of what is in it,
   another program could put a link there. On Linux the folder is held open, so that cannot happen;
 - **a folder that is renamed by another program in the middle of a save** can keep one
   `.<name>.tmp-…` file, which the sweep of a later open removes;
+- **the `cp` that a save starts outlives a core that is killed**, by some milliseconds, and can still
+  make its hidden `.tmp-…` file, a whole copy of the note. The next open sweeps it, unless it comes
+  within that moment (measured: 8 of 100 when the sweep came at once, 0 of 150 after the `cp`);
 - **one file that never answers on a disk that does** holds the core for good. On Linux the core is
   given up after 15 s (X-19); macOS does not tell how long a thread has waited.
 
-*Closed by:* `node --test core-ts/tests/*.test.ts` and `trash-refused.test.mjs` on a Mac, then one
-save of a note with a Finder tag, one accepted trash, and one permanent delete of a folder, in the
-signed app. `release.yml` runs those tests on GitHub's Mac and publishes nothing before they pass, but
-it has not run yet.
+*Closed by:* one save of a note with a Finder tag, one accepted trash, and one permanent delete of a
+folder, in the signed app on a Mac.
 
 ### X-19 · A disk that stops answering 🟡
 
@@ -1046,8 +1049,8 @@ notes lets others run in between. What it costs:
 - **A file that takes the open note's place with the same time and the same size is not announced**
   (another text of equal length, with its time copied). The next save replaces it without asking,
   because a save knows an outside edit by the time alone.
-- **After a flood of changes the watcher starts again.** If the vault folder itself cannot be watched
-  at that moment, the bar asks for a Refresh and only that brings the watcher back;
+- **After a flood of changes the watcher starts again** (Linux). If the vault folder itself cannot be
+  watched at that moment, the bar asks for a Refresh and only that brings the watcher back;
   `VaultInfo.watching` still says `true` meanwhile.
 
 ### X-22 · Search: the edges of its pattern engine 🟡
@@ -1094,6 +1097,27 @@ back. The cost is only the cap: with more than 2,000 entries the newest are not 
 browser that was not running when a link was clicked has 12 of 14 cores until it is closed (measured on
 the one such processor there is here). *Closed by:* giving the cores back around `open_external`, which
 costs about 14 ms for each link.
+
+### X-26 · Electron's own node sometimes does not end a process or a thread 🟡
+
+**Opened 2026-12-24.** At its end Node waits for the background work of V8, and there a thread that
+compiles can be waiting for the main one: both wait for ever. Seen with Electron 39.8.3 (node
+22.22.1), never with node 24, by running test files with `ELECTRON_RUN_AS_NODE=1`:
+
+- `search-file.test.ts` had passed all its tests and did not end in 7 of 90 runs on Debian, and in 0
+  of 234 with `--no-concurrent-recompilation`. On GitHub's Mac 2 of 12 runs of it did not end, and a
+  stack sample shows the main thread in `NodePlatform::DrainTasks`;
+- the switch is not enough for everything: of 6 complete runs with it on Debian one had not ended
+  after 100 s (the others took 40), and one broke off in the middle of `client.test.ts`, as when
+  `worker.terminate()` never answers. Why is not known.
+
+**What it means for the app:** a thread that the core has ended may stay behind. Quitting does not wait
+for it: after half a second the app ends itself (X-19). `release.yml` runs the core's tests with node
+24 only, or such a hang would stop a release; of its engine suites only `trash-refused` starts
+Electron. By hand, `--single-threaded` never hung (over 1,000 files), but it makes `query.test.ts`
+slower than its limit allows.
+
+*Closed by:* an Electron whose node no longer does this.
 
 ## 4. What is verified, and what only looks it
 
