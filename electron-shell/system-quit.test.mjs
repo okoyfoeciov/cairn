@@ -35,6 +35,14 @@ process.on('SIGUSR2', () => {
 })
 `)
 
+const PAGE_GONE = join(own, 'page-gone.cjs')
+writeFileSync(PAGE_GONE, `
+const { webContents } = require('electron')
+process.on('SIGUSR2', () => {
+  for (const wc of webContents.getAllWebContents()) wc.emit('render-process-gone', {}, { reason: 'clean-exit', exitCode: 0 })
+})
+`)
+
 async function until(what, fn, ms = 8000) {
   const end = Date.now() + ms
   let last
@@ -73,6 +81,43 @@ async function conflict(app) {
   utimesSync(join(app.vault, NOTE), later, later)
   await until('the conflict bar is up', () => app.evaluate(`/Keep mine/.test(document.body.innerText)`))
 }
+
+/** The page does nothing else for `ms`: no key, no answer to a close. */
+const hang = (app, ms) => app.evaluate(`(setTimeout(() => { const end = performance.now() + ${ms}; while (performance.now() < end); }, 0), 1)`)
+
+describe('a close that the page does not answer', { concurrency: 2 }, () => {
+  test('with nothing typed the app does not wait for it', { skip: SKIP }, async () => {
+    const app = await start()
+    try {
+      await hang(app, 9000)
+      await sleep(100)
+      const t = performance.now()
+      process.kill(app.pid, 'SIGTERM')
+      assert.equal(await ending(app), 0)
+      const ms = performance.now() - t
+      assert.ok(ms > 1500 && ms < 5000, `it ended after ${Math.round(ms)} ms`)
+    } finally { await app.close() }
+  })
+
+  // `clean-exit` cannot be made to order: it depends on which of the app's processes
+  // the system stops first.  So the page only hangs, and the news of its end is made up.
+  test('nor for a page that the system has stopped, whatever was typed', { skip: SKIP }, async () => {
+    const app = await start({ args: ['-r', PAGE_GONE] })
+    try {
+      await type(app, 'last words\n')
+      await sleep(250)
+      await hang(app, 20_000)
+      await sleep(100)
+      process.kill(app.pid, 'SIGUSR2')
+      await until('the page counts as ended', async () => /render-process-gone reason=clean-exit/.test(app.stderr()))
+      const t = performance.now()
+      process.kill(app.pid, 'SIGTERM')
+      assert.equal(await ending(app), 0)
+      const ms = performance.now() - t
+      assert.ok(ms > 1500 && ms < 5000, `it ended after ${Math.round(ms)} ms`)
+    } finally { await app.close() }
+  })
+})
 
 describe('the system ends the app', { concurrency: 2 }, () => {
   test('SIGTERM saves, also the second one after "Keep editing"', { skip: SKIP }, async () => {

@@ -287,6 +287,9 @@ const writeNoteNative = COMMANDS.write_note
 COMMANDS.write_note = (args) => drafts.track(args, () => writeNoteNative(args))
 /** From the page's death until its replacement answers: nobody can flush. */
 let pageDown = false
+/** The same, but also after an end that nothing replaces (`clean-exit`: the system
+ *  stopped the page).  A close need not wait for a page that will never answer. */
+let pageGone = false
 /** How long a reload waits for a save the dead page had under way. */
 const SAVE_WAIT_MS = 2_000
 
@@ -345,7 +348,7 @@ ipcMain.on('cairn:emit', (_e, event, payload) => {
   // The first publish waits until the page says it is listening: sent any earlier
   // it reaches nobody, and a window that starts maximized shows the wrong glyph.
   if (event === 'frontend-ready') emitWindowState(true)
-  if (event === 'frontend-ready') pageDown = false
+  if (event === 'frontend-ready') pageDown = pageGone = false
   if (event === 'window-control') handleWindowControl(payload)
   if (event === 'reload-ready' && reloadRequested) {
     clearReloadRequest()
@@ -404,7 +407,11 @@ core.start(
     else app.exit(code)
   },
   prefsPath(),
-  { trashItem: (abs) => shell.trashItem(abs) }
+  {
+    trashItem: (abs) => shell.trashItem(abs),
+    // Whether a page that is slow to answer a close still has text to save.
+    held: () => !pageGone && !drafts.empty(),
+  }
 )
 
 /* The two ways in which the system ends the app take §1.6's handshake, and take it
@@ -623,6 +630,7 @@ app.whenReady().then(async () => {
   win.webContents.on('render-process-gone', (_e, details) => {
     const reason = details ? details.reason : 'unknown'
     console.error('cairn: render-process-gone reason=' + reason)
+    pageGone = true
     if (reason === 'clean-exit' || !win || win.isDestroyed()) return
     pageDown = true
     const reload = () => { if (win && !win.isDestroyed()) win.webContents.reload() }
