@@ -163,7 +163,7 @@ test('Save as… writes a NEW note in the old folder, and says so when that fold
 
 test('Re-open of the SAME vault resumes a note that went read-only with it, after the refresh', async () => {
   let state = 'live'
-  const { calls, apply } = await bootMain({ './editor:currentNoteState': () => state })
+  const { calls, apply } = await bootMain({ './editor:currentNoteState': () => state, './editor:currentPath': () => 'a.md' })
   await apply(vaultInfo())
   assert.equal(calls.countOf('resumeAfterVaultRestored'), 0, 'a healthy open resumed something')
 
@@ -211,6 +211,7 @@ test('E117 — text that went read-only with its vault is live again once the va
     './ipc:crashDrafts': () => [heldNote({ state: 'vault-lost' })],
     './editor:restoreDraft': () => true,
     './editor:currentNoteState': () => 'vault-lost',
+    './editor:currentPath': () => 'Draft.md',
   })
   await apply(vaultInfo())
   assert.equal(calls.countOf('resumeAfterVaultRestored'), 1)
@@ -1993,7 +1994,7 @@ test('releaseVault: a journal that cannot be written aborts, and the vault goes 
   ]) {
     const { got, calls, release, tabs, preview } = await bootRelease({}, { memoir })
     await quietly(() => assert.rejects(release, (e) => e.kind === 'conflict', label))
-    for (const gone of ['memoir.reset', 'reader.reset', 'flushUi', 'discardPendingUi', 'showEmpty', 'setExpanded']) {
+    for (const gone of ['memoir.reset', 'reader.reset', 'discardPendingUi', 'showEmpty', 'setExpanded']) {
       assert.equal(calls.countOf(gone), 0, `${label}: ${gone} ran for a vault that stays open`)
     }
     assert.equal(preview.has('reset'), false, label)

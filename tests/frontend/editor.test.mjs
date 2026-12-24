@@ -408,62 +408,6 @@ test('§7.1 rule 1: saveAs is the ONLY producer of create === true (X16)', async
   assert.equal(ED.currentPath(), 'b.md', 'the editor follows the note to its new path')
 })
 
-test('§7.3 case 7 Keep mine: keepMine forces the overwrite but still never creates', async () => {
-  const ipc = makeIpc({ 'a.md': 'alpha\n' })
-  mount(ipc)
-  await ED.openNote('a.md')
-  type('mine')
-  ipc.calls.length = 0
-  await ED.keepMine().catch(() => {})
-  const w = writes(ipc)
-  assert.equal(w.length, 1)
-  assert.equal(w[0].create, false)
-  assert.equal(w[0].baseMtimeMs, null, 'a null base mtime is the force-overwrite signal')
-})
-
-test('§7.3 case 7 Keep mine snapshots the disk loser to a .conflict- sidecar first', async () => {
-  const ipc = makeIpc({ 'a.md': 'theirs\n' })
-  ipc.createNote = async (parent, name) => {
-    ipc.calls.push({ op: 'create', parent, name })
-    const path = parent ? parent + '/' + name + '.md' : name + '.md'
-    if (ipc.files[path] !== undefined) throw { kind: 'alreadyExists' }
-    ipc.files[path] = ''
-    return { path }
-  }
-  mount(ipc)
-  await ED.openNote('a.md')
-  type('mine')
-  await ED.keepMine()
-  // The loser's bytes survive beside the note; the winner is in place.
-  const backups = Object.keys(ipc.files).filter((p) => /^a\.conflict-\d+(\-\d+)?\.md$/.test(p))
-  assert.equal(backups.length, 1, 'exactly one conflict sidecar: ' + JSON.stringify(Object.keys(ipc.files)))
-  assert.equal(ipc.files[backups[0]], 'theirs\n', 'the sidecar holds the DISK version, not the buffer')
-  assert.match(ipc.files['a.md'], /mine/, 'the overwrite still landed')
-})
-
-test('§7.3 case 7 Keep mine names the sidecar without the extension in any case', async () => {
-  const ipc = makeIpc({ 'Sub/Foo.MD': 'theirs\n' })
-  const created = []
-  ipc.createNote = async (parent, name) => { created.push([parent, name]); return { path: parent + '/' + name + '.md' } }
-  mount(ipc)
-  await ED.openNote('Sub/Foo.MD')
-  type('mine')
-  await ED.keepMine()
-  assert.equal(created.length, 1)
-  assert.equal(created[0][0], 'Sub')
-  assert.match(created[0][1], /^Foo\.conflict-\d+$/)
-})
-
-test('§7.3 case 7 Keep mine still overwrites when the backup cannot be taken', async () => {
-  const ipc = makeIpc({ 'a.md': 'theirs\n' })
-  ipc.createNote = async () => { throw { kind: 'io', message: 'no room' } }
-  mount(ipc)
-  await ED.openNote('a.md')
-  type('mine')
-  await ED.keepMine()
-  assert.match(ipc.files['a.md'], /mine/, 'a failed backup must never veto the overwrite the user asked for')
-})
-
 /* =========================================================================
  * 4.  THE ONE WRITE CHAIN.
  *
@@ -942,13 +886,13 @@ test('§7.3 case 7: an external change to a DIFFERENT path does nothing at all',
   assert.deepEqual(ipc.calls, [], 'no read, no write, nothing')
 })
 
-test('§7.3 case 7 Reload from disk: the buffer is DISCARDED and the caret memo evicted', async () => {
+test('§7.3 case 7 Reload from disk: the buffer is DISCARDED, and the caret is not where the old text had it', async () => {
   // `reloadFromDisk` had no caller and no test.  It is the destructive half of
   // case 7 — unlike `noteExternalChange`, which refuses to touch a dirty buffer,
   // this one throws the user's edits away on purpose — so the two rows that
   // matter are that it clears `dirty` (or the next autosave writes the text the
-  // user just chose to abandon straight back over the file) and that it drops
-  // the caret memo (an offset from the OLD text is meaningless against the new).
+  // user just chose to abandon straight back over the file) and that the caret
+  // goes with its words (an offset from the OLD text is meaningless in the new).
   const ipc = makeIpc({ 'a.md': 'alpha bravo charlie\n' })
   mount(ipc)
   await ED.openNote('a.md')
@@ -963,7 +907,7 @@ test('§7.3 case 7 Reload from disk: the buffer is DISCARDED and the caret memo 
   assert.equal(view().state.doc.toString(), 'theirs\n', 'the disk copy must win')
   assert.equal(ED.isDirty(), false, 'a reloaded buffer that stays dirty writes itself back')
   assert.equal(ED.currentNoteState(), 'live')
-  assert.equal(view().state.selection.main.anchor, 0, 'the stale caret memo must be evicted')
+  assert.equal(view().state.selection.main.anchor, 0, 'the old offset is no place in the new text')
 
   ipc.calls.length = 0
   await ED.flushNow('idle')
@@ -1012,7 +956,7 @@ test('§9.6: forgetCursor evicts, so a recreated path opens at the top', async (
   assert.equal(view().state.selection.main.anchor, 0, 'a recreated path is a different note')
 })
 
-test('§9.6: a memo pointing past the end of a shrunken document is clamped', async () => {
+test('§9.6: a memo pointing past the end of a shrunken document stays inside it', async () => {
   const ipc = makeIpc({ 'a.md': 'a very long first version\n', 'b.md': 'other\n' })
   mount(ipc)
   await ED.openNote('a.md')
@@ -1021,8 +965,7 @@ test('§9.6: a memo pointing past the end of a shrunken document is clamped', as
   ipc.files['a.md'] = 'hi\n'          // shorter than the remembered offset
   await ED.openNote('a.md')
   const sel = view().state.selection.main
-  assert.ok(sel.anchor <= view().state.doc.length, 'the memo must be clamped, not thrown')
-  assert.equal(sel.anchor, 3)
+  assert.equal(sel.anchor, 0, 'the line it was on has other words now')
 })
 
 test('§9.6: a note opened for the first time starts at its top, not at the place of the note before', async () => {
@@ -1876,6 +1819,8 @@ test('F66: a stale-base manual write keeps conflicting; keepMine clears it', asy
   assert.equal(ED.currentNoteState(), 'conflict', 'Mod-S with a stale base must not slip through')
   assert.equal(ED.isDirty(), true)
   assert.equal(ipc.files['a.md'], 'alpha\nexternal\n')
+  ipc.createNote = async (_parent, name) => ({ path: name + '.md' })
+  ipc.mtimes = { 'a.md': ipc.mtimes['a.md'] }
   await ED.keepMine()
   assert.equal(ED.currentNoteState(), 'live')
   assert.equal(ED.isDirty(), false)

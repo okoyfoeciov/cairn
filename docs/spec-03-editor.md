@@ -611,7 +611,11 @@ text lives in widget DOM until commit), cancels both timers, and flushes:
 export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kind: string }> {
   cancelTimers()
   commitFocusedWidgetEditor()
-  try { await flushNow("close") }
+  try {
+    await flushNow("close")
+    // Typed while that save ran: again, at most ten times in all.
+    for (let i = 1; i < 10 && dirty && noteState === "live"; i++) await flushNow("close")
+  }
   catch (e) { return { ok: false, kind: (e as VaultError).kind } }
   // A resolved flush is not proof of a write: a conflicted or detached note
   // resolves "skipped" with the buffer intact. Report it as a refusal.
@@ -677,8 +681,8 @@ back `alreadyExists` (CONTRACT.md §7.1 step 1c), so neither value of the header
 a file.
 
 `baseMtimeMs` is sent as-is; it becomes `null` (force-overwrite) in exactly two places — when the
-user picks *Keep mine* on a conflict bar, and on the Save-as write, which has no base to conflict
-against.
+user has answered `Overwrite it` after *Keep mine* could make no copy of the other version, and on the
+Save-as write, which has no base to conflict against.
 
 ### 9.5 When the note stops being the note (external change, conflict, detachment)
 
@@ -688,15 +692,15 @@ and the exact bar copy are the contract's, not restated here.
 
 | State | Entered when | autosave | `editable` compartment | CONTRACT.md |
 |---|---|---|---|---|
-| `live` | normal | on | editable | — |
+| `live` | normal; also after a save that was refused for another reason than the three below, which the editor tells main through `onSaveProblem` and tries again | on | editable | §7.2 |
 | `conflict` | a write rejects with `kind: "conflict"` | **stopped for that note** | editable | §7.2, §7.3 case 7 |
-| `detached` | the tree module reports, after a rebuild, that the open path no longer resolves — renamed or removed outside the app | **stopped** | `EditorState.readOnly.of(true)` | §7.3 case 5 |
+| `detached` | after a rebuild of the tree the open path no longer resolves — renamed or removed outside the app; or the note cannot be opened again; or a save finds no file, twice, 2 s apart. It ends when the path is there again | **stopped** | `EditorState.readOnly.of(true)` | §7.3 case 5 |
 | `vault-lost` | `nc://vault-lost` (chrome owns the banner; the editor owns the buffer) | **stopped** | `EditorState.readOnly.of(true)` | §7.3 case 8 |
 | *no note* | `open === null` | off | `EditorView.editable.of(false)` | §7.4 |
 
 The editor does **not** listen to `nc://tree-changed` — CONTRACT.md §1.4 gives that event to the
-tree and to search. The tree calls into the editor when a rebuild orphans the open path; that one
-call is the whole `detached` trigger.
+tree and to search. After every rebuild `note-tab.ts` asks the new tree for the open path, and calls
+`markDetached()` or `returnFromDetached()`.
 
 **`Save as…` — the `detached` bar's left button, specified.** The bar reads
 `This note was renamed or removed outside the app. [ Save as… ] [ Discard ]`, and **`Save as…` is the
@@ -716,12 +720,14 @@ drops the buffer to the empty state and **writes nothing, ever**.
 Two editor-side rules that follow and that no other document states:
 
 * **A clean buffer reloads silently.** On `nc://note-external-change` for the open path with
-  `dirty === false`, the editor re-reads the note and calls `view.setState(...)`, preserving the
-  cursor through §9.6's LRU. With `dirty === true` it does nothing at all until the next write
-  refuses — the conflict guard is the detector, not the event.
-* **Leaving `conflict` is a user action, never a timer.** *Keep mine* re-writes with
-  `baseMtimeMs = null`; *Reload from disk* discards the buffer after re-reading. Either way autosave
-  restarts only after the write or the reload succeeds.
+  `dirty === false`, the editor re-reads the note and calls `view.setState(...)`. It takes the common
+  beginning and the common end of the two texts, moves the caret and the selection over the change
+  between them, and keeps the line at the top of the pane where it was. The news waits while the title
+  field is open or a word is being composed. With `dirty === true` it does nothing at all until the next
+  write refuses — the conflict guard is the detector, not the event.
+* **Leaving `conflict` is a user action, never a timer.** *Keep mine* copies the other version and
+  re-writes with the time of that version; *Reload from disk* discards the buffer after re-reading.
+  Either way autosave restarts only after the write or the reload succeeds.
 
 ### 9.6 Per-note cursor memory
 

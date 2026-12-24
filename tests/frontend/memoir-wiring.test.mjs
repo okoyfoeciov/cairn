@@ -73,6 +73,7 @@ const memoirFake = (over = {}) => ({
   visible: () => false,
   flush: () => Promise.resolve(),
   isDirty: () => false,
+  unsaved: () => false,
   reset: () => {},
   externalChange: () => {},
   ...over,

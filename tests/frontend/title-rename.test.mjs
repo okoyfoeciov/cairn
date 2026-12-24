@@ -19,6 +19,7 @@ before(async () => {
   const bundle = await buildBundle(`
     export * from './src/editor.ts'
     export { titleField } from './src/livepreview.ts'
+    export { vaultApplied, vaultReleased } from './src/session.ts'
   `, { plugins: [viewShim] })
   doc = new ADocument()
   doc.documentElement.style = {}
@@ -309,4 +310,98 @@ test('a refused character never lands in the title, and the field flashes', asyn
   assert.equal(input.classList.contains('bad'), true)
   await new Promise((r) => setTimeout(r, 260))
   assert.equal(input.classList.contains('bad'), false, 'the flash lasts 200 ms')
+})
+
+test('the title closes: the caret goes into the note, but never away from another field', async () => {
+  const view = globalThis.window.__CM_VIEW__
+  const search = doc.createElement('input')
+  for (const [finish, name] of [[leave, 'a'], [enter, 'b']]) {
+    for (const elsewhere of [false, true]) {
+      const ipc = makeIpc({ 'a.md': 'x' })
+      ED.showEmpty()
+      await open(ipc, 'a.md')
+      const { el, input } = clickTitle()
+      input.value = name
+      view.hasFocus = false
+      finish(input)
+      doc.activeElement = elsewhere ? search : doc.body
+      await settle()
+      assert.equal(isOpen(el), false)
+      assert.equal(ipc.files[name + '.md'], 'x')
+      assert.equal(view.hasFocus, !elsewhere, `${name}: ${elsewhere ? 'the next words go into the note' : 'no caret anywhere'}`)
+    }
+  }
+  doc.activeElement = doc.body
+})
+
+test('a name given before a vault switch renames nothing in the next vault', async (t) => {
+  t.after(() => ED.vaultReleased())
+  const ipc = makeIpc({ 'a.md': 'x' })
+  ED.vaultApplied({ root: '/v' })
+  await open(ipc, 'a.md')
+  const before = ED.runOnWriteChain(settle)
+  const { input } = clickTitle()
+  input.value = 'b'
+  enter(input)
+  ED.showEmpty()
+  ED.vaultReleased()
+  ED.vaultApplied({ root: '/w' })
+  await open(ipc, 'a.md')
+  await before
+  await settle()
+  assert.deepEqual(ipc.log, [])
+})
+
+/* An `<input>` drops line ends, so its value is not the name it was given. */
+test('a file name with a line end in it: looking at the title renames nothing', async () => {
+  const ipc = makeIpc({ 'two\nlines.md': 'x' })
+  await open(ipc, 'two\nlines.md')
+  const createElement = doc.createElement
+  doc.createElement = (tag) => {
+    const el = createElement(tag)
+    let value = ''
+    return tag === 'input'
+      ? Object.defineProperty(el, 'value', { get: () => value, set: (v) => { value = v.replaceAll('\n', '') } })
+      : el
+  }
+  try {
+    const { el, input } = clickTitle()
+    assert.equal(input.value, 'twolines')
+    leave(input)
+    await settle()
+    assert.deepEqual([ipc.log, isOpen(el)], [[], false])
+  } finally {
+    doc.createElement = createElement
+  }
+})
+
+test('a note that changes on the disk while its title is open is shown when the title closes', async () => {
+  const view = globalThis.window.__CM_VIEW__
+  const text = () => view.state.doc.toString()
+  for (const [finish, name] of [[leave, 'a'], [enter, 'b']]) {
+    const ipc = makeIpc({ 'a.md': 'x' })
+    ED.showEmpty()
+    await open(ipc, 'a.md')
+    const { input } = clickTitle()
+    Object.defineProperty(input, 'isConnected', { get: () => input.parentNode !== null, configurable: true })
+    ipc.files['a.md'] = 'theirs'
+    input.value = 'half a na'
+    // The field has the focus, as in the app: a program can take it away.
+    const saved = [globalThis.HTMLElement, document.activeElement, view.contentDOM.contains]
+    globalThis.HTMLElement = input.constructor
+    document.activeElement = input
+    view.contentDOM.contains = (el) => el === input
+    input.blur = () => leave(input)
+    try {
+      await ED.noteExternalChange('a.md', 2, 6)
+      await settle()
+    } finally {
+      [globalThis.HTMLElement, document.activeElement, view.contentDOM.contains] = saved
+    }
+    assert.deepEqual([text(), ED.currentPath()], ['x', 'a.md'], 'half a name is the name of the file')
+    input.value = name
+    finish(input)
+    await settle()
+    assert.deepEqual([text(), ED.currentPath()], ['theirs', name + '.md'])
+  }
 })

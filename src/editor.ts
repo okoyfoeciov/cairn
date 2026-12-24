@@ -33,8 +33,8 @@
  * the shell (§1.1, ipc.ts) nor §2's frame (note_frame.js) is known here.
  * ------------------------------------------------------------------------- */
 
-import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from '@codemirror/state'
-import type { ChangeSpec, Extension, TransactionSpec } from '@codemirror/state'
+import { ChangeDesc, Compartment, EditorSelection, EditorState, StateEffect, StateField } from '@codemirror/state'
+import type { ChangeSpec, Extension, Text, TransactionSpec } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, keymap } from '@codemirror/view'
 import type { Command, DecorationSet, ViewUpdate } from '@codemirror/view'
 import { history, historyKeymap, standardKeymap } from '@codemirror/commands'
@@ -55,15 +55,15 @@ import {
 import { tables } from './tables'
 import { totp } from './totp'
 import { findMatches } from './find'
-import { displayName, flashBad, parentOf, sanitizeNameInput, utf8Length } from './inline-edit'
-import { isSecretText, renderSecrets } from './secrets'
-import { vaultRoot } from './session'
+import { displayName, flashBad, sanitizeNameInput, utf8Length } from './inline-edit'
+import { isSecretText, renameCredentialForm, renderSecrets } from './secrets'
+import { sameVault, vaultRoot } from './session'
 /* §5.4.5.  It is TWO extensions behind one name — a `StateField` that replaces
    the frontmatter range with the Properties block, and a `transactionFilter`
    that keeps the selection out of it.  Both have to be here rather than inside
    `livepreview.ts`: `block: true` decorations may not come from a `ViewPlugin`,
    which is what `livePreview` is. */
-import { properties } from './properties'
+import { modelOf, properties } from './properties'
 /* `openMenu` is THE ONE context-menu primitive (owner 04): the note viewer's
  * Copy/Paste rows (`clipMenu`) and its image row (`imageMenu`) are built by
  * it, never as a second floating list.  `menu.ts` imports only `icons.ts`, so
@@ -81,6 +81,7 @@ import { openModal } from './modal'
 import { createDraftSender } from './draft'
 import { probeClipboard, writeClipboard } from './clip'
 import type { DraftBody } from './draft'
+import { confirmOverwriteWithoutCopy, keepOtherVersion } from './conflict-copy'
 
 /* ===========================================================================
  * 0.  The wire shapes this module consumes (see the header note).
@@ -104,6 +105,8 @@ export interface WriteReceiptLike {
 export interface VaultErrorLike {
   kind: string
   message?: string
+  /** `notFound`, `tooLarge` and some others say which file they mean. */
+  path?: string
 }
 
 export interface EditorIpc {
@@ -119,13 +122,8 @@ export interface EditorIpc {
   ): Promise<WriteReceiptLike>
   /** §1.3's rename.  Returns §1.5 `RenameResult`; only `path` is read here. */
   renameEntry(path: string, name: string): Promise<{ path: string }>
-  /**
-   * §1.3 command 10, optional so older test transports keep working.
-   * `keepMine()` uses it to snapshot the disk (losing) version to a
-   * `<stem>.conflict-<secs>.md` sidecar BEFORE the force overwrite; without
-   * it the backup is skipped and the overwrite still proceeds.
-   */
-  createNote?(parent: string, name?: string): Promise<{ path: string }>
+  /** §1.3 command 10, for the copy that *Keep mine* makes first. */
+  createNote(parent: string, name?: string): Promise<{ path: string }>
   /**
    * §1.3 command 26, optional so older test transports keep working.
    * The note viewer's context menu probes this to decide whether the
@@ -163,6 +161,9 @@ export interface EditorHooks {
   onPathChanged?: (path: string) => void
   onDirtyChanged?: (dirty: boolean) => void
   onNoteStateChanged?: (state: NoteState, err: VaultErrorLike | null) => void
+  /** The note is `live` and its last save was refused: why, for the bar.  Null once
+   *  the text is on disk, is discarded, or another state says what is wrong. */
+  onSaveProblem?: (err: VaultErrorLike | null) => void
   /** §0.64 E117: the unsaved text for the main process to hold; null once it
    *  is on disk or discarded. */
   onDraft?: (d: DraftBody | null) => void
@@ -179,6 +180,11 @@ export interface EditorHooks {
 
 const IDLE_MS = 800     // §7.2 — quiet period after the last keystroke
 const MAX_MS = 5000     // §7.2 — ceiling, from the FIRST unsaved keystroke
+const RETRY_MS = 5000   // §7.2 — after a save that was refused
+/** A file that is not there may be on its way back: some programs save by deleting
+ *  it first.  So it is looked for soon, and is gone only after a while. */
+const RETRY_MISSING_MS = 1000
+const GONE_AFTER_MS = 2000
 const SCROLL_QUIET_MS = 120   // §5.12.6 — how long after a scroll event a frame is "in flight"
 const CURSOR_LRU_MAX = 20     // spec-03 §9.6
 
@@ -233,8 +239,20 @@ let docGen = 0
 
 let idleTimer: ReturnType<typeof setTimeout> | null = null
 let maxTimer: ReturnType<typeof setTimeout> | null = null
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+/** Not a `NoteState`: the crash copy knows four, and this note is still `live`. */
+let saveProblem: VaultErrorLike | null = null
+/** When a save of the open note first found no file. */
+let missingSince: number | null = null
 let scrollingUntil = 0
 let chain: Promise<unknown> = Promise.resolve()
+/** How often each note was saved: a read that began before a save is out of date. */
+const saves = new Map<string, number>()
+
+/** The title's field, while one is open. */
+let titleInput: HTMLInputElement | null = null
+/** A note that changed on the disk while the title or a composed word was typed. */
+let news: OpenNote | null = null
 
 const cursors = new Map<string, CursorMemo>()
 /** Two vaults can have a note at the same path. */
@@ -281,14 +299,27 @@ function touchDraft(): void {
 function setDirty(v: boolean): void {
   if (dirty === v) return
   dirty = v
-  if (!v) drafts.clear()
+  if (!v) {
+    drafts.clear()
+    setSaveProblem(null)
+  }
   hooks.onDirtyChanged?.(v)
+}
+
+function setSaveProblem(err: VaultErrorLike | null): void {
+  if (err === null) missingSince = null
+  if (saveProblem === err) return
+  saveProblem = err
+  hooks.onSaveProblem?.(err)
 }
 
 function setNoteState(s: NoteState, err: VaultErrorLike | null): void {
   noteState = s
   lastError = err
-  if (s !== 'live') cancelTimers()
+  if (s !== 'live') {
+    cancelTimers()
+    setSaveProblem(null)
+  }
   touchDraft()
   reconfigureEditable()
   hooks.onNoteStateChanged?.(s, err)
@@ -500,14 +531,12 @@ function syncSecretMode(): void {
   const doc = view.state.doc
   const end = frontmatterEnd(doc)
   const next = open !== null && end >= 0 && isSecretText(doc.sliceString(0, end))
-  if (next === secretMode) {
-    if (next) renderSecrets(secretsRoot, view)
-    return
+  if (next !== secretMode) {
+    secretMode = next
+    secretsParent?.classList.toggle('is-secret', next)
+    secretsRoot.hidden = !next
   }
-  secretMode = next
-  secretsParent?.classList.toggle('is-secret', next)
-  secretsRoot.hidden = !next
-  if (next) renderSecrets(secretsRoot, view)
+  if (next && open) renderSecrets(secretsRoot, view, cursorKey(open.path))
 }
 
 /**
@@ -742,6 +771,44 @@ function copyPastedImage(img: HTMLImageElement): void {
   })
 }
 
+/** The core saves no longer note, and opens none (`MAX_NOTE_BYTES` in core-ts). */
+const MAX_NOTE_BYTES = 8 * 1024 * 1024
+
+/** Over the selection of the open note.  Not when it would make the note too big:
+ *  no save would work after that. */
+export async function pastePicture(url: string): Promise<void> {
+  if (!view || !open) return
+  const { doc, selection: { main: sel } } = view.state
+  const insert = `![pasted image](${url})`
+  const bytes = utf8Length(doc.toString()) - utf8Length(doc.sliceString(sel.from, sel.to)) + insert.length
+    + (open.flags & 1 ? doc.lines - 1 : 0) + (open.flags & 2 ? 3 : 0) // CRLF line ends, a BOM (§2.4)
+  if (bytes > MAX_NOTE_BYTES) {
+    await openModal({
+      title: 'This picture is too big for the note.',
+      detail: 'With it the note would be over 8 MB, and Cairn could not save it.',
+      buttons: [{ id: 'cancel', label: 'OK' }],
+      defaultId: 'cancel',
+    })
+    return
+  }
+  view.dispatch({
+    changes: { from: sel.from, to: sel.to, insert },
+    scrollIntoView: true,
+    userEvent: 'input.paste-image',
+  })
+}
+
+/**
+ * The line end behind the properties stays.  Without it there is no line below them
+ * to type in, and what is typed next goes into the hidden last line of the block.
+ */
+const keepLineAfterProperties: Command = ({ state }) => {
+  const { empty, head } = state.selection.main
+  if (!empty || head === 0 || state.doc.lineAt(head).from !== head) return false
+  const { end, entries } = modelOf(state.doc)
+  return entries !== null && head === end + 1
+}
+
 const EXTENSIONS: Extension[] = [
   blockIndex,
   livePreview,
@@ -766,6 +833,8 @@ const EXTENSIONS: Extension[] = [
         event.preventDefault()
       }
     },
+    // Not yet: the browser puts the finished word into the text after this event.
+    compositionend() { setTimeout(showNews) },
     /* Pasted clipboard images land inline; everything else pastes as CM6
        pastes it.  Returning true stops CM6's own handler, which would
        otherwise insert the file's name (or nothing) beside our markdown. */
@@ -777,15 +846,9 @@ const EXTENSIONS: Extension[] = [
       // F38's shape at paste scale: the read is async and the user may switch
       // notes while it is in flight — the image then belongs to neither note,
       // so it is dropped rather than written into the wrong one.
-      const path = open.path
+      const note = open
       void blobToDataUrl(file).then((url) => {
-        if (currentPath() !== path || v.state.readOnly) return
-        const sel = v.state.selection.main
-        v.dispatch({
-          changes: { from: sel.from, to: sel.to, insert: `![pasted image](${url})` },
-          scrollIntoView: true,
-          userEvent: 'input.paste-image',
-        })
+        if (open === note && !v.state.readOnly) return pastePicture(url)
       }).catch((e: unknown) => {
         console.error('cairn[image-paste]: ' + (e instanceof Error ? e.message : String(e)))
       })
@@ -835,6 +898,9 @@ const EXTENSIONS: Extension[] = [
   EditorView.darkTheme.of(true),
   history({ minDepth: 40, newGroupDelay: 400 }),
   keymap.of([
+    { key: 'Backspace', run: keepLineAfterProperties, shift: keepLineAfterProperties },
+    { key: 'Mod-Backspace', mac: 'Alt-Backspace', run: keepLineAfterProperties },
+    { mac: 'Mod-Backspace', run: keepLineAfterProperties },
     ...historyKeymap,
     ...standardKeymap,
     { key: 'Tab', run: insertIndent, shift: removeIndent, preventDefault: true },
@@ -890,7 +956,7 @@ export function mountEditor(host: HTMLElement): void {
   // layout-forcing read here would cost a frame on every frame of every fling.
   view.scrollDOM.addEventListener(
     'scroll',
-    () => { scrollingUntil = Date.now() + SCROLL_QUIET_MS },
+    () => { scrollingUntil = performance.now() + SCROLL_QUIET_MS },
     { passive: true }
   )
 
@@ -1008,16 +1074,23 @@ export function currentNoteState(): NoteState {
 }
 
 /**
- * F66: leave `vault-lost` when the vault is back. The base-mtime guard stays
- * the detector — a note changed while the vault was away still comes back as
- * a conflict on the next write, and a note that vanished is caught when the
- * tree refresh marks it detached. Without this, a re-opened vault left the
- * note read-only with autosave off and no visible way to save it.
+ * §7.3 cases 5 and 8: the file, or the vault, is there again, and the note is an
+ * ordinary one.  Unsaved text is saved with the time of the version it was typed
+ * on, so a file that changed meanwhile answers with the conflict bar.  Without
+ * unsaved text the note is read again.
  */
-export function resumeAfterVaultRestored(): void {
-  if (noteState !== 'vault-lost' || !open) return
+async function comeBack(): Promise<void> {
   setNoteState('live', null)
   if (dirty) scheduleAutosave()
+  else await reread()
+}
+
+export async function resumeAfterVaultRestored(): Promise<void> {
+  if (noteState === 'vault-lost' && open) await comeBack()
+}
+
+export async function returnFromDetached(): Promise<void> {
+  if (noteState === 'detached' && open) await comeBack()
 }
 
 export function lastNoteError(): VaultErrorLike | null {
@@ -1075,11 +1148,13 @@ function rekeyCursor(from: string, to: string): void {
   const memo = cursors.get(cursorKey(from))
   cursors.delete(cursorKey(from))
   if (memo) cursors.set(cursorKey(to), memo)
+  renameCredentialForm(cursorKey(from), cursorKey(to))
 }
 
 /** §9.6: on delete, evict.  A recreated path is a different note. */
 export function forgetCursor(path: string): void {
   cursors.delete(cursorKey(path))
+  renameCredentialForm(cursorKey(path), null)
 }
 
 function buildDoc(path: string, text: string): EditorState {
@@ -1104,24 +1179,74 @@ function applyDoc(v: EditorView, path: string, next: EditorState): boolean {
   if (!memo) return false
   if ((memo.text === null) !== secretMode) {
     // It has become a credentials note, or stopped being one.
-    forgetCursor(path)
+    cursors.delete(cursorKey(path))
     return false
   }
   if (memo.text === null) {
     scrollSecrets(memo.scrollTop)
     return true
   }
-  const len = v.state.doc.length
-  const selection = EditorSelection.range(Math.min(memo.anchor, len), Math.min(memo.head, len))
-  if (memo.text.doc.eq(v.state.doc)) {
-    v.dispatch({ selection })
-    goTo(v, memo.text.place)
-  } else {
-    // Another program changed it: the place in the old text is no place in this.
-    v.dispatch({ selection })
-    v.scrollDOM.scrollTop = memo.scrollTop
+  const { doc } = v.state
+  if (!memo.text.doc.eq(doc)) {
+    // Another program changed it.  The caret and the reading place go with the
+    // words around them, not to the same number of letters or pixels.
+    const to = follow(memo.text.doc, doc)
+    memo.anchor = to(memo.anchor)
+    memo.head = to(memo.head)
+    memo.text = { doc, place: placeAt(memo.text.place, memo.text.doc, to(memo.text.place.line)) }
   }
+  v.dispatch({ selection: EditorSelection.range(memo.anchor, memo.head) })
+  goTo(v, memo.text.place)
   return true
+}
+
+/** Where a place in one text is in the text that came after it. */
+function follow(was: Text, now: Text): (pos: number) => number {
+  const shorter = Math.min(was.lines, now.lines)
+  let start = 0
+  while (start < shorter && was.line(start + 1).text === now.line(start + 1).text) start++
+  let end = 0
+  while (end < shorter - start && was.line(was.lines - end).text === now.line(now.lines - end).text) end++
+
+  /** Between the two equal parts, the same line can have moved a little. */
+  const nearest = (n: number, text: string): number => {
+    const last = now.lines - end
+    const near = Math.min(n, Math.max(last, start + 1), now.lines)
+    if (text.trim() === '') return near
+    for (let d = 0; near - d > start || near + d <= last; d++) {
+      if (near - d > start && now.line(near - d).text === text) return near - d
+      if (near + d <= last && now.line(near + d).text === text) return near + d
+    }
+    return near
+  }
+
+  return (pos) => {
+    const from = was.lineAt(pos)
+    const to = now.line(
+      from.number <= start ? from.number
+        : from.number > was.lines - end ? from.number + now.lines - was.lines
+          : nearest(from.number, from.text),
+    )
+    const before = pos - from.from
+    const after = from.length - before
+    let same = 0
+    while (same < before && from.text[same] === to.text[same]) same++
+    if (same === before) return to.from + before
+    let tail = 0
+    const most = Math.min(after, to.length - same)
+    while (tail < most && from.text[from.length - 1 - tail] === to.text[to.length - 1 - tail]) tail++
+    if (tail === after) return to.to - after
+    // Not into the middle of an emoji.
+    return to.from + (/[\uD800-\uDBFF]/.test(to.text[same - 1] ?? '') ? same - 1 : same)
+  }
+}
+
+/** `place`, for a text in which its line now begins at `line`.  The start of the
+ *  note stays the start: what is new there is meant to be seen. */
+function placeAt(place: Place, was: Text, line: number): Place {
+  if (place.line === 0) return place
+  const moved = place.effect.map(ChangeDesc.fromJSON([place.line, line, was.length - place.line, -1]))
+  return { effect: moved ?? place.effect, line, above: place.above }
 }
 
 /** No line above the top can still turn out taller, so going there once is enough,
@@ -1210,26 +1335,37 @@ export async function openNote(path: string): Promise<OpenResult> {
     }
   }
 
-  // F38: keystrokes typed into the old note while B's read is in flight.
-  const gen = docGen
   let read: NoteReadLike
-  try {
-    read = await t.readNote(path)
-  } catch (e) {
-    return { ok: false, path, err: asVaultError(e) }
-  }
-  if (docGen !== gen) {
+  for (let tries = 1; ; tries++) {
+    const saved = saves.get(cursorKey(path))
+    // F38: keystrokes typed into the old note while B's read is in flight.
+    const gen = docGen
     try {
-      await flushNow('switch')
+      read = await t.readNote(path)
     } catch (e) {
       return { ok: false, path, err: asVaultError(e) }
     }
-    if (dirty) {
-      return { ok: false, path, err: lastError ?? fail('conflict', 'the note was not saved') }
+    if (seq !== openSeq) return { ok: false, path, err: fail('io', 'the vault of ' + path + ' was closed') }
+    if (open?.path === path && noteState === 'live' && (dirty || docGen !== gen)) {
+      // The open note was asked for, and was typed in meanwhile.  What was read is
+      // older than what is on the screen.
+      hooks.onPathChanged?.(path)
+      return { ok: true, path, bytes: open.bytes }
     }
+    if (docGen !== gen) {
+      try {
+        await flushNow('switch')
+      } catch (e) {
+        return { ok: false, path, err: asVaultError(e) }
+      }
+      if (dirty) {
+        return { ok: false, path, err: lastError ?? fail('conflict', 'the note was not saved') }
+      }
+      if (seq !== openSeq) return { ok: false, path, err: fail('io', 'the vault of ' + path + ' was closed') }
+    }
+    // Saved while it was read: that text, and its time, may be the older ones.
+    if (saves.get(cursorKey(path)) === saved || tries === 5) break
   }
-
-  if (seq !== openSeq) return { ok: false, path, err: fail('io', 'the vault of ' + path + ' was closed') }
 
   let next: EditorState
   try {
@@ -1435,6 +1571,8 @@ export function showEmpty(): void {
  * prefix (`Projectsx` vs `Projects`) is left alone.
  */
 export function adoptRenamedPath(oldPath: string, newPath: string): void {
+  // A credential can wait in a note that is not open.
+  renameCredentialForm(cursorKey(oldPath), cursorKey(newPath))
   if (!open) return
   let next: string | null = null
   if (open.path === oldPath) next = newPath
@@ -1464,6 +1602,7 @@ export function markVaultLost(): void {
  */
 export async function noteExternalChange(path: string, mtimeMs?: number, size?: number): Promise<void> {
   if (!open || !ipc || open.path !== path) return
+  if (noteState === 'detached') return returnFromDetached()
   // F90: a metadata-only change carries the same mtime and size — it is not
   // a content change, so skip the reload (which rebuilds every widget and
   // drops uncommitted field text) instead of re-reading a clean note.
@@ -1473,28 +1612,68 @@ export async function noteExternalChange(path: string, mtimeMs?: number, size?: 
   ) {
     return
   }
+  // Not the title: half a name would become the name of the file.
+  if (titleInput?.isConnected) {
+    news = open
+    return
+  }
   // F83: a Properties field being typed is not in the doc — commit it first,
   // and the buffer a reload would destroy is dirty, so keep it instead.
   commitFocusedWidgetEditor()
-  if (dirty) return
-  // F38: keystrokes typed while the read below is in flight.
-  const gen = docGen
-  const read = await ipc.readNote(path).catch(() => null)
-  if (!read || !view || !open || open.path !== path || dirty || docGen !== gen) return
-  rememberCursor()
-  // F42: build first — on failure leave the old baseMtimeMs so the next
-  // write raises a real conflict instead of silently overwriting.
-  let next: EditorState
-  try {
-    next = buildDoc(path, read.text)
-  } catch {
+  if (!dirty) await reread()
+}
+
+/** Reads the open note again and shows it.  Only over text that is on the disk:
+ *  with anything unsaved it does nothing, and the next save refuses. */
+async function reread(): Promise<void> {
+  const note = open
+  if (!note || !ipc) return
+  if (typingElsewhere()) {
+    news = note
     return
   }
-  open.baseMtimeMs = read.mtimeMs
-  open.flags = read.flags
-  open.bytes = read.bytes ?? utf8Length(read.text)
+  // F38: keystrokes typed while the read below is in flight.
+  const gen = docGen
+  const { path } = note
+  const read = await ipc.readNote(path).catch(() => null)
+  if (!read || open !== note || note.path !== path || dirty || docGen !== gen) return
+  if (typingElsewhere()) {
+    news = note
+    return
+  }
+  try {
+    showRead(note, read)
+  } catch {
+    // The old time stays, so the next write raises a real conflict.
+  }
+}
+
+/** A new text would close the field of the title, and a word that is being
+ *  composed would be written twice. */
+function typingElsewhere(): boolean {
+  return titleInput?.isConnected === true || view?.composing === true
+}
+
+/** The title is closed, or the word is finished. */
+function showNews(): void {
+  if (news === null || typingElsewhere()) return
+  const note = news
+  news = null
+  if (open === note && !dirty) void reread()
+}
+
+/** What was read replaces the text of the open note.  THROWS before anything is
+ *  changed when the new text cannot be drawn (F42). */
+function showRead(note: OpenNote, read: NoteReadLike): void {
+  const v = view
+  if (!v) return
+  rememberCursor()
+  const next = buildDoc(note.path, read.text)
+  note.baseMtimeMs = read.mtimeMs
+  note.flags = read.flags
+  note.bytes = read.bytes ?? utf8Length(read.text)
   docGen++
-  applyDoc(view, path, next)
+  applyDoc(v, note.path, next)
   setDirty(false)
 }
 
@@ -1505,10 +1684,12 @@ export async function noteExternalChange(path: string, mtimeMs?: number, size?: 
 function cancelTimers(): void {
   if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null }
   if (maxTimer !== null) { clearTimeout(maxTimer); maxTimer = null }
+  if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null }
 }
 
+/** Not `Date`: with the clock set back, a scroll would seem to go on for hours. */
 function scrollBusy(): boolean {
-  return Date.now() < scrollingUntil
+  return performance.now() < scrollingUntil
 }
 
 function scheduleAutosave(): void {
@@ -1528,7 +1709,9 @@ function scheduleAutosave(): void {
  */
 function timerFired(reason: FlushReason): void {
   if (scrollBusy()) {
-    idleTimer = setTimeout(() => { idleTimer = null; timerFired(reason) }, SCROLL_QUIET_MS)
+    // The ceiling waits on its own timer: the next key takes the idle one away.
+    if (reason === 'max') maxTimer = setTimeout(() => { maxTimer = null; timerFired('max') }, SCROLL_QUIET_MS)
+    else idleTimer = setTimeout(() => { idleTimer = null; timerFired(reason) }, SCROLL_QUIET_MS)
     return
   }
   void backgroundFlush(reason)
@@ -1538,6 +1721,43 @@ function backgroundFlush(reason: FlushReason): Promise<void> {
   return flushNow(reason).catch((e: unknown) => {
     hooks.onFlushError?.(reason, asVaultError(e))
   })
+}
+
+/**
+ * A save of the open note was refused.  Nothing is lost by that: the text stays,
+ * and the note stays editable.  What comes next hangs on the reason.
+ *
+ *   - `conflict`: the user decides.  Nothing is tried until then.
+ *   - no file: nobody is told yet, it is looked for again.  Still none after
+ *     two seconds, and the note is gone (§7.3 case 5).
+ *   - anything else (a full disk, no permission): the bar says so, and it is tried
+ *     again until it works.  A note that is too large only after the next change.
+ *
+ * Every further try is an ordinary autosave: with the time of the version that was
+ * read, and never creating.  So it cannot overwrite, bring back or misplace a file.
+ */
+function saveRefused(note: OpenNote, err: VaultErrorLike): void {
+  if (err.kind === 'conflict') {
+    setNoteState('conflict', err)
+    return
+  }
+  // Given up meanwhile, by "Delete without saving".
+  if (!dirty) return
+  const missing = err.kind === 'notFound' && (err.path ?? note.path) === note.path
+  // *Keep mine*, and the version it was about is gone too.
+  if (noteState === 'conflict' && missing) markDetached()
+  if (noteState !== 'live' || err.kind === 'vaultLost') return
+  if (missing) {
+    const now = performance.now()
+    missingSince ??= now
+    if (now - missingSince >= GONE_AFTER_MS) {
+      markDetached()
+      return
+    }
+  } else setSaveProblem(err)
+  if (err.kind === 'tooLarge') return
+  if (retryTimer !== null) clearTimeout(retryTimer)
+  retryTimer = setTimeout(() => { retryTimer = null; timerFired('idle') }, missing ? RETRY_MISSING_MS : RETRY_MS)
 }
 
 /**
@@ -1682,16 +1902,25 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
   // to prompt about.
   cancelTimers()
   const note = open
-  await settleWrites()
 
-  // Another note can take the pane during any wait here: a slow open ends, or
-  // the vault is switched.  Either wrote this note before it replaced it, so
-  // there is nothing left to ask or to drop, and what is open now, its text and
-  // its dirty flag, is not this guard's.
-  if (note === null || open !== note) return 'proceed'
+  // Round again whenever text was typed after the answer: nobody has said yet what
+  // is to become of that.  Nothing is awaited between the last look at `dirty` and
+  // the end.
+  for (;;) {
+    // Not only before the question: §7.2 flushes unconditionally on window blur and
+    // `visibilitychange`, and the user can blur the window while the modal below is
+    // open, so a write can have been issued since.
+    await settleWrites()
 
-  // Step 2.
-  if (dirty) {
+    // Another note can take the pane during any wait here: a slow open ends, or
+    // the vault is switched.  Either wrote this note before it replaced it, so
+    // there is nothing left to ask or to drop, and what is open now, its text and
+    // its dirty flag, is not this guard's.
+    if (note === null || open !== note) return 'proceed'
+    if (!dirty) break
+
+    // Step 2.
+    const gen = docGen
     const pick = await openModal({
       title: `${displayName} has unsaved changes.`,
       detail: 'Deleting it now will move the file to the Trash without these changes.',
@@ -1706,13 +1935,17 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
     // Cancel.  F52: and anything else that is not one of the two deletes —
     // including a refusal answered with another dialog's default.  Reading an
     // unknown id as 'delete' discarded the buffer and deleted the note.
-    if (pick !== 'save' && pick !== 'delete') return 'abort'
+    if (pick !== 'save' && pick !== 'delete') {
+      if (dirty) scheduleAutosave()
+      return 'abort'
+    }
     if (open !== note) return 'proceed'
 
     if (pick === 'save') {
       // Step 3.  ON REJECT, ABORT THE DELETE AND SHOW THE ERROR.  The file on
       // disk is then the only copy of the old content and the buffer is the
       // only copy of the edits; deleting anyway destroys both in one move.
+      const saving = docGen
       try {
         await flushNow('delete')
       } catch (e) {
@@ -1721,17 +1954,15 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
       }
       // A RESOLVED FLUSH IS NOT PROOF OF A WRITE — see `flushWouldSkip()`.
       // `write()` returns `'skipped'`, resolving, when `noteState !== 'live'`
-      // and the reason is not `manual`; and when `docGen` moved during the
-      // write it re-arms autosave instead of clearing `dirty`.  Either way the
-      // buffer is still dirty and "Save and delete" has not saved anything, so
-      // treat it exactly like a rejection.  Without this row the conflict state
-      // is a silent data-loss path straight through the button whose label
-      // promises a save.
-      if (dirty) {
+      // and the reason is not `manual`.  The buffer is then still dirty and
+      // "Save and delete" has not saved anything, so treat it exactly like a
+      // rejection.  Without this row the conflict state is a silent data-loss
+      // path straight through the button whose label promises a save.
+      if (dirty && docGen === saving) {
         hooks.onFlushError?.('delete', lastError ?? fail('conflict', 'the note was not saved'))
         return 'abort'
       }
-    } else {
+    } else if (docGen === gen) {
       // 'delete' — the explicitly labelled destructive choice.  Clearing dirty
       // is step 4's first half and is what stops every later flush point:
       // `write()` returns on `!dirty && !create`.
@@ -1739,13 +1970,7 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
     }
   }
 
-  // Step 4, second half.  The SECOND settle is not belt and braces: §7.2
-  // flushes unconditionally on window blur and `visibilitychange`, and the user
-  // can blur the window while the modal above is open — so a write can have
-  // been issued between the first settle and here.
-  await settleWrites()
-  if (open !== note) return 'proceed'
-
+  // Step 4, second half.
   // "Clear the frontend's activePath."  Dropping the handle is what makes a
   // further write IMPOSSIBLE rather than merely unlikely: `scheduleAutosave()`
   // returns on `!open`, `write()` returns on `!note`, and `flushNow` therefore
@@ -1779,6 +2004,11 @@ export async function guardDeleteOfOpenNote(displayName: string): Promise<Delete
  */
 type WriteOutcome = 'written' | 'skipped'
 
+function countSave(path: string): void {
+  const key = cursorKey(path)
+  saves.set(key, (saves.get(key) ?? 0) + 1)
+}
+
 /**
  * §7.1 rule 1 IS THIS SIGNATURE: there is no `create` parameter, so no autosave,
  * idle, blur, close or *Keep mine* write can ever ask for a new file.  The one
@@ -1801,9 +2031,11 @@ async function write(
   const base = baseOverride === undefined ? note.baseMtimeMs : baseOverride
   try {
     const receipt = await t.writeNote(note.path, text, note.flags, base, false)
+    countSave(note.path)
     if (open === note) {
       note.baseMtimeMs = receipt.mtimeMs
       note.bytes = utf8Length(text)
+      setSaveProblem(null)
       if (docGen === gen) setDirty(false)
       else {
         touchDraft()
@@ -1814,85 +2046,63 @@ async function write(
     return 'written'
   } catch (e) {
     const err = asVaultError(e)
-    // §7.2: on Conflict the buffer stays dirty and autosave STOPS for this note.
-    if (err.kind === 'conflict' && open === note) setNoteState('conflict', err)
+    if (open === note) saveRefused(note, err)
     throw err
   }
 }
 
 /**
- * §7.3 case 7's *Keep mine*: re-write with `baseMtimeMs: null` (force overwrite).
- * Before the overwrite, the DISK (losing) version is snapshotted to a
- * `<stem>.conflict-<secs>.md` sidecar in the same folder through the ordinary
- * create/write commands — best effort, never vetoing the overwrite the user
- * asked for.  Without a `createNote` transport (older test harnesses) the
- * backup is skipped and the overwrite still proceeds.
+ * §7.3 case 7's *Keep mine*.  The version on the disk is put beside the note first
+ * (`conflict-copy.ts`), and then the text here is saved on top of exactly that
+ * version: one that another program wrote meanwhile brings the bar back, and was
+ * not overwritten.
+ *
+ * Without a copy nothing is overwritten before the user has said so.  The question
+ * is asked off the chain, because a quit and a delete wait for the chain.
  */
-export function keepMine(): Promise<void> {
-  return enqueue(async (): Promise<void> => {
-    await snapshotLoserForKeepMine()
-    await write(null, 'manual')
-  })
-}
-
-/** Best-effort backup of the disk bytes `keepMine()` is about to destroy. */
-async function snapshotLoserForKeepMine(): Promise<void> {
-  const t = ipc
+export async function keepMine(): Promise<void> {
   const note = open
-  if (!t || !note || typeof t.createNote !== 'function') return
-  let disk: NoteReadLike
-  try {
-    disk = await t.readNote(note.path)
-  } catch {
-    return // gone or unreadable: nothing to preserve
-  }
-  if (disk.text === '') return // empty loser: no bytes worth a sidecar
-  const parent = parentOf(note.path)
-  const stem = displayName(note.path)
-  if (stem === '' || stem.startsWith('.') || stem.includes('/')) return
-  const secs = Math.floor(Date.now() / 1000)
-  for (let n = 0; n < 32; n++) {
-    const name = n === 0 ? `${stem}.conflict-${secs}` : `${stem}.conflict-${secs}-${n}`
+  const same = sameVault()
+  const asked = (): boolean => open === note && noteState === 'conflict' && same()
+  if (!note || !ipc || !asked()) return
+  const t = ipc
+  const ifAsked = <A extends unknown[], R>(f: (...args: A) => Promise<R>) => (...args: A): Promise<R> =>
+    asked() ? f(...args) : Promise.reject(fail('io', 'the note is not open any more'))
+
+  const done = await enqueue(async (): Promise<boolean> => {
+    let copied: number | null
     try {
-      const created = await t.createNote(parent, name)
-      try {
-        await t.writeNote(created.path, disk.text, disk.flags, null, false)
-      } catch {
-        // Backup file created but content write failed: leave the empty file
-        // rather than failing the overwrite over it — the user asked for the
-        // overwrite, and an empty placeholder still names the attempt.
-      }
-      return
+      copied = await keepOtherVersion({
+        readNote: ifAsked((path) => t.readNote(path)),
+        createNote: ifAsked((parent, name) => t.createNote(parent, name)),
+        writeNote: ifAsked((path, text, flags, base) => t.writeNote(path, text, flags, base, false)),
+      }, note.path)
     } catch (e) {
-      // `alreadyExists` (a backup from the same second, or a real note): try
-      // the next suffix.  Any other failure: give up on the backup.
-      if (e && typeof e === 'object' && (e as { kind?: string }).kind === 'alreadyExists') continue
-      return
+      hooks.onFlushError?.('manual', asVaultError(e))
+      return false
     }
-  }
+    // Null is a file that is gone: the save finds that out, and never makes it again.
+    if (asked()) await write(copied ?? undefined, 'manual')
+    return true
+  })
+  if (done || !asked() || !(await confirmOverwriteWithoutCopy())) return
+  await enqueue(async () => { if (asked()) await write(null, 'manual') })
 }
 
 /** §7.3 case 7's *Reload from disk*: discard the buffer after re-reading. */
 export async function reloadFromDisk(): Promise<void> {
-  if (!open || !ipc || !view) return
-  const path = open.path
+  const note = open
+  if (!note || !ipc || !view) return
+  const { path } = note
   const read = await ipc.readNote(path)
-  if (!open || open.path !== path) return
-  // F42: build first — a note whose new text cannot render keeps its old
-  // base, so the conflict bar (not a silent overwrite) is what surfaces.
-  let next: EditorState
+  if (open !== note || note.path !== path) return
+  // A note whose new text cannot render keeps its old base, so the conflict bar
+  // (not a silent overwrite) is what surfaces.
   try {
-    next = buildDoc(path, read.text)
+    showRead(note, read)
   } catch (e) {
     throw fail('io', 'could not reload ' + path + ': ' + String(e))
   }
-  open.baseMtimeMs = read.mtimeMs
-  open.flags = read.flags
-  open.bytes = read.bytes ?? utf8Length(read.text)
-  docGen++
-  forgetCursor(path)
-  applyDoc(view, path, next)
-  setDirty(false)
   setNoteState('live', null)
 }
 
@@ -1910,8 +2120,10 @@ async function doSaveAs(newPath: string): Promise<void> {
   const v = view
   const t = ipc
   if (!v || !t) return
+  const gen = docGen
   const text = v.state.doc.toString()
   const receipt = await t.writeNote(newPath, text, note.flags, null, true)
+  countSave(newPath)
   if (open !== note) return
   rekeyCursor(note.path, newPath)
   note.path = newPath
@@ -1919,8 +2131,10 @@ async function doSaveAs(newPath: string): Promise<void> {
   note.bytes = utf8Length(text)
   v.dispatch({ effects: setTitle.of(displayName(newPath)) })
   hooks.onPathChanged?.(newPath)
-  setDirty(false)
   setNoteState('live', null)
+  // Typed while the file was written: into the new one with it, by the autosave.
+  if (docGen === gen) setDirty(false)
+  else scheduleAutosave()
 }
 
 /**
@@ -1981,6 +2195,8 @@ export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kin
   commitFocusedWidgetEditor()
   try {
     await flushNow('close')
+    // Typed while that save ran.  A few rounds, because typing can go on.
+    for (let round = 1; dirty && noteState === 'live' && round < 10; round++) await flushNow('close')
   } catch (e) {
     return { ok: false, kind: asVaultError(e).kind }
   }
@@ -2030,6 +2246,9 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   input.className = 'nc-title-edit'
   input.type = 'text'
   input.value = base
+  // A field drops line ends: what it shows, not `base`, is what nobody changed.
+  const shown = input.value
+  titleInput = input
   const msg = document.createElement('div')
   msg.className = 'nc-title-error'
   msg.hidden = true
@@ -2063,17 +2282,25 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     msg.remove()
     el.textContent = open ? displayName(open.path) : base
   }
+  /** The caret goes into the note, unless the user has gone to another field.  Ask
+   *  before the field is removed: that takes the focus from it. */
+  const mayTakeFocus = (): boolean => {
+    const at = document.activeElement
+    return at === null || at === input || at === document.body
+  }
 
   let closed = false
   const close = (): void => {
     if (closed) return
     closed = true
+    const focus = mayTakeFocus()
     endTitleEditing(v)
     restoreResting()
     // Still dispatched: when the name DID change this is what re-renders the
     // widget from state, and it is a no-op when it did not.
     v.dispatch({ effects: setTitle.of(open ? displayName(open.path) : base) })
-    v.focus()
+    if (focus) v.focus()
+    showNews()
   }
 
   // Rejected characters never land (§7.3 case 11); the field flashes .bad.
@@ -2099,7 +2326,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     const name = input.value
     const t = ipc
     // Before `validateName`: a name nobody typed is neither sent nor refused.
-    if (!t || !open || name === base) {
+    if (!t || !open || name === shown) {
       // A blur arrives in the middle of the focus change, or of the CM6 update,
       // that caused it.  Closing dispatches and takes the focus, so it waits.
       await new Promise((r) => setTimeout(r))
@@ -2110,9 +2337,12 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
     const bad = validateName(name)
     if (bad) { msg.textContent = bad; msg.hidden = false; flashBad(input); return }
     busy = true
+    const same = sameVault()
     try {
       // F35: on the write chain, so a rename never overlaps a write.
       await enqueue(async () => {
+        // The next vault can have a note of the same path, and nobody named that.
+        if (!same()) return
         // Read when the turn comes: the note can be moved during the wait.
         const before = note.path
         // Never a locally computed string: the new path comes from RenameResult.
@@ -2124,8 +2354,10 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
       })
       if (open !== note) return
       // AFTER adoptRenamedPath, so the restored text is the new basename.
+      const focus = mayTakeFocus()
       restoreResting()
-      v.focus()
+      if (focus) v.focus()
+      showNews()
     } catch (e) {
       // invalidName / alreadyExists: the editor STAYS OPEN with the message
       // inline.  Nothing is silently accepted-then-rejected.

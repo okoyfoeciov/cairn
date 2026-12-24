@@ -46,6 +46,7 @@ export function createDraftSender(deps: {
   busy?(): boolean
 }): DraftSender {
   let timer: ReturnType<typeof setTimeout> | null = null
+  /** By `performance.now()`: with the clock set back, no copy would be sent for hours. */
   let nextAt = 0
   let sent = false
 
@@ -61,17 +62,17 @@ export function createDraftSender(deps: {
     }
     const d = deps.snapshot()
     if (d === null) return
-    const t0 = Date.now()
+    const t0 = performance.now()
     deps.send(d)
     sent = true
-    const t1 = Date.now()
+    const t1 = performance.now()
     nextAt = t1 + Math.max(MIN_GAP_MS, (t1 - t0) * COST_SHARE)
   }
 
   return {
     touch(): void {
       if (timer !== null) return
-      timer = setTimeout(run, Math.max(0, nextAt - Date.now()))
+      timer = setTimeout(run, Math.max(0, nextAt - performance.now()))
     },
     clear(): void {
       cancel()

@@ -20,7 +20,9 @@
  */
 
 import { paintIcons } from './icons'
+import { saveProblem } from './conflict-copy'
 import { emitGeometryReport, emitWindowControl, onWindowState } from './ipc'
+import type { MemoirView } from './memoir'
 import { modalIsOpen } from './modal'
 import { hideTabUntilWired, type TabId } from './tabstrip'
 
@@ -556,7 +558,9 @@ export function clearWatchDegraded(root: ParentNode = document): void {
  * from `main.editor`, which outlives every bar, following the sidebar-banner
  * rule one section up. */
 
-export type NoteBarState = 'conflict' | 'detached'
+export type NoteBarState =
+  | 'conflict' | 'detached' | 'unsaved'
+  | 'journal-conflict' | 'journal-gone' | 'journal-unsaved'
 
 export const NOTE_BAR_TEXT: Record<NoteBarState, { line: string; buttons: Array<[string, string]> }> = {
   conflict: {
@@ -567,9 +571,28 @@ export const NOTE_BAR_TEXT: Record<NoteBarState, { line: string; buttons: Array<
     line: 'This note was renamed or removed outside the app.',
     buttons: [['Save as…', 'note-saveas'], ['Discard', 'note-discard']],
   },
+  /* The reason follows, in the words of `saveProblem()`. */
+  unsaved: {
+    line: 'This note is not saved.',
+    buttons: [['Try again', 'note-retry']],
+  },
+  /* The Memoir page has a buffer of its own, and the same three troubles. */
+  'journal-conflict': {
+    line: 'The journal changed on disk.',
+    buttons: [['Keep mine', 'note-keep'], ['Reload from disk', 'note-reload']],
+  },
+  'journal-gone': {
+    line: 'The journal was renamed or removed outside the app.',
+    buttons: [['Save it again', 'note-saveagain'], ['Discard', 'note-discard']],
+  },
+  'journal-unsaved': {
+    line: 'This journal entry is not saved.',
+    buttons: [['Try again', 'note-retry']],
+  },
 }
 
-export function setNoteBar(state: NoteBarState | null, root: ParentNode = document): void {
+/** `err` is what refused the save, for the state that says why. */
+export function setNoteBar(state: NoteBarState | null, root: ParentNode = document, err?: unknown): void {
   const host = root.querySelector<HTMLElement>('main.editor')
   const ed = root.querySelector<HTMLElement>('#ed')
   if (!host || !ed) return
@@ -579,12 +602,13 @@ export function setNoteBar(state: NoteBarState | null, root: ParentNode = docume
     return
   }
   const copy = NOTE_BAR_TEXT[state]
+  const text = state.endsWith('unsaved') ? copy.line + ' ' + saveProblem(err) : copy.line
   if (existing) {
     if (existing.dataset.state !== state) {
       existing.remove()
     } else {
       const l = existing.querySelector('.note-bar-line')
-      if (l && l.textContent !== copy.line) l.textContent = copy.line
+      if (l && l.textContent !== text) l.textContent = text
       return
     }
   }
@@ -594,7 +618,7 @@ export function setNoteBar(state: NoteBarState | null, root: ParentNode = docume
   bar.setAttribute('role', 'alert')
   const line = document.createElement('div')
   line.className = 'note-bar-line clipline'
-  line.textContent = copy.line
+  line.textContent = text
   bar.appendChild(line)
   const row = document.createElement('div')
   row.className = 'note-bar-actions'
@@ -654,13 +678,15 @@ export interface ChromeDeps {
   /** §7.3 case 8, the half that is not chrome's: stop autosave, mark the buffer
    *  read-only, freeze the tree.  Called once, when the event arrives. */
   onVaultLost(path: string): void
-  /** F66 (§7.3 cases 5/7): the note bar's four buttons. `keepMine` and
+  /** F66 (§7.3 cases 5/7): the note bar's buttons. `keepMine` and
    *  `reloadFromDisk` resolve the conflict; `saveAsPrompt` offers Save as…
    *  for a detached note; `discardNote` empties the pane. */
   keepMine(): Promise<void>
   reloadFromDisk(): Promise<void>
   saveAsPrompt(): void
   discardNote(): void
+  /** The same bar over the Memoir page. */
+  journal: Pick<MemoirView, 'keepMine' | 'reloadFromDisk' | 'retry' | 'saveAgain' | 'discard'>
   onError(err: unknown, context: string): void
 }
 
@@ -669,9 +695,8 @@ export interface ChromeHandle {
   vaultLost(path: string): void
   /** A successful `open_vault` clears it again. */
   vaultRestored(): void
-  /** F66: `onNoteStateChanged`'s `conflict`/`detached` draw the note bar;
-   *  every other state removes it. */
-  noteState(s: NoteBarState | null): void
+  /** F66: the bar over the note, or none.  `err` is why a save was refused. */
+  noteState(s: NoteBarState | null, err?: unknown): void
   destroy(): void
 }
 
@@ -852,16 +877,27 @@ export function wireChrome(deps: ChromeDeps, root: ParentNode = document): Chrom
     else if (t.closest('.watch-degraded-refresh')) guard(deps.rescanAll(), 'rescan')
   })
 
-  /* F66's four buttons, delegated from `main.editor` like the banner buttons
+  /* F66's buttons, delegated from `main.editor` like the banner buttons
      above delegate from `.sidebar`: the bar is created and destroyed with the
      state, and one listener on the stable host keeps the teardown honest. */
   on(root.querySelector('main.editor'), 'click', (ev) => {
     const t = ev.target
     if (!(t instanceof Element)) return
+    if (t.closest<HTMLElement>('.note-bar')?.dataset.state?.startsWith('journal-')) {
+      // None of them rejects: what comes of it is a new state, and a new bar.
+      const { journal } = deps
+      if (t.closest('.note-keep')) void journal.keepMine()
+      else if (t.closest('.note-reload')) void journal.reloadFromDisk()
+      else if (t.closest('.note-retry')) void journal.retry()
+      else if (t.closest('.note-saveagain')) void journal.saveAgain()
+      else if (t.closest('.note-discard')) journal.discard()
+      return
+    }
     if (t.closest('.note-keep')) guard(deps.keepMine(), 'keep-mine')
     else if (t.closest('.note-reload')) guard(deps.reloadFromDisk(), 'reload-note')
     else if (t.closest('.note-saveas')) deps.saveAsPrompt()
     else if (t.closest('.note-discard')) deps.discardNote()
+    else if (t.closest('.note-retry')) guard(deps.flushNow('manual'), 'save-note')
   })
 
   /* The seven keyboard shortcuts (Obsidian-compatible).  Deliberately short: an
@@ -925,8 +961,8 @@ export function wireChrome(deps: ChromeDeps, root: ParentNode = document): Chrom
     vaultRestored(): void {
       setVaultLost(null, root)
     },
-    noteState(s: NoteBarState | null): void {
-      setNoteBar(s, root)
+    noteState(s: NoteBarState | null, err?: unknown): void {
+      setNoteBar(s, root, err)
     },
     destroy(): void {
       for (const off of offs) off()

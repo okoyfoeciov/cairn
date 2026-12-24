@@ -457,3 +457,8 @@
 /* THE TAKEOVER, beside the secret rule it copies (editor.css): hide the `#ed`
    HOST while the memoir page shows — never the CM6 view itself. */
 .editor.is-memoir > #ed { display: none; }
+
+/* The page covers the whole pane.  While the bar says that the journal is not saved,
+   the page begins below it. */
+.editor.is-memoir > .note-bar { anchor-name: --note-bar; }
+.editor.is-memoir > .note-bar ~ #memoir { top: anchor(--note-bar bottom); }

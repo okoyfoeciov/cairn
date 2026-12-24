@@ -86,8 +86,8 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | M64 | Search policy | §4.4 |
 | M65 | `current_vault()` returns a discriminated `VaultState` | §1.5, §7.5 |
 | M66 | The parent folder is synced after the rename on Linux (step 8b) | §7.1 |
-| M67 | Temp debris is unlinked on sight when its embedded PID is dead | §7.3 case 1 |
-| M68 | Flat `0o644` for new notes; preserve the destination's mode on overwrite | §7.1 |
+| M67 | Temp debris is unlinked on sight when its embedded PID is dead, or when it is older than the start of the computer | §7.3 case 1 |
+| M68 | `0o644` for a new note, `0o600` for a new credentials note; a conflict copy gets the rights of its note; preserve the destination's mode on overwrite | §7.1 |
 | M69 | A node's mtime is updated on every content hit | §3.5 |
 | M70 | `view.setState()` on vault switch; exactly one `EditorView` per process | §4.3 |
 | X1 | `--row-indent` is the one name for the indent step | §5.2 |
@@ -3271,9 +3271,10 @@ typed since a conflict, a detach or a lost vault, because autosave is stopped in
   since still conflicts, a deleted file is not brought back, and a note whose vault is lost comes back
   read-only behind the vault-lost bar. Main keeps the draft until the new page says the text is safe,
   so a second crash loses nothing.
-- **Never dropped in silence.** Text that cannot be put back is offered for copying in a dialog. A
-  close while the page is down is refused when text is held, because a dead page cannot answer
-  §1.6's handshake; a close before the text is back asks first.
+- **Never dropped in silence.** Text that cannot be put back is offered for copying in a dialog, and
+  a close is refused until that dialog is answered. A close while the page is down is refused when text
+  is held, because a dead page cannot answer §1.6's handshake; a close before the text is back asks
+  first.
 - **A page that keeps crashing.** The third crash within a minute is not reloaded. A dialog offers
   *Try again* (the default, and what Escape does), *Copy unsaved text* when there is any, and *Quit*.
   After a copy it says to paste first: on a desktop with no clipboard manager the copy goes with the
@@ -3617,7 +3618,8 @@ user hits ⌘Q / clicks the ✕
   ├ core   confirm_close(true), nothing being written  -> flush state.json, then close for real
   ├ core   confirm_close(true), a change still running -> wait for it, at most 15 s, then ask the page again
   ├ core   confirm_close(false) -> DISARM the watchdog, cancel the close, the window stays open
-  └ core   watchdog: no answer, and nothing written for 2000 ms, or 15 s in all -> flush state.json, close anyway
+  └ core   watchdog: no answer, nothing written and no unsaved text held for 2000 ms, or 15 s in all
+           -> flush state.json, close anyway
 ```
 
 **The watchdog exists for a hung disk, not for a refused write.** A flush that *rejects* —
@@ -3631,9 +3633,18 @@ user hits ⌘Q / clicks the ✕
 `confirm_close(true)`; it is a yes that nobody asked for, so the page is not asked again after it.
 Only a flush that has not *returned at all* may fall through to the watchdog, and that path logs what
 it is discarding. **The 2,000 ms count from the last change that began or ended**, because a slow save
-is not a hung one; 15 s is the end in any case. **Only the newest counts:** a later click on the ✕ or a
+is not a hung one; 15 s is the end in any case. **While the main process holds unsaved text (§0.64) of a
+page that is there, the 2,000 ms do not end the close**: a page that is only slow gets the 15 s, and one
+that is gone does not. **Time in which the app did not run counts for neither limit**, so a computer that
+stood still does not throw the text away. **Only the newest counts:** a later click on the ✕ or a
 later answer takes the place of the one before. Sequencing is fixed: **editor buffer
 first, `state.json` second.**
+
+**The page looks twice.** What is typed while the last save runs is saved too: the note in up to 10
+rounds, the journal in up to 4, and right before its yes the page looks at both again, three times in
+all; then it refuses like a refused write. When everything is saved and a credential was typed and not
+sent, it refuses once more and asks *"A credential is not saved."* with the same two buttons. A `SIGTERM`
+and a shutdown that the system announces take this same way, each time.
 
 **The measured facts behind that drawing** (E32, E33), all of them exercised by
 `electron-shell/close-handshake.test.mjs` in three separate child processes: a rejecting flush is
@@ -3804,7 +3815,7 @@ export function writeNote(
     path,
     text: new TextEncoder().encode(text),
     flags,                                        // echoed verbatim from decodeNote()
-    baseMtimeMs: baseMtimeMs === undefined ? null : baseMtimeMs,
+    baseMtimeMs,                                  // missing is refused, never "overwrite"
     create,                                       // B17 — autosave ALWAYS sends false
   })
 }
@@ -3872,8 +3883,11 @@ and `README.md` states it in one line; `write_note` emits no warning and shows n
 
 **Test (mandatory), T2.7:** "mixed line endings are unified on CRLF by the first save, and stay
 so" (`dataloss.test.ts`) — the exact byte strings above; a second round trip is
-byte-identical; **no `\r` present on disk is ever absent afterwards**; and a note that is opened but
+byte-identical; **no `\r\n` on the disk is ever absent afterwards**; and a note that is opened but
 never edited is **not written at all**.
+
+**A lone `\r` is a line ending in the editor**, as in Obsidian, so the first save of such a note writes
+the note's own line ending there (`note-frame-edges.test.mjs`). The core alone keeps it.
 
 ## 3. The tree transport (B1, B19, M49, M38)
 
@@ -4886,6 +4900,7 @@ src/totp.ts              03  the totp block (§0.46)
 src/secrets.ts           03  secret notes
 src/credential-form.ts   03  the form that writes one credential, for the totp block and secret notes
 src/memoir.ts            03  the Memoir tab
+src/conflict-copy.ts     03  the copy of the other version before Keep mine, for a note and for the journal; the reasons on the bars
 src/draft.ts             03  E117: sends the unsaved text to main, spaced by what a send costs
 src/clip.ts              03  the clipboard's text: Copy tries the browser, then command 23; Paste asks command 26
 src/epub.ts              02  the EPUB container, OPF/spine/TOC and image headers
@@ -5022,7 +5037,7 @@ more**: it runs on Debian and on macOS.
    rename in step 8.
 2. **The atomic write sequence is fixed:**
    ```
-   1  conflict check: if baseMtimeMs is present and disk mtime != it -> Conflict{diskMtimeMs}
+   1  conflict check: if baseMtimeMs is a number and the disk holds another version -> Conflict{diskMtimeMs}
    1b if create == false and the destination does not exist         -> NotFound       [B17]
    1c if create == true  and the destination DOES exist             -> AlreadyExists  [X16]
    2  denormalise(text, flags) in the CORE; more than 8 MiB of it   -> TooLarge       [M51]
@@ -5032,7 +5047,7 @@ more**: it runs on Debian and on macOS.
    4b copy the old note's extended attributes and ACL to tmp; a failure is logged and ends nothing
    5  write all of it
    6  fdatasync
-   7  restore the destination's prior mode if it existed, else a flat 0o644
+   7  restore the destination's prior group and mode if it existed, else 0o644        [M68]
    7b lstat(tmp) -> mtimeMs, len, for the answer
    7c look at the destination AGAIN: gone -> NotFound; there after all, with create -> AlreadyExists;
       not the same file as in step 1, or changed -> Conflict{diskMtimeMs}
@@ -5042,13 +5057,21 @@ more**: it runs on Debian and on macOS.
    11 on any error between step 4 and step 8: delete tmp
    ```
    `baseMtimeMs` is `number | null` on the wire, and the core's thread refuses `undefined`, which is
-   what a dropped field arrives as. Step 7 uses a flat `0o644` for a new note — what most editors
-   do. Step 7b looks at tmp and not at the note: after the rename that could be another program's file,
-   and the editor would take its time as its own base and overwrite it. Step 7c is there because steps
-   4 to 7 take milliseconds, in which another program can save, delete or create the note; with
-   `baseMtimeMs: null` ("Keep mine") only its absence counts. Step 7d is before the rename because the
-   event for that can arrive at once. Step 8b closes M66: without it the flush in step 6 is half a
-   durability guarantee, because on ext4 the rename is durable only when the journal commits.
+   what a dropped field arrives as. Another version in step 1 is another time in whole milliseconds,
+   which is all that the page knows. For the last 16 notes that the core has read to the page or
+   saved it also compares the microseconds and the size, because a program that formats a note as
+   soon as it is saved writes within the same millisecond. Step 7 uses `0o644` for a new note — what
+   most editors do — and `0o600` when the first text of a new or empty note is a credentials note. A
+   note that has text keeps the rights that somebody gave it. When the old group cannot be kept, the
+   other one gets no right that not everybody has. A file named `<stem>.conflict-<digits>.md`, or
+   with `-<n>` behind the digits, is the copy that *Keep mine* makes (case 7): nobody may read it
+   who may not read `<stem>.md` in the same folder, and it gets `0o644` at most. Step 7b looks at
+   tmp and not at the note: after the rename that could be another program's file, and the editor
+   would take its time as its own base and overwrite it. Step 7c is there because steps 4 to 7 take
+   milliseconds, in which another program can save, delete or create the note; with `baseMtimeMs:
+   null` ("Keep mine") only its absence counts. Step 7d is before the rename because the event for
+   that can arrive at once. Step 8b closes M66: without it the flush in step 6 is half a durability
+   guarantee, because on ext4 the rename is durable only when the journal commits.
 3. **Nothing is ever silently overwritten and nothing is ever silently discarded.** Every path below
    resolves to one of: write, refuse-and-tell, or prompt. There is no fourth outcome.
 
@@ -5056,14 +5079,31 @@ more**: it runs on Debian and on macOS.
 
 800 ms of typing idle, **or** 5 s since the first unsaved keystroke, whichever comes first; and
 unconditionally on note switch, window blur, `visibilitychange` to hidden, and the close handshake.
-`Mod-s` flushes and returns `true` to suppress the engine's own save dialog. The core does no
-autosave timing and holds no dirty buffer. Maximum loss on a hard power cut: **800 ms
-idle-triggered, 5 s under sustained typing.** There is deliberately no journal or WAL.
-A crash of the page alone loses far less: the main process holds the unsaved text in memory and the
-reloaded page puts it back (§0.64 E117).
+The journal page does the same, with 700 ms. `Mod-s` flushes and returns `true` to suppress the
+engine's own save dialog. The core does no autosave timing and holds no dirty buffer. Maximum loss on a
+hard power cut: **800 ms idle-triggered, 5 s under sustained typing.** There is deliberately no journal
+or WAL. A crash of the page alone loses far less: the main process holds the unsaved text in memory and
+the reloaded page puts it back (§0.64 E117). A difference between two times is taken from
+`performance.now()`, never from the clock, which can be set back. A scroll puts a save that is due off
+in steps of 120 ms, for as long as it lasts.
 
-On a `conflict` the buffer stays dirty, **autosave stops for that note**, and a
-non-blocking bar offers *Keep mine* (re-write with `baseMtimeMs: null`) or *Reload from disk*.
+**A save that the app starts by itself** has the known base time and `create: false`, runs on the one
+write chain, and looks at the vault and the note again after each wait. So it cannot overwrite another
+program's text, bring back a note that is gone, or write into another vault. Discard, another note, a
+delete and a lost vault stop every timer.
+
+**A refused save is told, and tried again.** The buffer stays dirty and editable:
+
+- `conflict`: **autosave stops for that note**, and a non-blocking bar offers *Keep mine* (case 7) or
+  *Reload from disk*. Nothing is tried by itself.
+- `notFound` for the note itself: tried again after 1 s, with no bar, because some programs save by
+  deleting the file first. Refused again 2 s after the first time, the note is gone (case 5).
+- `vaultLost`: case 8.
+- anything else: the bar `This note is not saved. <reason>  [ Try again ]` at once, and another try every
+  5 s while the note is dirty; after `tooLarge` only when the text has changed. The first good save
+  takes the bar away.
+
+The journal has the same bar with its own words, drawn while its page is in front.
 
 ### 7.3 The enumerated paths
 
@@ -5078,7 +5118,11 @@ assert the file hashes to either the old or the new content, and that the next v
 PID embedded in its name is not a live process (`kill(pid, 0)` → `ESRCH`); the one-hour mtime rule
 applies only to temps whose PID **is** live (another instance may be mid-write). The hour-only rule
 is STRUCK, because crash debris created minutes before the next launch survived it — and in a synced
-vault it would already have been replicated to every other device.
+vault it would already have been replicated to every other device. A temp that was last written more
+than 60 s before the computer was started goes whatever its PID, because after a power cut that number
+can belong to any program. A `.rn-` file is never deleted: it is a note in the middle of a rename (case
+10). A temp of our own that could not be deleted after a save is tried again after the next save and at
+the next opening of the vault, because it can hold the text of a credentials note.
 
 **2 — Quit / window close with a dirty buffer.** *Invariant:* no quit discards unsaved text without
 either writing it or telling the user exactly what would be lost. *Mechanism:* §1.6's handshake. A
@@ -5086,8 +5130,8 @@ either writing it or telling the user exactly what would be lost. *Mechanism:* �
 through to the watchdog, and that path logs what it discarded. *Test:* (a) type, ⌘Q, assert the file
 contains the typed text before the process exits; (b) make the destination unwritable (`chmod 000`
 the parent), type, ⌘Q, assert the window is **still open** and the modal is showing; (c) withhold
-the page's answer, ⌘Q, assert the app exits at ~2 s and logs the discard; (d) hang a write, ⌘Q,
-assert the app exits at the hard cap and not before.
+the page's answer, ⌘Q, assert the app exits at ~2 s and logs the discard, and with typed text only
+at the hard cap; (d) hang a write, ⌘Q, assert the app exits at the hard cap and not before.
 
 **3 — Delete the open note while dirty (B17).**
 *Invariant:* the trashed file is never resurrected, and the buffer is never dropped without a prompt.
@@ -5135,8 +5179,10 @@ one** `nc://note-external-change`.
 
 **5 — The open note is renamed or moved externally.** *Invariant:* the buffer is never written to a
 path the user did not mean. *Mechanism:* the watcher reads the tree again and emits
-`nc://tree-changed`; the frontend's `activePath` no longer resolves. The editor **stops autosave**,
-marks the buffer read-only, and shows the bar `This note was renamed or removed outside the app. [
+`nc://tree-changed`; the frontend's `activePath` no longer resolves. This is asked after every new tree,
+also with the journal, a book or a file in front. Two more ways say the same: the note cannot be opened
+again (`notFound`), and a save of it is still refused with `notFound` 2 s after the first time (§7.2).
+The editor **stops autosave**, marks the buffer read-only, and shows the bar `This note was renamed or removed outside the app. [
 Save as… ] [ Discard ]`. It does **not** silently follow the rename — rename pairing is unreliable
 and following a mis-paired rename writes the buffer into the wrong file. *Save as…, specified
 (X16):* this button **is** the app's Save-As and the only producer of `create: true`. It opens the
@@ -5145,7 +5191,10 @@ folder. On commit it calls `writeNote(newPath, text, flags, baseMtimeMs: null, c
 existing destination comes back `alreadyExists` and the editor stays open. On success the frontend
 adopts `newPath` as `activePath`, updates the tab label and the inline title, clears the bar, and
 resumes autosave against the new path with the receipt's `mtimeMs` as the new base. `[ Discard ]`
-drops the buffer to the empty state and writes nothing, ever. *Test:* `mv Misc.md Other.md` from a
+drops the buffer to the empty state and writes nothing, ever. *The way back:* when the path is in a new
+tree again, or `nc://note-external-change` names it, the note is an ordinary one again and the bar goes:
+a clean buffer is read again, and a dirty one is saved **with its old base time**, so a file that changed
+meanwhile answers with case 7's bar. The user need not do anything. *Test:* `mv Misc.md Other.md` from a
 shell with a dirty buffer; assert no write to either path and that the bar appears. Then `Save as…`
 into a fresh name and assert exactly one write, with `create: true`, to that name; repeat into an
 existing name and assert `alreadyExists` and **zero** writes.
@@ -5159,8 +5208,14 @@ in-app with a dirty buffer; assert the prompt from case 3 fires and nothing unde
 *Invariant:* an edit made elsewhere is never silently clobbered. *Mechanism:* the `baseMtimeMs`
 conflict guard. If the disk mtime differs from the base the editor read, the write is refused with
 `Conflict { diskMtimeMs }`, autosave stops for that note, and the bar offers *Keep mine* / *Reload
-from disk*. If the buffer is **clean** when `nc://note-external-change` arrives, the editor silently
-reloads. *Test:* open a note, edit it from a shell, type in the app; assert exactly one `conflict`,
+from disk*. *Keep mine* first puts the other version beside the note, as `<name>.conflict-<seconds>.md`
+(`src/conflict-copy.ts`), and then saves **with the time of the version it copied**; if a newer one came
+meanwhile, the bar is back. When no copy can be made (not UTF-8, more than 8 MB, the disk refuses),
+nothing is written before the user has answered `Overwrite it` to *"The other version could not be
+kept."*; Cancel is the default, and only this answer sends `baseMtimeMs: null`. *Reload from disk* drops
+the unsaved text. If the buffer is **clean** when `nc://note-external-change` arrives, the editor silently
+reloads; the caret, the selection and the line at the top stay with the text around them. While the
+title is being edited or a word is being composed, the reload waits for the end of that. *Test:* open a note, edit it from a shell, type in the app; assert exactly one `conflict`,
 assert the disk file still holds the shell's content, assert no write occurred.
 
 **8 — The vault root is deleted, renamed or unmounted (M57).** *Invariant:* the app never autosaves
@@ -5168,7 +5223,9 @@ into a path whose root is gone, and never draws a vault that no longer exists. *
 emits `nc://vault-lost { path }`, drops the vault, and does **not** rescan. It does the same when
 the vault's disk does not answer and the user turns to another vault (§8.5); a save that waits for
 that disk is then refused, so the page keeps its text. The frontend MUST: stop autosave, mark the
-buffer read-only with a banner, freeze the tree, and offer `[ Re-open ] [ Switch vault… ]`. *Test:*
+buffer read-only with a banner, freeze the tree, and offer `[ Re-open ] [ Switch vault… ]`. After
+Re-open the note that is on the screen comes first: the core is told its path, and it is read again or
+saved with its old base time; `lastNote` is opened only when no note is held. *Test:*
 open a vault on a removable volume, eject it; assert the banner, assert zero writes afterwards.
 
 **9 — The vault lives on iCloud Drive / Dropbox / Syncthing.** *Invariant:* the app's own writes
@@ -5503,6 +5560,14 @@ list of vaults) has waited 2 s, the main process asks `df` whether the disk is a
 gives the held thread up, sends `nc://vault-lost`, refuses the calls that were meant for that vault,
 and starts a new thread for the rest. The epoch goes on from where it was (§1.4). Quitting works the
 same way: a thread that does not end in 500 ms is not waited for.
+
+**A thread that ends by itself is replaced too** — there was no memory left, or a fault in a program.
+Nothing could be saved any more until the app is started again. The page gets `nc://vault-lost` first,
+then every waiting call is refused and none is sent a second time; *Re-open* goes on from there (§7.3
+case 8). It is not replaced when it never answered, or for the fourth time within a minute. Then every
+call is refused with `io`, and the bar of §7.2 says that the note is not saved. The text of both kinds
+of thread is read once, at the start, because a package that is installed over an open Cairn replaces
+the files.
 
 ## 9. Escalations — the user's decisions, now recorded
 

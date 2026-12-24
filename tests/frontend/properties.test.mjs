@@ -106,6 +106,25 @@ test('parse: order is the file\'s, and blank lines and comments are skipped', ()
   assert.deepEqual(parse('z: 1\n\n# a comment\na: 2').map((e) => e.key), ['z', 'a'])
 })
 
+/* An edit writes the comment back behind the new value, so a panel that shows it as
+ * a part of the value writes it twice. */
+test('parse: a comment behind a value is not the value', () => {
+  assert.deepEqual(parse('a: One # why'), [{ key: 'a', value: 'One' }])
+  assert.deepEqual(parse('a: 42 # why'), [{ key: 'a', value: 42 }])
+  assert.deepEqual(parse('a: true  # why'), [{ key: 'a', value: true }])
+  assert.deepEqual(parse('tags: [a, b] # why'), [{ key: 'tags', value: ['a', 'b'] }])
+  assert.deepEqual(parse('a: # why'), [{ key: 'a', value: null }])
+  assert.deepEqual(parse('a: # why\n  - b'), [{ key: 'a', value: ['b'] }])
+  assert.deepEqual(parse('a: C# and "x # y"'), [{ key: 'a', value: 'C# and "x # y"' }])
+})
+
+test('parse: a number with more digits than a number can hold stays the text it is', () => {
+  for (const [text, value] of [
+    ['20150101120000123', '20150101120000123'], ['0.12345678901234567890', '0.12345678901234567890'],
+    ['9007199254740991', 9007199254740991], ['1.50', 1.5], ['1e3', 1000],
+  ]) assert.deepEqual(parse('id: ' + text), [{ key: 'id', value }])
+})
+
 /* =========================================================================
  * 3.  The parser's BAIL set — every one of these leaves the frontmatter on
  *     screen rather than rendering a Properties block that lies about it.

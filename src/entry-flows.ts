@@ -139,8 +139,9 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
         const r = await createNote(parent, undefined)
         await refreshTree()
         if (!here()) return
-        await openNoteAt(r.path)
-        focusInlineTitle()
+        // The note before it can stay open (its text could not be saved), and then
+        // the title on the screen is not the new note's.
+        if (await openNoteAt(r.path) && currentPath() === r.path) focusInlineTitle()
       } catch (err) {
         reportError(err, 'create-note')
       }
@@ -311,10 +312,12 @@ export function createEntryFlows({ tree, noteTab, refreshTree }: EntryFlowsDeps)
       // note at call time, so a note opened during the IPC is left alone; a
       // `currentPath()` read before the await would be stale.
       // F56: the vault is captured before the IPC for the same reason as in
-      // `deleteFlow`.  The IPC cannot be un-sent, but after a switch the editor and
-      // the expansion set stay untouched and the refresh shows reality.
+      // `deleteFlow`.  An IPC under way cannot be un-sent, but after a switch the
+      // editor and the expansion set stay untouched and the refresh shows reality.
       const here = stillIn()
       await runOnWriteChain(async () => {
+        // The turn can come after a switch, and the next vault may hold the same path.
+        if (!here()) return
         const r = await renameEntry(path, name)
         if (!here()) return
         adoptRenamedPath(path, r.path)

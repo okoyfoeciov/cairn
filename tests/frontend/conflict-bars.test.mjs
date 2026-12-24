@@ -102,6 +102,16 @@ test('F66 wiring: conflict and detached draw the bar, live removes it', async ()
   )
 })
 
+test('a refused save draws its bar only while no other state says what is wrong', async () => {
+  const h = await bootMain()
+  const full = { kind: 'io', message: 'disk full' }
+  const drawn = (fire) => { h.calls.clear(); fire(); return h.calls.argsOf('noteState').at(-1) }
+  assert.deepEqual(drawn(() => h.editorHooks.onSaveProblem(full)), ['unsaved', full])
+  assert.deepEqual(drawn(() => h.editorHooks.onNoteStateChanged('conflict', { kind: 'conflict' })), ['conflict'])
+  h.editorHooks.onSaveProblem(null)
+  assert.deepEqual(drawn(() => h.editorHooks.onNoteStateChanged('live', null)), [null])
+})
+
 test('F66 wiring: the bar buttons reach keepMine / reload / Save as / discard', async () => {
   const h = await bootMain({ currentPath: 'sub/a.md' })
   await h.chromeDeps.keepMine()
