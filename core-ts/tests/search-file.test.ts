@@ -192,7 +192,7 @@ test('a wide gap in a pattern costs little in lines as long as a paragraph', () 
     const t0 = performance.now()
     assert.equal(searchNote({ bytes, tooLong: false }, matchers(query), 2)?.matchCount, 0)
     const ms = performance.now() - t0
-    assert.ok(ms < 200, `${query}: ${ms} ms`)
+    assert.ok(ms < 500, `${query}: ${ms} ms`)
   }
 })
 

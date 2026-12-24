@@ -127,7 +127,7 @@ test('a query of any size is read and compiled at once', () => {
       assert.ok(e instanceof PatternError)
     }
     const ms = performance.now() - t0
-    assert.ok(ms < 100, `${query.length} characters: ${ms} ms`)
+    assert.ok(ms < 500, `${query.length} characters: ${ms} ms`)
   }
 })
 

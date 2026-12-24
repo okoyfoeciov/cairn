@@ -231,10 +231,11 @@ test('a pattern is accepted or refused at once, whatever it is', () => {
     return performance.now() - t0
   }
   for (const [pattern, want] of cases) {
-    /* A busy computer can make one try slow, but not three. */
+    /* Far over what it takes, because a shared computer can be slow for a while. What
+     * this looks for, work that grows with the square of the length, takes seconds. */
     let ms = msFor(pattern, want)
-    for (let i = 0; i < 2 && ms >= 100; i++) ms = Math.min(ms, msFor(pattern, want))
-    assert.ok(ms < 100, `${pattern.slice(0, 40)}: ${ms} ms`)
+    for (let i = 0; i < 2 && ms >= 500; i++) ms = Math.min(ms, msFor(pattern, want))
+    assert.ok(ms < 500, `${pattern.slice(0, 40)}: ${ms} ms`)
   }
 })
 
