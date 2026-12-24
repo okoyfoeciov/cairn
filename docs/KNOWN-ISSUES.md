@@ -1180,6 +1180,8 @@ process holds the text of a page that crashes (§0.64). What is left:
   app loses it. When another program has changed the entry meanwhile, even only its comment, an edit
   comes back as a filled Add form: sending it makes a second entry and overwrites nothing. When another
   program has deleted the note, the quit still asks, about a form that nobody can reach any more.
+- **A page that hangs for more than 15 s while Cairn quits** takes what was typed since the last save with
+  it. The main process may hold a copy, but it does not write it.
 - **Keys that are pressed while the window is already closing**, after the last save, are lost: about
   25 ms of typing in a note, 100 ms in the journal (measured).
 - **The Add form of a `totp` block in an ordinary note** does not keep unsent text: it is gone after a
@@ -1258,8 +1260,9 @@ for byte. Seen on a disk that plays a Mac's, not on a real one:
 - **`[[Café]]` does nothing** when the name on the disk has the two characters;
 - **a book with such a name opens at its beginning** once after the rename.
 
-**The way round:** names without accents. *Closed by:* one comparison of names that ignores the difference. For the open note it was tried
-(`accent.diff`, 55 lines, not in the repository); links and reading places need the same.
+**The way round:** names without accents. *Closed by:* one comparison of names that ignores the
+difference. For the open note it was tried in a copy, about 55 lines; links and reading places need the
+same.
 
 ### X-32 · A computer that is very busy 🟡
 

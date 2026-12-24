@@ -11,7 +11,7 @@
 // reached a working, shipping app: deleting the open note with unsaved edits
 // trashed the PRE-EDIT file and dropped the buffer, with no prompt and no
 // recovery path.  The core's own data-loss tests cannot see it, because the
-// text that is lost is only in the page (gap G-c).
+// text that is lost is only in the page.
 //
 // That gap is what this file closes, and it closes it WITHOUT a UI automation
 // harness.  Both halves of the fix are ordinary modules with ordinary

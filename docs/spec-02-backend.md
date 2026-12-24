@@ -147,10 +147,12 @@ knew, collects for 150 ms (750 ms at most), and then says two things: which note
 
 A file call to a dead network disk does not come back and cannot be ended. `client.ts` handles that,
 because the core's thread is the one that hangs. When a call that leads to another vault has waited
-2 s, the main process has the disk asked by the child process. No answer means the thread is given up:
-`nc://vault-lost` goes to the page, the waiting calls are refused, and a new thread starts with the
-epoch of the old one. A thread that ended by itself is replaced in the same way. `core.ts` and `worker.ts` know nothing of it, except that they may not start
-programs until the old thread has ended. KNOWN-ISSUES X-19 has what a person notices.
+2 s, the main process has the disk asked by the child process, which has 2 s for it, 8 s while a change
+is at work and 30 s during an import. No answer means the thread is given up: `nc://vault-lost` goes to
+the page, the waiting calls are refused, and a new thread starts with the epoch of the old one. A thread
+that ended by itself is replaced in the same way. `core.ts` and `worker.ts` know nothing of it, except
+that they may not start programs until the old thread has ended. The last write of `state.json` at a
+quit asks the same question (CONTRACT §1.6). KNOWN-ISSUES X-19 has what a person notices.
 
 ## 8. Search
 
