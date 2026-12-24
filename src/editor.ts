@@ -55,9 +55,9 @@ import {
 import { tables } from './tables'
 import { totp } from './totp'
 import { findMatches } from './find'
-import { displayName, flashBad, parentOf, sanitizeNameInput, utf8Length } from './inline-edit'
+import { displayName, flashBad, sanitizeNameInput, utf8Length } from './inline-edit'
 import { isSecretText, renderSecrets } from './secrets'
-import { vaultRoot } from './session'
+import { sameVault, vaultRoot } from './session'
 /* §5.4.5.  It is TWO extensions behind one name — a `StateField` that replaces
    the frontmatter range with the Properties block, and a `transactionFilter`
    that keeps the selection out of it.  Both have to be here rather than inside
@@ -81,6 +81,7 @@ import { openModal } from './modal'
 import { createDraftSender } from './draft'
 import { probeClipboard, writeClipboard } from './clip'
 import type { DraftBody } from './draft'
+import { confirmOverwriteWithoutCopy, keepOtherVersion } from './conflict-copy'
 
 /* ===========================================================================
  * 0.  The wire shapes this module consumes (see the header note).
@@ -121,13 +122,8 @@ export interface EditorIpc {
   ): Promise<WriteReceiptLike>
   /** §1.3's rename.  Returns §1.5 `RenameResult`; only `path` is read here. */
   renameEntry(path: string, name: string): Promise<{ path: string }>
-  /**
-   * §1.3 command 10, optional so older test transports keep working.
-   * `keepMine()` uses it to snapshot the disk (losing) version to a
-   * `<stem>.conflict-<secs>.md` sidecar BEFORE the force overwrite; without
-   * it the backup is skipped and the overwrite still proceeds.
-   */
-  createNote?(parent: string, name?: string): Promise<{ path: string }>
+  /** §1.3 command 10, for the copy that *Keep mine* makes first. */
+  createNote(parent: string, name?: string): Promise<{ path: string }>
   /**
    * §1.3 command 26, optional so older test transports keep working.
    * The note viewer's context menu probes this to decide whether the
@@ -1888,53 +1884,34 @@ async function write(
 }
 
 /**
- * §7.3 case 7's *Keep mine*: re-write with `baseMtimeMs: null` (force overwrite).
- * Before the overwrite, the DISK (losing) version is snapshotted to a
- * `<stem>.conflict-<secs>.md` sidecar in the same folder through the ordinary
- * create/write commands — best effort, never vetoing the overwrite the user
- * asked for.  Without a `createNote` transport (older test harnesses) the
- * backup is skipped and the overwrite still proceeds.
+ * §7.3 case 7's *Keep mine*.  The version on the disk is put beside the note first
+ * (`conflict-copy.ts`), and then the text here is saved on top of exactly that
+ * version: one that another program wrote meanwhile brings the bar back, and was
+ * not overwritten.
+ *
+ * Without a copy nothing is overwritten before the user has said so.  The question
+ * is asked off the chain, because a quit and a delete wait for the chain.
  */
-export function keepMine(): Promise<void> {
-  return enqueue(async (): Promise<void> => {
-    await snapshotLoserForKeepMine()
-    await write(null, 'manual')
-  })
-}
-
-/** Best-effort backup of the disk bytes `keepMine()` is about to destroy. */
-async function snapshotLoserForKeepMine(): Promise<void> {
-  const t = ipc
+export async function keepMine(): Promise<void> {
   const note = open
-  if (!t || !note || typeof t.createNote !== 'function') return
-  let disk: NoteReadLike
-  try {
-    disk = await t.readNote(note.path)
-  } catch {
-    return // gone or unreadable: nothing to preserve
-  }
-  if (disk.text === '') return // empty loser: no bytes worth a sidecar
-  const parent = parentOf(note.path)
-  const stem = displayName(note.path)
-  if (stem === '' || stem.startsWith('.') || stem.includes('/')) return
-  const secs = Math.floor(Date.now() / 1000)
-  for (let n = 0; n < 32; n++) {
-    const name = n === 0 ? `${stem}.conflict-${secs}` : `${stem}.conflict-${secs}-${n}`
+  const same = sameVault()
+  const asked = (): boolean => open === note && noteState === 'conflict' && same()
+  if (!note || !ipc || !asked()) return
+  const t = ipc
+  const ifAsked = <A extends unknown[], R>(f: (...args: A) => Promise<R>) => (...args: A): Promise<R> =>
+    asked() ? f(...args) : Promise.reject(fail('io', 'the note is not open any more'))
+
+  const done = await enqueue(async (): Promise<boolean> => {
+    let copied: number | null
     try {
-      const created = await t.createNote(parent, name)
-      try {
-        await t.writeNote(created.path, disk.text, disk.flags, null, false)
-      } catch {
-        // Backup file created but content write failed: leave the empty file
-        // rather than failing the overwrite over it — the user asked for the
-        // overwrite, and an empty placeholder still names the attempt.
-      }
-      return
+      copied = await keepOtherVersion({
+        readNote: ifAsked((path) => t.readNote(path)),
+        createNote: ifAsked((parent, name) => t.createNote(parent, name)),
+        writeNote: ifAsked((path, text, flags, base, create) => t.writeNote(path, text, flags, base, create)),
+      }, note.path)
     } catch (e) {
-      // `alreadyExists` (a backup from the same second, or a real note): try
-      // the next suffix.  Any other failure: give up on the backup.
-      if (e && typeof e === 'object' && (e as { kind?: string }).kind === 'alreadyExists') continue
-      return
+      hooks.onFlushError?.('manual', asVaultError(e))
+      return false
     }
   }
 }
@@ -2056,7 +2033,12 @@ export async function onFlushAndClose(): Promise<{ ok: true } | { ok: false; kin
   // shell cancels the close instead of quitting over unsaved edits.
   if (dirty) {
     return { ok: false, kind: (lastError ?? fail('conflict', 'the note was not saved')).kind }
-  }
+    // Null is a file that is gone: the save finds that out, and never makes it again.
+    if (asked()) await write(copied ?? undefined, 'manual')
+    return true
+  })
+  if (done || !asked() || !(await confirmOverwriteWithoutCopy())) return
+  await enqueue(async () => { if (asked()) await write(null, 'manual') })
   return { ok: true }
 }
 
