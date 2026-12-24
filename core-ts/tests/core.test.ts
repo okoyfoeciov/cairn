@@ -1078,6 +1078,7 @@ test('after a flood our own save is not taken for a change from outside', (t) =>
    * tell. */
   put(root, 'Top.md', 'older\n')
   rig.watcher.tell(flush())
+  rig.events.length = 0
   writeSeams.afterRename = () => rig.watcher.tell(flush({ fullRescan: true }))
   rig.save('Top.md', '# ours again\n')
   assert.equal(writeSeams.afterRename, undefined, 'the flood came in the middle')
@@ -1086,6 +1087,30 @@ test('after a flood our own save is not taken for a change from outside', (t) =>
   put(root, 'Top.md', '# theirs, longer\n', OLD + 5)
   rig.watcher.tell(flush({ fullRescan: true }))
   assert.equal(rig.told(EXTERNAL).length, 1)
+})
+
+test('a change that was still being collected under the old path is announced', (t) => {
+  const rig = new Rig(t)
+  const root = rig.open()
+  rig.core.readNote('Projects/Plan.md', true)
+  put(root, 'Projects/Plan.md', 'outside\n', OLD + 5)
+  rig.core.renameEntry('Projects', 'Work')
+  /* The watcher finds nothing at the path that it had noted. */
+  rig.watcher.tell(flush())
+  rig.watcher.tell(flush())
+  assert.deepEqual(rig.told(EXTERNAL), [
+    { path: 'Work/Plan.md', mtimeMs: (OLD + 5) * 1000, size: 8 },
+  ])
+
+  /* Nothing is announced that this app did itself. */
+  rig.events.length = 0
+  rig.core.readNote('Work/Plan.md', true)
+  rig.save('Work/Plan.md', 'ours\n')
+  rig.core.renameEntry('Work/Plan.md', 'Again')
+  rig.core.moveEntry('Work/Again.md', '')
+  rig.save('Again.md', 'ours, too\n')
+  rig.watcher.tell(flush())
+  assert.deepEqual(rig.told(EXTERNAL), [])
 })
 
 /* The page answers the event by reading the note, which refuses anything else. */

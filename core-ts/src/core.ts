@@ -551,7 +551,7 @@ export class Core {
     if (open !== null && hit !== undefined) this.#announce(open, hit.mtimeMs, hit.size)
     const epoch = this.#repair()
     if (epoch !== undefined) this.#host.emit('nc://tree-changed', { epoch })
-    if (flush.fullRescan && hit === undefined) this.#announceMissedChange(vault)
+    if (hit === undefined) this.#announceMissedChange(vault)
   }
 
   #announce(rel: string, mtimeMs: number, size: number): void {
@@ -559,9 +559,10 @@ export class Core {
     this.#host.emit('nc://note-external-change', { path: rel, mtimeMs, size })
   }
 
-  /** After a flood, when the watcher no longer lists each file, and after a time
-   *  without a watcher. Never for an unchanged note: the page would reload it and
-   *  lose its undo history. */
+  /** The watcher does not list the open note after a flood, after a time without a
+   *  watcher, and when the change was still being collected under the path that the
+   *  note had before a rename. Never for an unchanged note: the page would reload it
+   *  and lose its undo history. */
   #announceMissedChange(vault: Vault): void {
     const note = this.#inEditor
     if (note === undefined || note.rel !== this.#openNote) return
