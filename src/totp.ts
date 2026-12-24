@@ -673,6 +673,8 @@ class TotpWidget extends WidgetType {
         busy = false
       })
     }
+    // Or the editor takes the focus, and a caret that rests in this block opens its source.
+    row.addEventListener('mousedown', (ev) => ev.preventDefault())
     row.addEventListener('click', (ev) => {
       ev.preventDefault()
       const h = host

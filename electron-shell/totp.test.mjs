@@ -39,7 +39,7 @@
 
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { SKIP } from './cdp-drive.mjs'
+import { launch, SKIP, sleep } from './cdp-drive.mjs'
 import { runProbe } from './run-probe.mjs'
 
 /** RFC 6238's seed, and "Hello!" — both public, neither anybody's credential. */
@@ -193,4 +193,22 @@ test('§0.46 E94 Add writes ONE entry and leaves the rest of the note alone', {
   // the deliberately-broken entry, which a "helpful" rewrite would drop.
   const want = NOTE.replace('```\n\nTrailing', '# Added By Test\n' + SEED_B + '\n```\n\nTrailing')
   assert.equal(d.docText, want, 'the add rewrote more than it inserted')
+})
+
+test('a first click on a code at the top of a note leaves its block closed', { skip: SKIP }, async () => {
+  const app = await launch({ files: { 'Top.md': '```totp\n# Example Issuer\n' + SEED_A + '\n```\n\nText.\n' }, note: 'Top.md' })
+  const look = () => app.evaluate(`[!!document.querySelector('.nc-totp-row.is-copyable'), document.body.innerText.includes(${JSON.stringify(SEED_A)})]`)
+  try {
+    // As after a start: the caret is at the top, in the block, and the note has no focus yet.
+    await app.evaluate('(document.activeElement.blur(), 1)')
+    await sleep(300)
+    assert.deepEqual(await look(), [true, false], 'precondition: the block is drawn')
+    const [x, y] = await app.evaluate(`(() => { const r = document.querySelector('.nc-totp-row').getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2] })()`)
+    const mouse = (type, at) => app.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 })
+    await mouse('mousePressed', [x, y])
+    await sleep(300)
+    assert.deepEqual(await look(), [true, false], 'the secret is on the screen')
+    // Let go elsewhere: a whole click would write to the clipboard.
+    await mouse('mouseReleased', [x, y + 300])
+  } finally { await app.close() }
 })
