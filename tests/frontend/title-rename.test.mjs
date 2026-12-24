@@ -385,8 +385,20 @@ test('a note that changes on the disk while its title is open is shown when the 
     const { input } = clickTitle()
     Object.defineProperty(input, 'isConnected', { get: () => input.parentNode !== null, configurable: true })
     ipc.files['a.md'] = 'theirs'
-    await ED.noteExternalChange('a.md', 2, 6)
-    assert.equal(text(), 'x', 'the field was closed, and a half name would be the name')
+    input.value = 'half a na'
+    // The field has the focus, as in the app: a program can take it away.
+    const saved = [globalThis.HTMLElement, document.activeElement, view.contentDOM.contains]
+    globalThis.HTMLElement = input.constructor
+    document.activeElement = input
+    view.contentDOM.contains = (el) => el === input
+    input.blur = () => leave(input)
+    try {
+      await ED.noteExternalChange('a.md', 2, 6)
+      await settle()
+    } finally {
+      [globalThis.HTMLElement, document.activeElement, view.contentDOM.contains] = saved
+    }
+    assert.deepEqual([text(), ED.currentPath()], ['x', 'a.md'], 'half a name is the name of the file')
     input.value = name
     finish(input)
     await settle()

@@ -1612,6 +1612,11 @@ export async function noteExternalChange(path: string, mtimeMs?: number, size?: 
   ) {
     return
   }
+  // Not the title: half a name would become the name of the file.
+  if (titleInput?.isConnected) {
+    news = open
+    return
+  }
   // F83: a Properties field being typed is not in the doc — commit it first,
   // and the buffer a reload would destroy is dirty, so keep it instead.
   commitFocusedWidgetEditor()
