@@ -4,9 +4,10 @@
  * it: a note over 8 MB, a credentials note, and a note with a line of 64 KiB or
  * more (unless enough lines before that one matched already). */
 
-import { closeSync, readSync } from 'node:fs'
+import { readSync } from 'node:fs'
 
 import type { Snippet } from '../../src/ipc-types.ts'
+import { closeQuietly } from './error.ts'
 import { MAX_NOTE_BYTES } from './note-frame.ts'
 import type { ForQuery } from './query.ts'
 import { openRegular } from './read.ts'
@@ -67,7 +68,7 @@ function loadNote(abs: string): LoadedNote {
   } catch {
     return 'unreadable'
   } finally {
-    closeSync(file.fd)
+    closeQuietly(file.fd)
   }
 }
 

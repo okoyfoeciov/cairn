@@ -27,7 +27,7 @@ import { basename, dirname } from 'node:path'
 
 import type { WriteReceipt } from '../../src/ipc-types.ts'
 import { forGroup, inFolder, isUnchanged, withoutGroup, writeAll } from './copy-file.ts'
-import { errnoName, orIo, osError, quietly, VaultError } from './error.ts'
+import { closeQuietly, errnoName, orIo, osError, quietly, VaultError } from './error.ts'
 import { HandedOut } from './handed-out.ts'
 import { log } from './log.ts'
 import { MAX_NOTE_BYTES, denormalise } from './note-frame.ts'
@@ -281,7 +281,7 @@ function copyAttributesLinux(src: string, fd: number): boolean {
      * that hung, a second one would only hold up the save again. */
     return status !== null && copy('mode') === 0
   } finally {
-    closeSync(source)
+    closeQuietly(source)
   }
 }
 

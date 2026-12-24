@@ -8,7 +8,6 @@
  * it has to go too. */
 
 import {
-  closeSync,
   constants,
   fstatSync,
   lstatSync,
@@ -18,7 +17,7 @@ import {
   unlinkSync,
 } from 'node:fs'
 
-import { errnoName } from './error.ts'
+import { closeQuietly, errnoName } from './error.ts'
 import { sameFile } from './stat.ts'
 
 const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = constants
@@ -58,7 +57,7 @@ function emptyFolder(path: Buffer, parent: Folder | undefined): void {
       }
     }
   } finally {
-    closeSync(fd)
+    closeQuietly(fd)
   }
 }
 

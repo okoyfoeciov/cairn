@@ -3,7 +3,6 @@
  * really on the disk. */
 
 import {
-  closeSync,
   fchmodSync,
   fchownSync,
   fstatSync,
@@ -15,7 +14,7 @@ import {
 import type { BigIntStats } from 'node:fs'
 import { join } from 'node:path'
 
-import { orIo } from './error.ts'
+import { closeQuietly, orIo } from './error.ts'
 import { sameFile } from './stat.ts'
 import { dropTemp } from './temp-names.ts'
 
@@ -123,7 +122,7 @@ export function inFolder<R>(dir: string | Buffer, use: (folder: Folder) => R): R
       },
     })
   } finally {
-    if (fd !== undefined) closeSync(fd)
+    if (fd !== undefined) closeQuietly(fd)
   }
 }
 

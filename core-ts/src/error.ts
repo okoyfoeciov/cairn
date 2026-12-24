@@ -1,6 +1,7 @@
 /* The error every command answers with (CONTRACT §1.5). A Node error never
  * leaves the core: the page switches on `kind` and must not parse `message`. */
 
+import { closeSync } from 'node:fs'
 import { constants } from 'node:os'
 import { getSystemErrorMap } from 'node:util'
 
@@ -219,6 +220,11 @@ export function orIo<R>(path: string | Buffer, run: () => R): R {
     throw VaultError.io(path.toString(), e)
   }
 }
+
+/** For a handle that was only read, or is a folder. The work is done, and an error
+ *  here would call it a failure. Not for a file that was written: there it can mean
+ *  that the text is not on the disk. */
+export const closeQuietly = (fd: number): void => quietly(() => closeSync(fd))
 
 /** For a step after which there is nothing to tell: it was only worth trying, or
  *  an earlier error matters more. */

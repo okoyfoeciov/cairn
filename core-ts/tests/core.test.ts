@@ -1264,6 +1264,43 @@ test('a save renews the time of its own note, without reading the vault', (t) =>
   assert.deepEqual(shown(rig.core).paths, ['future', 'c', 'a', 'b'])
 })
 
+/* A disk can report an old error at the close. For a file that was only read it
+ * says nothing about the work, and an error would make the page keep an old time
+ * and then see a conflict that nobody caused. */
+test('a close that fails makes no error of work that is done, except after a write', async (t) => {
+  const rig = new Rig(t)
+  const root = rig.open(makeVault({ ...FILES, 'Folder/a.md': 'x', 'Book.epub': 'PK' }))
+  const { openSync, closeSync } = fs
+  const written = new Set<number>()
+  let failed = 0
+  const fails = { read: true, written: false }
+  patchBuiltin(t, fs, {
+    openSync: (path, flags, mode) => {
+      const fd = openSync(path, flags, mode)
+      if (typeof flags === 'string' && flags.startsWith('w')) written.add(fd)
+      return fd
+    },
+    closeSync: (fd) => {
+      closeSync(fd)
+      if (!(written.delete(fd) ? fails.written : fails.read)) return
+      failed += 1
+      throw Object.assign(new Error('EIO'), { code: 'EIO', errno: -5 })
+    },
+  })
+  rig.core.readNote('Top.md', true)
+  rig.save('Top.md', 'one\n')
+  rig.save('New.md', 'two\n', true)
+  rig.core.readEpub('Book.epub')
+  assert.deepEqual(await rig.core.secretNotes(), [])
+  rig.core.deleteEntry('Folder', true)
+  assert.equal(existsSync(join(root, 'Folder')), false)
+  assert.ok(failed > 5, `${failed} closes failed`)
+
+  Object.assign(fails, { read: false, written: true })
+  assert.throws(() => rig.save('Top.md', 'three\n'), VaultError)
+  assert.equal(read(root, 'Top.md'), 'one\n', 'the text may not be on the disk')
+})
+
 /** `unlink` answers with an error for our own temporary files. */
 function keepTemps(t: TestContext): () => void {
   const { unlinkSync: real } = fs
