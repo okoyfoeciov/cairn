@@ -42,7 +42,9 @@ export interface CredentialForm {
   caret(): FormCaret | null
   /** Open with what was typed before, in a form that is gone.  Nobody asked to see
    *  the secret now, so it is dots until the user clicks it or types in it. */
-  restore(v: FormValues, caret: FormCaret | null): void
+  restore(v: FormValues): void
+  /** The caret goes back to where it was.  Only when the form is on the page. */
+  focus(at: FormCaret): void
 }
 
 const EMPTY: FormValues = { label: '', comment: '', secret: '' }
@@ -171,13 +173,15 @@ export function credentialForm(o: {
     const at = inputs[field]
     return at ? { field, from: at.selectionStart ?? 0, to: at.selectionEnd ?? 0 } : null
   }
-  const restore = (v: FormValues, at: FormCaret | null): void => {
+  const restore = (v: FormValues): void => {
     unfold()
     fill(v)
     mask(true)
-    const input = at && inputs[at.field]
+  }
+  const focus = (at: FormCaret): void => {
+    const input = inputs[at.field]
     if (!input) return
-    input.focus()
+    input.focus({ preventScroll: true })
     try {
       input.setSelectionRange(at.from, at.to)
     } catch {
@@ -185,7 +189,7 @@ export function credentialForm(o: {
     }
   }
 
-  return { el, open, close, caret, restore }
+  return { el, open, close, caret, restore, focus }
 }
 
 function button(cls: string, text: string): HTMLButtonElement {

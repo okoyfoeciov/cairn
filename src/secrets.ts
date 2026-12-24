@@ -383,7 +383,7 @@ function keptForm(kind: FormKind, entry: string | null, make: (m: FormMemory) =>
     mine = here().find((u) => u.kind === kind && u.entry === entry && u.form === null) ?? null
     if (mine === null) return
     mine.form = form
-    form.restore(mine.values, mine.caret)
+    form.restore(mine.values)
   }
   const sent = (): void => {
     if (mine !== null) forget(mine)
@@ -893,5 +893,7 @@ export function renderSecrets(root: HTMLElement, view: EditorView, key = ''): vo
       for (const e of secretEntries) secretRow(view, rows, e)
     })
   )
+  // Only now: a field that is not on the page yet cannot take the caret.
+  for (const u of unsent.get(key) ?? []) if (u.caret !== null) u.form?.focus(u.caret)
   paintIcons(root)
 }

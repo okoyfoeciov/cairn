@@ -22,6 +22,12 @@ before(async () => {
   globalThis.window = { setTimeout, clearTimeout }
   AElement.prototype.appendChild ??= function (kid) { this.append(kid); return kid }
   AElement.prototype.setSelectionRange = function (a, b) { this.selectionStart = a; this.selectionEnd = b }
+  // As in a browser: a field that is not on the page yet cannot take the caret.
+  AElement.prototype.focus = function () {
+    let top = this
+    while (top.parentElement) top = top.parentElement
+    if (top.onPage) document.activeElement = this
+  }
 })
 
 const SEED = 'JBSWY3DPEHPK3PXP'
@@ -44,7 +50,7 @@ const click = (node) => node.dispatch('click', { preventDefault() {}, target: no
 
 /** The one viewer of the app: notes come and go in it. */
 function viewer(key = 'v\nKeys.md', doc = FILE) {
-  const root = document.createElement('div')
+  const root = Object.assign(document.createElement('div'), { onPage: true })
   const stateOf = (text) => M.EditorState.create({ doc: text, extensions: [M.blockIndex] })
   const view = { state: stateOf(doc), dispatch(spec) { this.state = this.state.update(spec).state; draw() } }
   const draw = () => { used.add(key); M.renderSecrets(root, view, key) }
@@ -108,7 +114,7 @@ test('the caret goes back into the field it was in, and is not taken from anywhe
   // `ok`, not `equal`: node takes minutes to print two elements that differ.
   assert.ok(again !== field && document.activeElement === again)
   assert.deepEqual([again.selectionStart, again.selectionEnd], [2, 5])
-  const elsewhere = document.createElement('input')
+  const elsewhere = Object.assign(document.createElement('input'), { onPage: true })
   elsewhere.focus()
   v.outside(FILE)
   assert.deepEqual(v.add(1).seen, ['', '', 'half a secret'])
