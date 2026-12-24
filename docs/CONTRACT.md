@@ -3671,8 +3671,8 @@ first, `state.json` second.**
 **The page looks twice.** What is typed while the last save runs is saved too: the note in up to 10
 rounds, the journal in up to 4, and right before its yes the page looks at both again, three times in
 all; then it refuses like a refused write. When everything is saved and a credential was typed and not
-sent, it refuses once more and asks *"A credential is not saved."* with the same two buttons. A `SIGTERM`
-and a shutdown that the system announces take this same way, each time.
+sent, it refuses once more and asks *"A credential is not saved."*, with the name of its note and the same
+two buttons. A `SIGTERM` and a shutdown that the system announces take this same way, each time.
 
 **On Linux the app holds logind's shutdown lock** (type `delay`), through `powerMonitor`, so the system
 waits some seconds for this handshake. Electron 39.8.3 asks for the lock only when `shutdown` is not the
@@ -4534,7 +4534,7 @@ only a programmatic open selects all — swaps the widget's contents for an
 
 - keystrokes are filtered by the same `beforeinput` handler as the tree's rename editor (§7.3 case
   11); a rejected character never lands and the field flashes `.bad` in `--text-error`;
-- `Enter` commits via `rename_entry(activePath, name + ".md")`; `Escape` cancels; blur commits;
+- `Enter` or `Tab` commits via `rename_entry(activePath, name + ".md")`; `Escape` cancels; blur commits;
 - on success the frontend takes `RenameResult.path` and updates `activePath`, the tab label and the
   title from it;
 - on `invalidName` / `alreadyExists` **the editor stays open** with the message inline;
@@ -4599,6 +4599,9 @@ construct there, so the delimiters are not thematic breaks and the body is not t
 3. **The parser bails rather than guesses.** Its subset and its ten refusals are §0.24.2's list
    (block scalars, anchors, aliases, tags, flow maps, tabs, 2-level maps, sequences of maps, nested
    flow, non-key lines); a refusal is case 2.
+   What stands behind ` #` is a comment and not a part of the value, as in Obsidian 1.13.7 (asked of
+   the running app): `title: Fix issue #12 today` shows *Fix issue*, `color: #ff0000` shows nothing. An
+   edit leaves the comment where it is.
 4. **The type of a value is INFERRED, per note.** `inferType(key, null)` returns `text`, not
    `unknown`: Obsidian never reaches its `unknown` branch for a real empty property because its
    `metadataTypeManager` remembers a type per key vault-wide, and Cairn has no such cache — so a
