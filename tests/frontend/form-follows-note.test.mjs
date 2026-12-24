@@ -23,6 +23,7 @@ const secrets = {
     build.onLoad({ filter: /.*/, namespace: 'secrets' }, () => ({ contents: `
       export const isSecretText = (text) => text.includes('cairn-type: secrets')
       export const renderSecrets = (root, view, key) => globalThis.__secrets('draw', key)
+      export const unsentCredentials = () => globalThis.__waiting ?? []
       export const renameCredentialForm = (from, to) => globalThis.__secrets('rename', from, to)
     ` }))
   },
@@ -80,4 +81,17 @@ test('a deleted note takes its form with it, and one that is only read again doe
   await ED.openNote('b.md')
   await ED.openNote('S.md')
   assert.deepEqual(log, [['draw', '/v | S.md']])
+})
+
+test('the question at a quit names the note, and the vault when it is another one', () => {
+  try {
+    for (const [keys, says] of [
+      [[], null],
+      [['/v\nS.md'], '\u201cS\u201d'],
+      [['/v\ndir/My keys.md', '/home/me/work\nS.md'], '\u201cMy keys\u201d and in \u201cS\u201d of the vault \u201cwork\u201d'],
+    ]) {
+      globalThis.__waiting = keys
+      assert.equal(ED.unsentCredentialPlaces(), says)
+    }
+  } finally { delete globalThis.__waiting }
 })

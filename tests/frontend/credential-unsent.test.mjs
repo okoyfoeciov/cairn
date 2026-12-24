@@ -36,9 +36,10 @@ beforeEach(() => {
   for (const key of used) M.renameCredentialForm(key, null)
   used.clear()
   document.activeElement = null
-  assert.equal(M.hasUnsentCredential(), false)
+  assert.equal(waits(), false)
 })
 
+const waits = () => M.unsentCredentials().length > 0
 const click = (node) => node.dispatch('click', { preventDefault() {}, target: node })
 
 /** The one viewer of the app: notes come and go in it. */
@@ -56,6 +57,7 @@ function viewer(key = 'v\nKeys.md', doc = FILE) {
       send: () => click(el.querySelector('.nc-secrets-save')),
       cancel: () => click(el.querySelector('.nc-secrets-cancel')),
       type(what, text) { this[what].value = text; this[what].dispatch('input', {}) },
+      get readable() { return !field.classList.contains('is-masked') },
       get seen() { return el.hidden ? null : [name.value, note.value, field.value] },
     }
   }
@@ -68,6 +70,7 @@ function viewer(key = 'v\nKeys.md', doc = FILE) {
     get text() { return view.state.doc.toString() },
     add(i) { const s = root.querySelectorAll('.nc-secrets-section')[i]; return form(s.children.at(-1), s.querySelector('.nc-secrets-add')) },
     edit: (label) => form(row(label).nextElementSibling, row(label).querySelector('.nc-secrets-edit')),
+    async delete(label) { click(row(label).querySelector('.nc-secrets-delete')); await new Promise((r) => setTimeout(r)) },
     opened: () => root.querySelectorAll('.nc-secrets-form').filter((f) => !f.hidden).length,
   }
 }
@@ -85,9 +88,10 @@ test('a new credential that was not sent comes back after an outside change and 
     assert.equal(v.opened(), 0, 'it belongs to the other note')
     v.show('w\nKeys.md', FILE)
     assert.equal(v.opened(), 0, 'a note of the same name in another vault')
-    assert.equal(M.hasUnsentCredential(), true)
+    assert.equal(waits(), true)
     v.show('v\nKeys.md', FILE)
     assert.deepEqual(v.add(i).seen, ['New ', '', ' half a secret'])
+    assert.deepEqual(M.unsentCredentials(), ['v\nKeys.md'])
     M.renameCredentialForm('v\nKeys.md', null)
   }
 })
@@ -111,6 +115,76 @@ test('the caret goes back into the field it was in, and is not taken from anywhe
   assert.ok(document.activeElement === elsewhere)
 })
 
+test('a secret that comes back is dots until it is clicked or typed in, wherever the caret is', () => {
+  const v = viewer()
+  v.edit('Bank').open()
+  assert.equal(v.edit('Bank').readable, true, 'Edit shows it')
+  v.edit('Bank').type('note', 'x')
+  v.add(0).open()
+  v.add(0).type('field', 'half a seed')
+  v.edit('Bank').field.focus()
+  v.outside(FILE + '\n')
+  assert.ok(document.activeElement === v.edit('Bank').field)
+  const readable = () => [v.edit('Bank').readable, v.add(0).readable]
+  assert.deepEqual(readable(), [false, false])
+  v.edit('Bank').field.dispatch('pointerdown', {})
+  assert.deepEqual(readable(), [true, false])
+  v.add(0).type('field', 'half a seed.')
+  assert.deepEqual(readable(), [true, true])
+  v.show('v\nOther.md', OTHER)
+  v.show('v\nKeys.md', FILE)
+  assert.deepEqual(readable(), [false, false])
+
+  v.edit('Bank').cancel()
+  v.edit('Bank').open()
+  assert.equal(v.edit('Bank').readable, true, 'a new click on Edit')
+})
+
+test('what waited for a form comes as dots too', () => {
+  const v = viewer()
+  v.add(1).open()
+  v.add(1).type('name', 'New')
+  v.edit('Bank').open()
+  v.edit('Bank').type('field', 'new words')
+  v.outside(file(CODES, TEXTS.slice(0, 3)))
+  v.add(1).cancel()
+  assert.deepEqual([v.add(1).seen, v.add(1).readable], [['Bank', '', 'new words'], false])
+})
+
+test('a deleted entry takes what was typed to change it along, and nothing else', async () => {
+  let sure = false
+  M.registerSecretsHost({ confirmDelete: async () => sure, copyText: async () => {}, onError: assert.fail })
+  try {
+    for (const [i, label] of [[0, 'GitHub'], [1, 'Bank']]) {
+      const v = viewer()
+      v.edit(label).open()
+      v.edit(label).type('note', 'x')
+      v.edit('Stripe').open()
+      v.edit('Stripe').type('note', 'live')
+      sure = false
+      await v.delete(label)
+      assert.equal(v.edit(label).seen[1], 'x', 'not deleted')
+      sure = true
+      await v.delete(label)
+      assert.equal(v.text.includes('# ' + label), false)
+      assert.deepEqual([v.opened(), v.add(i).seen, v.edit('Stripe').seen[1]], [1, null, 'live'], label)
+      M.renameCredentialForm('v\nKeys.md', null)
+    }
+  } finally { M.registerSecretsHost(null) }
+})
+
+test('of two entries that are the same, the deleted one takes its own text along', async () => {
+  M.registerSecretsHost({ confirmDelete: async () => true, copyText: async () => {}, onError: assert.fail })
+  try {
+    const twice = file(CODES, ['# Bank', 'old words', '# Bank', 'old words'])
+    const v = viewer('v\nKeys.md', twice)
+    v.edit('Bank').open()
+    v.edit('Bank').type('note', 'the first')
+    await v.delete('Bank')
+    assert.deepEqual([v.text, v.opened(), waits()], [file(CODES, ['# Bank', 'old words']), 0, false])
+  } finally { M.registerSecretsHost(null) }
+})
+
 test('sent, cancelled, closed or emptied: nothing is left to come back', () => {
   const ends = {
     sent: (f) => f.send(),
@@ -123,9 +197,9 @@ test('sent, cancelled, closed or emptied: nothing is left to come back', () => {
     v.add(1).open()
     v.add(1).type('name', 'New')
     v.add(1).type('field', 'words')
-    assert.equal(M.hasUnsentCredential(), true, how)
+    assert.equal(waits(), true, how)
     end(v.add(1))
-    assert.equal(M.hasUnsentCredential(), false, how)
+    assert.equal(waits(), false, how)
     v.draw()
     assert.equal(v.opened(), 0, how)
     assert.equal(v.text.split('# New').length - 1, how === 'sent' ? 1 : 0, how)
@@ -148,10 +222,10 @@ test('an open form that holds nothing new is not remembered', () => {
   v.edit('Bank').open()
   v.edit('Bank').type('field', 'other')
   v.edit('Bank').type('field', 'old words')
-  assert.equal(M.hasUnsentCredential(), false)
+  assert.equal(waits(), false)
   v.edit('Bank').type('name', '')
   v.edit('Bank').type('field', '')
-  assert.equal(M.hasUnsentCredential(), false)
+  assert.equal(waits(), false)
   v.draw()
   assert.equal(v.opened(), 0)
 })
@@ -165,7 +239,7 @@ test('an edit comes back as the edit of the same entry, wherever it is now', () 
   assert.equal(v.opened(), 1)
   v.edit('Bank').send()
   assert.equal(v.text, file(CODES, ['# Aaa', 'first', '# Stripe', '# comment: test mode', 'sk-one', '# Bank', 'new words']))
-  assert.equal(M.hasUnsentCredential(), false)
+  assert.equal(waits(), false)
   assert.equal(v.opened(), 0, 'what was sent does not come back as a new entry')
   v.edit('GitHub').open()
   v.edit('GitHub').type('note', 'work')
@@ -263,7 +337,7 @@ test('a rename takes the text along, also while the form is open; a deleted note
   v.show('v\nSub/Keys.md')
   assert.deepEqual(v.add(1).seen, ['New', '', 'words'])
   M.renameCredentialForm('v\nSub/Keys.md', null)
-  assert.equal(M.hasUnsentCredential(), false)
+  assert.equal(waits(), false)
   v.draw()
   assert.equal(v.opened(), 0)
 })
@@ -320,7 +394,7 @@ test('without a key nothing is remembered', () => {
   const v = viewer('')
   v.add(1).open()
   v.add(1).type('name', 'New')
-  assert.equal(M.hasUnsentCredential(), false)
+  assert.equal(waits(), false)
   v.draw()
   assert.equal(v.opened(), 0)
 })

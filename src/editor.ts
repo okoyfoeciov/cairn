@@ -55,8 +55,8 @@ import {
 import { tables } from './tables'
 import { totp } from './totp'
 import { findMatches } from './find'
-import { displayName, flashBad, sanitizeNameInput, utf8Length } from './inline-edit'
-import { isSecretText, renameCredentialForm, renderSecrets } from './secrets'
+import { basename, displayName, flashBad, sanitizeNameInput, utf8Length } from './inline-edit'
+import { isSecretText, renameCredentialForm, renderSecrets, unsentCredentials } from './secrets'
 import { sameVault, vaultRoot } from './session'
 /* §5.4.5.  It is TWO extensions behind one name — a `StateField` that replaces
    the frontmatter range with the Properties block, and a `transactionFilter`
@@ -1158,6 +1158,18 @@ function rekeyCursor(from: string, to: string): void {
 export function forgetCursor(path: string): void {
   cursors.delete(cursorKey(path))
   renameCredentialForm(cursorKey(path), null)
+}
+
+/** Which notes hold a credential that was typed and not sent, in words for a
+ *  dialog.  Null: none. */
+export function unsentCredentialPlaces(): string | null {
+  const here = cursorKey('')
+  const places = unsentCredentials().map((key) => {
+    if (key.startsWith(here)) return '\u201c' + displayName(key.slice(here.length)) + '\u201d'
+    const [root = '', path = ''] = key.split('\n')
+    return '\u201c' + displayName(path) + '\u201d of the vault \u201c' + basename(root) + '\u201d'
+  })
+  return places.length > 0 ? places.join(' and in ') : null
 }
 
 function buildDoc(path: string, text: string): EditorState {

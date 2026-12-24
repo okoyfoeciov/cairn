@@ -40,7 +40,8 @@ export interface CredentialForm {
   close(): void
   /** Null when the caret is not in this form. */
   caret(): FormCaret | null
-  /** Open with what was typed before, in a form that is gone. */
+  /** Open with what was typed before, in a form that is gone.  Nobody asked to see
+   *  the secret now, so it is dots until the user clicks it or types in it. */
   restore(v: FormValues, caret: FormCaret | null): void
 }
 
@@ -114,7 +115,9 @@ export function credentialForm(o: {
   const values = (): FormValues => ({ label: label.value, comment: comment.value, secret: secret.value })
   /** The fields as the form opened, before anything was typed. */
   let start = EMPTY
+  const mask = (on: boolean): void => { secret.classList.toggle('is-masked', on) }
   const unfold = (): void => {
+    mask(false)
     fill(o.prefill?.() ?? EMPTY)
     // Read back: a field can change the line ends of what it is given.
     start = values()
@@ -160,6 +163,9 @@ export function credentialForm(o: {
     })
   }
 
+  // Not at the focus: a window that is looked at again gives it back by itself.
+  for (const type of ['pointerdown', 'input']) secret.addEventListener(type, () => mask(false))
+
   const caret = (): FormCaret | null => {
     const field = inputs.findIndex((i) => i === document.activeElement)
     const at = inputs[field]
@@ -168,6 +174,7 @@ export function credentialForm(o: {
   const restore = (v: FormValues, at: FormCaret | null): void => {
     unfold()
     fill(v)
+    mask(true)
     const input = at && inputs[at.field]
     if (!input) return
     input.focus()

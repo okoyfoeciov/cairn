@@ -67,7 +67,8 @@
  * row's Show toggle is pressed.  A TOTP seed is NEVER rendered at all: its
  * row copies a freshly generated code, exactly like the `totp` widget.  Any
  * doc change re-masks every shown secret (the viewer re-renders from the
- * document), which is the safe direction to fail in.
+ * document), which is the safe direction to fail in.  A form that comes back
+ * with its text shows the secret as dots until it is clicked or typed in.
  */
 
 import type { EditorState } from '@codemirror/state'
@@ -406,9 +407,9 @@ function keptForm(kind: FormKind, entry: string | null, make: (m: FormMemory) =>
   return form
 }
 
-/** Is there text in the form of any note that was neither sent nor cancelled? */
-export function hasUnsentCredential(): boolean {
-  return unsent.size > 0
+/** The keys of the notes with text in a form that was neither sent nor cancelled. */
+export function unsentCredentials(): string[] {
+  return [...unsent.keys()]
 }
 
 /** The note of the form, or a folder above it, is called `to` now; null when it is
@@ -528,7 +529,9 @@ function armRowCopy(
  *  immutable, so identity means "no change since render" — and otherwise
  *  deletes nothing and says so.  The viewer has already re-rendered from the
  *  new document, so the user can press Delete again on the fresh row. */
-function deleteButton(view: EditorView, label: string, from: number, to: number): HTMLButtonElement {
+function deleteButton(
+  view: EditorView, form: CredentialForm, label: string, from: number, to: number,
+): HTMLButtonElement {
   // Called while rendering, so this is the document the offsets belong to.
   const rendered = view.state.doc
   const btn = document.createElement('button')
@@ -558,6 +561,9 @@ function deleteButton(view: EditorView, label: string, from: number, to: number)
         // deletes do not pile blank lines into the file.
         let end = to
         if (end < doc.length && doc.sliceString(end, end + 1) === '\n') end++
+        // First: what was typed to change this entry goes with it, and is not taken
+        // for the edit of an entry that another program removed.
+        form.close()
         view.dispatch({ changes: { from, to: end }, userEvent: 'delete.secret' })
       },
       (err: unknown) => {
@@ -629,7 +635,7 @@ function entryRow(
     row.append(...middle)
   }
   row.appendChild(editButton(() => { form.el.hidden ? form.open() : form.close() }))
-  row.appendChild(deleteButton(view, e.label || 'Unnamed', e.from, e.to))
+  row.appendChild(deleteButton(view, form, e.label || 'Unnamed', e.from, e.to))
   parent.appendChild(row)
   parent.appendChild(form.el)
   return row

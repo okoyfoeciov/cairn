@@ -1455,3 +1455,5 @@
 }
 .nc-secrets-formrow { display: flex; align-items: flex-start; gap: 8px; }
 .nc-secrets-area { flex: 1 1 auto; font-family: var(--font-mono); resize: vertical; }
+/* A form that came back by itself. */
+.nc-secrets-input.is-masked { -webkit-text-security: disc; }

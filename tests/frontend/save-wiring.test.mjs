@@ -281,16 +281,16 @@ test('text that could not be put back holds a quit until its dialog is answered'
 })
 
 test('a credential that was typed and not sent is asked about, after the saves', async () => {
-  let unsent = true
-  const app = await boot({ note: { path: 'S.md' }, returns: { './secrets:hasUnsentCredential': () => unsent } })
+  let unsent = '\u201cKeys\u201d'
+  const app = await boot({ note: { path: 'S.md' }, returns: { './editor:unsentCredentialPlaces': () => unsent } })
   assert.deepEqual(await app.quit(), [[false, 'conflict']])
   const steps = ['onFlushAndClose', 'flushJournal', 'confirmClose', 'openModal']
   assert.deepEqual(app.calls.order(...steps), steps)
   assert.deepEqual([app.asked[0].title, app.asked[0].detail, app.asked[0].buttons.map((b) => b.label), app.asked[0].defaultId],
-    ['A credential is not saved.', 'It is still in the form. Quitting now discards it.', ['Keep editing', 'Discard changes and quit'], 'keep'])
+    ['A credential is not saved.', 'It is still in the form in \u201cKeys\u201d. Quitting now discards it.', ['Keep editing', 'Discard changes and quit'], 'keep'])
   app.answer = () => 'quit'
   assert.deepEqual(await app.quit(), [[false, 'conflict'], [true]])
-  unsent = false
+  unsent = null
   assert.deepEqual(await app.quit(), [[true]])
 })
 

@@ -66,6 +66,7 @@ import {
   setEditorHooks,
   setFindHighlightInView,
   showEmpty,
+  unsentCredentialPlaces,
   flushNow as editorFlush,
   type FlushReason,
   type NoteState,
@@ -141,7 +142,7 @@ import { mountExplain } from './explain'
 import { createTree, MEMOIR_PATH, type TreeController } from './tree'
 import { registerLinkHost } from './livepreview'
 import { registerTotpHost } from './totp'
-import { hasUnsentCredential, registerSecretsHost } from './secrets'
+import { registerSecretsHost } from './secrets'
 import { createVaultBar, type VaultBar } from './vaultbar'
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -642,12 +643,13 @@ async function flushAndClose(): Promise<void> {
     }
   }
   // Asked last, because everything else is saved then, whatever becomes of this window.
-  if (!hasUnsentCredential()) {
+  const places = unsentCredentialPlaces()
+  if (!places) {
     await confirmClose(true)
     return
   }
   await confirmClose(false, 'conflict')
-  await askToQuit('A credential is not saved.', 'It is still in the form. Quitting now discards it.')
+  await askToQuit('A credential is not saved.', 'It is still in the form in ' + places + '. Quitting now discards it.')
 }
 
 /** F26: flush the journal for the quit handshake. A resolved flush is not
