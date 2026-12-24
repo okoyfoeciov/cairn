@@ -3618,7 +3618,8 @@ user hits ⌘Q / clicks the ✕
   ├ core   confirm_close(true), nothing being written  -> flush state.json, then close for real
   ├ core   confirm_close(true), a change still running -> wait for it, at most 15 s, then ask the page again
   ├ core   confirm_close(false) -> DISARM the watchdog, cancel the close, the window stays open
-  └ core   watchdog: no answer, and nothing written for 2000 ms, or 15 s in all -> flush state.json, close anyway
+  └ core   watchdog: no answer, nothing written and no unsaved text held for 2000 ms, or 15 s in all
+           -> flush state.json, close anyway
 ```
 
 **The watchdog exists for a hung disk, not for a refused write.** A flush that *rejects* —
@@ -3632,9 +3633,18 @@ user hits ⌘Q / clicks the ✕
 `confirm_close(true)`; it is a yes that nobody asked for, so the page is not asked again after it.
 Only a flush that has not *returned at all* may fall through to the watchdog, and that path logs what
 it is discarding. **The 2,000 ms count from the last change that began or ended**, because a slow save
-is not a hung one; 15 s is the end in any case. **Only the newest counts:** a later click on the ✕ or a
+is not a hung one; 15 s is the end in any case. **While the main process holds unsaved text (§0.64) of a
+page that is there, the 2,000 ms do not end the close**: a page that is only slow gets the 15 s, and one
+that is gone does not. **Time in which the app did not run counts for neither limit**, so a computer that
+stood still does not throw the text away. **Only the newest counts:** a later click on the ✕ or a
 later answer takes the place of the one before. Sequencing is fixed: **editor buffer
 first, `state.json` second.**
+
+**The page looks twice.** What is typed while the last save runs is saved too: the note in up to 10
+rounds, the journal in up to 4, and right before its yes the page looks at both again, three times in
+all; then it refuses like a refused write. When everything is saved and a credential was typed and not
+sent, it refuses once more and asks *"A credential is not saved."* with the same two buttons. A `SIGTERM`
+and a shutdown that the system announces take this same way, each time.
 
 **The measured facts behind that drawing** (E32, E33), all of them exercised by
 `electron-shell/close-handshake.test.mjs` in three separate child processes: a rejecting flush is
@@ -5108,7 +5118,7 @@ either writing it or telling the user exactly what would be lost. *Mechanism:* �
 through to the watchdog, and that path logs what it discarded. *Test:* (a) type, ⌘Q, assert the file
 contains the typed text before the process exits; (b) make the destination unwritable (`chmod 000`
 the parent), type, ⌘Q, assert the window is **still open** and the modal is showing; (c) withhold
-the page's answer, ⌘Q, assert the app exits at ~2 s and logs the discard; (d) hang a write, ⌘Q,
+the page's answer, ⌘Q, assert the app exits at ~2 s and logs the discard, and with typed text only at the hard cap; (d) hang a write, ⌘Q,
 assert the app exits at the hard cap and not before.
 
 **3 — Delete the open note while dirty (B17).**
