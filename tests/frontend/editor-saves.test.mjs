@@ -30,8 +30,22 @@ const shim = {
   },
 }
 
+/** The dialogs, answered by `ask` of the test. */
+let ask
+const dialogs = {
+  name: 'dialogs',
+  setup(build) {
+    build.onResolve({ filter: /^\.\/modal$/ }, () => ({ path: 'modal', namespace: 'dialogs' }))
+    build.onLoad({ filter: /.*/, namespace: 'dialogs' }, () => ({ contents: 'export const openModal = (spec) => globalThis.__ask(spec)' }))
+  },
+}
+globalThis.__ask = async (spec) => ask(spec)
+
 before(async () => {
-  const bundle = await buildBundle("export * from './src/editor.ts'", { plugins: [shim] })
+  const bundle = await buildBundle(`
+    export * from './src/editor.ts'
+    export { vaultApplied, vaultReleased } from './src/session.ts'
+  `, { plugins: [shim, dialogs] })
   installSafariNavigator()
   globalThis.window = { __PIXELTEST__: true, addEventListener() {} }
   globalThis.document = { hidden: false, documentElement: { style: {} }, addEventListener() {} }
@@ -71,7 +85,7 @@ function makeDisk(files) {
 let mounted = false
 /* While the fake time of the test still runs: node loses timers when a fake one of
  * an earlier test is cleared in a later one. */
-afterEach(() => { ED.setEditorHooks({}); if (mounted) ED.showEmpty() })
+afterEach(() => { ask = undefined; ED.setEditorHooks({}); if (mounted) ED.showEmpty() })
 async function open(ipc, path = 'a.md', hooks = {}) {
   if (mounted) { ED.setEditorHooks({}); ED.showEmpty() }
   ED.configureEditor(ipc)
@@ -409,19 +423,286 @@ test('Keep mine puts the other text away first, under a name that is free', asyn
   assert.deepEqual(texts, [['a.md', 'alpha\nmine'], ['a.conflict-N-1.md', 'theirs\n']])
 })
 
-test('Keep mine keeps mine, also when the other text is gone or cannot be put away', async () => {
+/** `a.md` with `mine` typed over a version of another program. */
+async function inConflict(files = { 'a.md': 'alpha\n' }) {
+  const ipc = makeDisk(files)
+  await open(ipc)
+  type('mine')
+  ipc.touch('a.md', 'theirs\n')
+  await assert.rejects(ED.flushNow('idle'), { kind: 'conflict' })
+  return ipc
+}
+const copies = (ipc) => [...ipc.disk].filter(([path]) => path.includes('.conflict-')).map(([, f]) => f.text)
+
+test('Keep mine overwrites only the version it has copied: a newer one brings the bar back', async () => {
+  const ipc = await inConflict()
+  const { createNote } = ipc
+  ipc.createNote = async (...args) => { ipc.touch('a.md', 'theirs again\n'); return createNote(...args) }
+  await assert.rejects(ED.keepMine(), { kind: 'conflict' })
+  assert.deepEqual([ipc.disk.get('a.md').text, copies(ipc)], ['theirs again\n', ['theirs\n']])
+  assert.deepEqual([ED.currentNoteState(), ED.isDirty()], ['conflict', true])
+
+  ipc.createNote = createNote
+  await ED.keepMine()
+  assert.deepEqual([ipc.disk.get('a.md').text, copies(ipc).sort()], ['alpha\nmine', ['theirs\n', 'theirs again\n']])
+  assert.deepEqual([ED.currentNoteState(), ED.isDirty()], ['live', false])
+})
+
+test('Keep mine without a copy overwrites nothing before the user has said so', async () => {
   for (const breakIt of [
     (ipc) => { ipc.createNote = async () => { throw { kind: 'io' } } },
-    (ipc) => { ipc.readNote = async () => { throw { kind: 'io' } } },
+    (ipc) => { ipc.readNote = async () => { throw { kind: 'notUtf8' } } },
   ]) {
+    for (const answer of ['cancel', undefined, 'overwrite']) {
+      const ipc = await inConflict()
+      breakIt(ipc)
+      const asked = []
+      ask = (spec) => { asked.push([spec.title, spec.defaultId, ipc.disk.get('a.md').text]); return answer }
+      await ED.keepMine()
+      assert.deepEqual(asked, [['The other version could not be kept.', 'cancel', 'theirs\n']])
+      const yes = answer === 'overwrite'
+      assert.equal(ipc.disk.get('a.md').text, yes ? 'alpha\nmine' : 'theirs\n')
+      assert.deepEqual([ED.isDirty(), ED.currentNoteState()], yes ? [false, 'live'] : [true, 'conflict'])
+    }
+  }
+})
+
+test('a quit does not wait for the question of Keep mine', async () => {
+  const ipc = await inConflict()
+  ipc.createNote = async () => { throw { kind: 'io' } }
+  let answer
+  ask = () => new Promise((r) => { answer = r })
+  const keeping = ED.keepMine()
+  await settle()
+  assert.deepEqual(await ED.onFlushAndClose(), { ok: false, kind: 'conflict' })
+  answer('cancel')
+  await keeping
+})
+
+test('Keep mine never makes a note again that is gone', async () => {
+  const ipc = await inConflict()
+  ipc.disk.delete('a.md')
+  await assert.rejects(ED.keepMine(), { kind: 'notFound' })
+  assert.deepEqual([[...ipc.disk], ED.currentNoteState(), ED.isDirty()], [[], 'detached', true])
+})
+
+test('Keep mine writes nothing for a note, or in a vault, that has gone from the screen', async () => {
+  const vault = (root) => ED.vaultApplied({ root })
+  for (const [step, leave] of [
+    ['createNote', async () => { ED.showEmpty(); await ED.openNote('b.md') }],
+    ['createNote', async () => { ED.showEmpty(); ED.vaultReleased(); vault('/w'); await ED.openNote('a.md') }],
+    ['question', async () => { ED.showEmpty(); ED.vaultReleased(); vault('/w'); await ED.openNote('a.md') }],
+  ]) {
+    vault('/v')
+    const ipc = await inConflict({ 'a.md': 'alpha\n', 'b.md': 'beta\n' })
+    const { createNote } = ipc
+    ipc.createNote = async (...args) => {
+      if (step === 'question') throw { kind: 'io' }
+      await leave()
+      return createNote(...args)
+    }
+    ask = async () => { await leave(); return 'overwrite' }
+    await ED.keepMine()
+    assert.equal(ipc.disk.get('a.md').text, 'theirs\n')
+    assert.deepEqual(copies(ipc).filter((x) => x), [], 'a copy was written into the next vault')
+  }
+  ED.vaultReleased()
+})
+
+/* ── the note, or its vault, is there again ──────────────────────────────── */
+
+const LOSSES = [['markDetached', 'returnFromDetached'], ['markVaultLost', 'resumeAfterVaultRestored']]
+
+test('back again, nothing unsaved: the note is read again and can be typed in', async () => {
+  for (const [lose, back] of LOSSES) {
     const ipc = makeDisk({ 'a.md': 'alpha\n' })
     await open(ipc)
-    type('mine')
+    ED[lose]()
     ipc.touch('a.md', 'theirs\n')
-    await assert.rejects(ED.flushNow('idle'), { kind: 'conflict' })
-    breakIt(ipc)
-    await ED.keepMine()
-    assert.equal(ipc.disk.get('a.md').text, 'alpha\nmine')
-    assert.deepEqual([ED.isDirty(), ED.currentNoteState()], [false, 'live'])
+    await ED[back]()
+    assert.deepEqual([shown(), ED.currentNoteState(), ED.isDirty(), view().state.readOnly], ['theirs\n', 'live', false, false])
+    type('mine')
+    await ED.flushNow('idle')
+    assert.equal(ipc.disk.get('a.md').text, 'theirs\nmine')
   }
+})
+
+test('back again with unsaved text: it is saved by itself, or the conflict bar comes', async (t) => {
+  fakeTime(t)
+  for (const [lose, back] of LOSSES) {
+    for (const changed of [false, true]) {
+      const ipc = makeDisk({ 'a.md': 'alpha\n' })
+      await open(ipc)
+      type('mine')
+      ED[lose]()
+      if (changed) ipc.touch('a.md', 'theirs\n')
+      await ED[back]()
+      await wait(t, 1000)
+      assert.equal(shown(), 'alpha\nmine')
+      assert.equal(ipc.disk.get('a.md').text, changed ? 'theirs\n' : 'alpha\nmine')
+      assert.equal(ED.currentNoteState(), changed ? 'conflict' : 'live')
+    }
+  }
+})
+
+test('the event about a note that was gone brings it back, also with its old time', async () => {
+  const ipc = makeDisk({ 'a.md': 'alpha\n' })
+  await open(ipc)
+  ED.markDetached()
+  await ED.noteExternalChange('a.md', 1000, 6)
+  assert.equal(ED.currentNoteState(), 'live')
+})
+
+test('coming back ends nothing else: not a conflict, and one loss does not end the other', async () => {
+  await inConflict()
+  for (const [, back] of LOSSES) await ED[back]()
+  assert.equal(ED.currentNoteState(), 'conflict')
+  ED.markDetached()
+  await ED.resumeAfterVaultRestored()
+  assert.equal(ED.currentNoteState(), 'detached')
+  ED.markVaultLost()
+  await ED.returnFromDetached()
+  assert.equal(ED.currentNoteState(), 'vault-lost')
+})
+
+/* ── a slow read ─────────────────────────────────────────────────────────── */
+
+test('the open note is asked for again, and typed in while it is read: the words stay', async () => {
+  for (const save of [false, true]) {
+    const paths = []
+    const ipc = makeDisk({ 'a.md': 'alpha\n' })
+    await open(ipc, 'a.md', { onPathChanged: (p) => paths.push(p) })
+    paths.length = 0
+    const go = hold(ipc, 'readNote')
+    const opening = ED.openNote('a.md')
+    type('mine')
+    if (save) await ED.flushNow('idle')
+    go()
+    assert.deepEqual(await opening, { ok: true, path: 'a.md', bytes: save ? 10 : 6 })
+    assert.deepEqual([shown(), paths], ['alpha\nmine', ['a.md']])
+    type(' more')
+    await ED.flushNow('idle')
+    assert.equal(ipc.disk.get('a.md').text, 'alpha\nmine more', 'a conflict with nobody')
+  }
+})
+
+test('away and back while the first note was saved: the read from before that save is not shown', async () => {
+  const ipc = makeDisk({ 'a.md': 'alpha\n', 'b.md': 'beta\n' })
+  await open(ipc)
+  /* Slow from the disk to the page: what it answers is already old. */
+  const { readNote } = ipc
+  const slow = []
+  ipc.readNote = async (path) => {
+    const r = await readNote(path)
+    await new Promise((go) => slow.push([path, go]))
+    return r
+  }
+  const toB = ED.openNote('b.md')
+  const back = ED.openNote('a.md')
+  await settle()
+  type('mine')
+  slow.shift()[1]()
+  assert.equal((await toB).ok, true)
+  assert.equal(ipc.disk.get('a.md').text, 'alpha\nmine')
+  slow.shift()[1]()
+  await settle()
+  slow.shift()?.[1]()
+  assert.equal((await back).ok, true)
+  assert.equal(shown(), 'alpha\nmine')
+})
+
+/* ── the caret and a new text ────────────────────────────────────────────── */
+
+test('a note that changes on the disk: the caret and the selection stay with their words', async () => {
+  const was = 'one\ntwo\nthree words here\nfour\n\nfive\n'
+  const at = (text, word) => text.indexOf(word)
+  for (const [now, from, to] of [
+    ['new\n' + was, 'words', 'here'],
+    [was + 'new\n', 'words', 'here'],
+    ['new\n' + was + 'new\n', 'words', 'here'],
+    [was.replace('three', 'more than three'), 'words', 'here'],
+    [was.replace('here', 'here and there'), 'words', 'here'],
+    [was.replace('one\ntwo\n', '').replace('four', 'FOUR'), 'words', 'here'],
+  ]) {
+    const ipc = makeDisk({ 'a.md': was })
+    await open(ipc)
+    view().dispatch({ selection: { anchor: at(was, from), head: at(was, to) } })
+    ipc.touch('a.md', now)
+    await ED.noteExternalChange('a.md', 1007, 0)
+    assert.equal(shown(), now)
+    const { anchor, head } = view().state.selection.main
+    assert.deepEqual([anchor, head], [at(now, from), at(now, to)], JSON.stringify(now))
+  }
+})
+
+test('the line of the caret is gone or empty: the caret stays near, and never inside an emoji', async () => {
+  for (const [was, caret, now, want] of [
+    ['a\nb\nc\n', 2, 'a\nc\n', 2],
+    ['a\nb', 3, '', 0],
+    ['a\n\nc\n', 2, 'x\n\ny\n', 2],
+    ['\u{1F600}!', 2, '\u{1F601}?', 0],
+  ]) {
+    const ipc = makeDisk({ 'a.md': was })
+    await open(ipc)
+    view().dispatch({ selection: { anchor: caret } })
+    ipc.touch('a.md', now)
+    await ED.noteExternalChange('a.md', 1007, 0)
+    assert.equal(view().state.selection.main.head, want, JSON.stringify([was, now]))
+  }
+})
+
+test('while a word is composed, news from the disk wait for it', async () => {
+  const ipc = makeDisk({ 'a.md': 'alpha\n' })
+  await open(ipc)
+  view().composing = true
+  ipc.touch('a.md', 'theirs\n')
+  await ED.noteExternalChange('a.md', 1007, 0)
+  assert.equal(shown(), 'alpha\n')
+  view().composing = false
+  await ED.noteExternalChange('a.md', 1007, 0)
+  assert.equal(shown(), 'theirs\n')
+})
+
+/* ── typed during a save ─────────────────────────────────────────────────── */
+
+test('what is typed while Save as writes goes into the new file too', async (t) => {
+  fakeTime(t)
+  const ipc = makeDisk({ 'a.md': 'alpha\n' })
+  await open(ipc)
+  type('mine')
+  ipc.disk.delete('a.md')
+  const go = hold(ipc, 'writeNote')
+  const saving = ED.saveAs('copy.md')
+  await settle()
+  type(' more')
+  go()
+  await saving
+  assert.deepEqual([ED.currentPath(), ED.isDirty(), ED.currentNoteState()], ['copy.md', true, 'live'])
+  await wait(t, 1000)
+  assert.deepEqual([...ipc.disk].map(([p, f]) => [p, f.text]), [['copy.md', 'alpha\nmine more']])
+})
+
+test('a quit saves what is typed while it saves, and gives up only on a refusal', async () => {
+  const typing = (ipc, times) => {
+    const { writeNote } = ipc
+    ipc.tried = 0
+    ipc.writeNote = async (...args) => {
+      const r = await writeNote(...args)
+      if (++ipc.tried <= times) type('+')
+      return r
+    }
+    return ipc
+  }
+  const some = typing(makeDisk({ 'a.md': '' }), 6)
+  await open(some)
+  type('x')
+  assert.deepEqual(await ED.onFlushAndClose(), { ok: true })
+  assert.equal(some.disk.get('a.md').text, 'x++++++')
+
+  const endless = typing(makeDisk({ 'a.md': '' }), Infinity)
+  await open(endless)
+  type('x')
+  assert.equal((await ED.onFlushAndClose()).ok, false)
+  assert.equal(endless.tried, 10)
+  assert.equal(ED.isDirty(), true)
 })
