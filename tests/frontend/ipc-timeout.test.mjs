@@ -4,8 +4,10 @@
  * A write that outlives the 30 s IPC timeout keeps running in the core; rejecting
  * early would release the write chain, and the next autosave would go out
  * with the same base mtime while the first can still land after it. So
- * `write_note` (like the user-paced `pick_vault`) is never raced, while every
- * other command still rejects after 30 s. Timer-mocked: the 30 s timeout is
+ * `write_note` (like the user-paced `pick_vault`) is never raced. Nor are the
+ * rename and the move, which the core also does late: the page would go on with a
+ * path that no longer exists. Every other command still rejects after 30 s.
+ * Timer-mocked: the 30 s timeout is
  * advanced instantly instead of waited out.
  *
  * And one row on the raw replies: bytes that did not arrive as an ArrayBuffer
@@ -45,6 +47,25 @@ test('F91: write_note waits past the 30 s timeout; other commands reject', async
     assert.match(readSettled, /^rejected:io/, 'other commands must still time out: ' + readSettled)
     void w
     void r
+  } finally {
+    mock.timers.reset()
+    delete globalThis.cairn
+  }
+})
+
+test('a rename and a move wait for the disk as a save does; a delete does not', async () => {
+  mock.timers.enable({ apis: ['setTimeout'], now: 0 })
+  try {
+    globalThis.cairn = { invoke: () => new Promise(() => {}) }
+    const state = { rename: 'waits', move: 'waits', delete: 'waits' }
+    const watch = (name, p) => p.then(() => { state[name] = 'resolved' }, (e) => { state[name] = e.kind })
+    void watch('rename', IPC.renameEntry('a.md', 'b'))
+    void watch('move', IPC.moveEntry('a.md', 'F'))
+    void watch('delete', IPC.deleteEntry('a.md', false))
+    await Promise.resolve()
+    mock.timers.tick(31_000)
+    for (let i = 0; i < 10; i += 1) await Promise.resolve()
+    assert.deepEqual(state, { rename: 'waits', move: 'waits', delete: 'io' })
   } finally {
     mock.timers.reset()
     delete globalThis.cairn
