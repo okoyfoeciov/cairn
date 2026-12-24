@@ -55,6 +55,7 @@ takes it apart.
 |---|---|
 | `client.ts` | the main process's half: every call, the close, dead disks |
 | `core-thread.ts` | the core's thread as the main process sees it: the calls it has not answered yet |
+| `thread-source.ts` | the text of the threads' programs, read once at the start |
 | `worker.ts`, `protocol.ts` | the thread's own end, and what goes between the two |
 | `core.ts` | every command, the open note, the epoch, and what an outside change means to the page |
 | `vault.ts` | an open vault: its tree, the list of notes for search, the secret notes |
@@ -64,8 +65,10 @@ takes it apart.
 | `stat.ts` | what the disk says about one path |
 | `read.ts`, `note-frame.ts` | reading a note, a book or a file, and the frames they travel in |
 | `atomic-write.ts` | saving |
+| `handed-out.ts` | the exact time and size of the notes that the page has, for the conflict check |
 | `entries.ts` | create, rename, move, import, delete, reveal |
 | `trash.ts` | the Linux trash |
+| `make-folder.ts` | the folders for the trash and for `state.json`, when their parents are missing too |
 | `remove-tree.ts` | the permanent delete |
 | `copy-file.ts` | a copy that is whole and on the disk before anything relies on it |
 | `temp-names.ts` | the names of our temporary files, the sweep, and the repair of an interrupted rename |
@@ -104,7 +107,8 @@ that the watcher does not report it as somebody else's change.
 **A save** (`atomic-write.ts`) looks at the note, refuses what must be refused, writes the new text
 beside it, flushes it to the disk, looks at the note again, and renames. The rename is the only moment
 the note changes. CONTRACT §7.1 has the order and the reasons. The note's attributes and access list
-are copied by `cp`, because Node cannot read them; a failed copy never stops a save.
+are copied by `cp`, because Node cannot read them; a failed copy never stops a save, and after one that
+hung `cp` is left alone for 5 minutes.
 
 **Nothing is replaced** by a create, a rename, a move or an import: a name that is taken is refused, or
 the next free one is used. An imported book gets its name through a hard link where the disk has them,
@@ -119,7 +123,8 @@ macOS the main process asks Electron, and the core's thread sleeps until the ans
 permanent delete holds every folder open and works through that handle.
 
 **The sweep.** Our temporary files carry the id of the process that made them. An open deletes those of
-a dead process at once, and those of a living one after an hour.
+a dead process at once, those of a living one after an hour, and those that are older than the start of
+the computer whatever their id is.
 
 ## 6. The watcher
 
@@ -127,10 +132,12 @@ An event is only a hint. `watcher.ts` looks at the disk after each one and compa
 knew, collects for 150 ms (750 ms at most), and then says two things: which notes have new text, and
 "read the tree again". It never pairs the two halves of a rename.
 
-- **Linux** has one watch for each folder. **macOS** has one for the whole tree, and looks at the open
-  note every 500 ms too, because FSEvents can stay silent about it.
-- **A flood** (1,024 events in one turn) ends all watches, so that the thread can go on, and the flush
-  sets them up again and compares everything.
+- **Linux** has one watch for each folder. **macOS** has one for the whole tree, and that one can miss
+  changes without a word. So there the watcher also looks at the open note every 500 ms, at the times of
+  the folders once a second, and at every file soon after the start and when the window gets the focus
+  (CONTRACT §0.22.7).
+- **A flood** (1,024 events in one turn) ends all watches on Linux, so that the thread can go on, and the
+  flush sets them up again and compares everything.
 - **The vault folder** is looked at every 500 ms. When it is another folder or none, the vault is lost
   (CONTRACT §7.3 case 8).
 - **No watcher at all** is not an error. The vault opens, `VaultInfo.watching` is false, and the page
@@ -142,7 +149,7 @@ A file call to a dead network disk does not come back and cannot be ended. `clie
 because the core's thread is the one that hangs. When a call that leads to another vault has waited
 2 s, the main process has the disk asked by the child process. No answer means the thread is given up:
 `nc://vault-lost` goes to the page, the waiting calls are refused, and a new thread starts with the
-epoch of the old one. `core.ts` and `worker.ts` know nothing of it, except that they may not start
+epoch of the old one. A thread that ended by itself is replaced in the same way. `core.ts` and `worker.ts` know nothing of it, except that they may not start
 programs until the old thread has ended. KNOWN-ISSUES X-19 has what a person notices.
 
 ## 8. Search

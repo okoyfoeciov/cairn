@@ -1040,6 +1040,9 @@ that leaves:
   access lists** (one line in the log says so). The attributes are copied by `cp`, and starting a
   program could hang on a file that is open on the dead disk.
 - **A sidebar setting changed less than a second before the disk died** may be lost.
+- **A vault can show as `(missing)` although it is there**, when `/bin/sh` does not start or the disk
+  needs more than 300 ms for an answer. The vault of the last session is still opened when it answers
+  within a second.
 - **Quitting takes up to half a second longer,** and the shell then ends the app with `SIGKILL`,
   because a held thread does not let a process exit.
 
@@ -1058,7 +1061,8 @@ notes lets others run in between. What it costs:
 - **Moving a large folder to the trash of another disk blocks for about 3 s per 1,000 notes**
   (measured: 2.76 s). Every file is flushed before the original goes, on purpose. A trash on the same
   disk is one rename.
-- **A `cp` that hangs costs each save 5 s**, then the save goes on without the attributes.
+- **A `cp` that hangs costs one save 5 s.** It is then not asked again for 5 minutes, and saves in that
+  time lose Finder tags, extended attributes and access lists.
 
 *Closed by:* nobody has asked for it.
 
@@ -1071,7 +1075,7 @@ notes lets others run in between. What it costs:
 - **A change of only a note's permissions or attributes is not announced.** The text is the same.
 - **A file that takes the open note's place with the same time and the same size is not announced**
   (another text of equal length, with its time copied). The next save replaces it without asking,
-  because a save knows an outside edit by the time alone.
+  because a save knows an outside edit by its time and size.
 - **After a flood of changes the watcher starts again** (Linux). If the vault folder itself cannot be
   watched at that moment, the bar asks for a Refresh and only that brings the watcher back;
   `VaultInfo.watching` still says `true` meanwhile.
@@ -1089,7 +1093,8 @@ notes lets others run in between. What it costs:
   private note in it stays closed, but that user can see its name and remove it.
 - **A folder that is swapped for a link during a command** is followed (X-16).
 - **A disk that lies:** a false "no such file" at a rename, or an NFS server that carries out a move a
-  second time, is believed.
+  second time, is believed. The same is true for `state.json`: a false "no such file" at the start gives
+  the settings of a first start.
 - **A helper program of the core inherits its open files.** It is `/bin/sh`, `cp` or `df`, and lives for
   moments.
 - **A hostile page of Cairn can hold up saves** with many commands. No text from outside runs as code
@@ -1148,15 +1153,25 @@ costs about 14 ms for each link.
 **Opened 2026-12-24.** A quit, a shutdown and a `SIGTERM` save first (CONTRACT §1.6), and the main
 process holds the text of a page that crashes (§0.64). What is left:
 
-- **A logout that ends every process at once** gives nobody the time to save: what was typed since the
-  last save is gone, at most 5 s. Two ways were tried and not taken. Writing the held text from the main
+- **A logout that ends every process at once** gives nobody the time to save: systemd stops them all, and
+  the text that the main process holds goes with it. That is what was typed since the last save, at most
+  5 s; in a note that waits in a conflict it is everything since the conflict. A shutdown or a restart
+  that logind announces waits for the save (`electron-shell/system-quit.test.mjs`). Two ways were tried and not taken. Writing the held text from the main
   process when the page dies came too late in 14 of 16 runs and left hidden files with the whole text in
   the vault. The switch that keeps the main process alive longer would make a computer with a broken
   graphics driver start that process for ever.
-- **A credential that was typed and not sent** waits in the page alone, on purpose. A quit asks about it;
-  a crash of the page loses it.
+- **A credential that was typed and not sent** waits in the memory of the page alone, on purpose: it is
+  never given to the main process or to the disk. A quit asks about it; a crash of the page or a killed
+  app loses it. When another program has changed the entry meanwhile, even only its comment, an edit
+  comes back as a filled Add form: sending it makes a second entry and overwrites nothing. When another
+  program has deleted the note, the quit still asks, about a form that nobody can reach any more.
+- **The Add form of a `totp` block in an ordinary note** does not keep unsent text: it is gone after a
+  change of note or an outside change. Only the viewer of a credentials note keeps it.
+- **While the journal is in conflict** nothing is written until the user chooses. A killed app or a power
+  cut loses what was typed since the conflict began.
 - **The first keys after Mod-2** go nowhere while `Memoir.md` is still being read. That takes a slow
-  disk.
+  disk. If it cannot be read at the first visit, the page stays empty and read-only, with nothing on the
+  screen, until the journal is opened again.
 - **Text typed past 8 MB cannot be saved.** The bar says so at once, and the text stays on the screen.
 - **Unsaved text of a vault that never comes back** keeps the window: *Switch vault* does nothing, only
   the bar with *Re-open* says why, and the way out is a quit that discards the text. Copy it first.

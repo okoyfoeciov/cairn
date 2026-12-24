@@ -3284,8 +3284,10 @@ typed since a conflict, a detach or a lost vault, because autosave is stopped in
   receipt, not with its dirty flag, which it drops before the write.
 - **A save the page never heard back from.** Every `write_note` runs through the store. When it lands,
   text the page sent before that save is dropped, because the save carried the same or newer text;
-  text sent after it takes the new base, so it does not conflict with the user's own save. The reload
-  waits up to 2 s for a save under way.
+  text sent after it takes the new base, so it does not conflict with the user's own save. When the page
+  says that the text is safe, the store forgets the landed saves of that kind: text typed later on an
+  older reading keeps its old base and meets the conflict check. The reload waits up to 2 s for a save
+  under way.
 - **Restoring.** After `render-process-gone` main reloads the page. `preload.cjs` asks for the drafts
   synchronously (`cairn:drafts`) and publishes `window.__CAIRN_DRAFTS__` when there are any, so they
   are there before the last note is opened. `applyVaultInfo` puts back the drafts of the vault it
@@ -3315,7 +3317,9 @@ typed since a conflict, a detach or a lost vault, because autosave is stopped in
   conflicted, a deleted, a vault-lost, a secret and a saved note and the journal; under a save and
   under a quit; the crash loop; no copy on disk), `tests/frontend/main-flows.test.mjs` (the order, the
   prompts), `tests/frontend/drafts.test.mjs` (the store, the crash loop, the dialog, the
-  sender) and `tests/frontend/explain-persist.test.mjs` (the preload).
+  sender), `tests/frontend/draft-store.test.mjs` (the landed saves),
+  `electron-shell/system-quit.test.mjs` (a quit while text is held) and
+  `tests/frontend/explain-persist.test.mjs` (the preload).
 
 ## 1. The IPC contract
 
@@ -3669,6 +3673,12 @@ rounds, the journal in up to 4, and right before its yes the page looks at both 
 all; then it refuses like a refused write. When everything is saved and a credential was typed and not
 sent, it refuses once more and asks *"A credential is not saved."* with the same two buttons. A `SIGTERM`
 and a shutdown that the system announces take this same way, each time.
+
+**On Linux the app holds logind's shutdown lock** (type `delay`), through `powerMonitor`, so the system
+waits some seconds for this handshake. Electron 39.8.3 asks for the lock only when `shutdown` is not the
+first listener, so an empty `suspend` listener comes first. macOS has no such listener: a shutdown there
+is a quit already, and one that was held back would switch off ⌘Q after *Keep editing* (read in
+Electron's source, not tried).
 
 **The measured facts behind that drawing** (E32, E33), all of them exercised by
 `electron-shell/close-handshake.test.mjs` in three separate child processes: a rejecting flush is
@@ -4077,6 +4087,12 @@ it is **never** the reason an event is dropped. Per-operation rules, all normati
 The watcher's unit of repair is the **whole tree**, never a file: rename events are the least reliable
 part of every notification API. Every flush walks the vault again, about 20 ms for 5,000 notes on the
 core's own thread, and that is correct for every event kind including ones nobody has seen.
+
+**The open note is also looked at without an event.** After every flush that does not name it, and once
+more 400 ms after a rename or a move, the core compares it with the disk, because what another program
+writes just before a moved folder is watched again raises no event. One change is announced once.
+`lastNote` in `save_ui_state` makes a note the open one only when it is a file in the tree: the page says
+it a second late, and the note may have another path by then.
 
 **A node's mtime is updated on every content hit, unconditionally** (M69). Updating it only when the
 sort is time-based is STRUCK: the stat is already being done for the fingerprint check, so it is
@@ -4983,6 +4999,7 @@ electron-shell/app-chrome.css 07  the drag region (§5.7)
 electron-shell/run-probe.mjs  07  one launch of the app for a suite that reads a probe
 electron-shell/cdp-drive.mjs  07  one launch for a suite that drives the page over DevTools
 electron-shell/have-display.mjs 07 the display predicate (§0.22.2)
+electron-shell/have-inotify.mjs 07 the reason to skip a suite when no inotify instance is free
 electron-shell/*.test.mjs     07  the real-engine suites; `ls electron-shell/*.test.mjs` is the
                                   list, so this table cannot fall behind it
 tools/verify-geometry.js      01  the G9 probe (§5.11)
@@ -4992,6 +5009,7 @@ tools/png.mjs                 06  a PNG reader and writer for the suites that lo
 tools/gen-vault.sh            06  the fixture vaults: G3's 5,000 notes, G4's 10 MB
 tools/scroll-bench.mjs        06  the scroll bench (§5.12.6(d))
 tools/package-electron.mjs    07  the .deb / macOS package, no electron-builder
+tools/keep-package.mjs        07  the .deb before the new one stays, under the time it was built
 tools/sign-macos.sh           07  the four-step ad-hoc signing order
 tools/cairn.entitlements      07  what lets the signed app launch at all (§0.22.1)
 tools/verify-electron-pin.mjs 07  gate G-PIN (§6.5)
@@ -5507,7 +5525,8 @@ sanity bound. An in-app rename/move re-keys the frontend's map in the same trans
 
 Written with the same atomic routine as note writes (§7.1 rule 2, minus the conflict check),
 debounced 1,000 ms, and flushed unconditionally in the `confirm_close` path **after** the editor
-buffer. A file whose content cannot be used gives the defaults — never an error dialog,
+buffer. At the start the file is read up to 3 times, 50 ms apart, before it counts as unreadable. A file
+whose content cannot be used gives the defaults — never an error dialog,
 never a startup failure — **and is kept**: before the first write that would replace it, it is copied
 to `state.json.bad-<seconds>` beside it (a file that cannot even be read is renamed to that), and if
 that fails the write does not happen. One value of the wrong type costs that value only. The `vaults` map is pruned to the 8 entries in `recents`.
@@ -5588,10 +5607,12 @@ disk cannot be stopped. When a call that needs nothing of the open vault (openin
 list of vaults) has waited 2 s, the main process asks `df` whether the disk is alive. If it is not, it
 gives the held thread up, sends `nc://vault-lost`, refuses the calls that were meant for that vault,
 and starts a new thread for the rest. The epoch goes on from where it was (§1.4). Quitting works the
-same way: a thread that does not end in 500 ms is not waited for.
+same way: a thread that does not end in 500 ms is not waited for. The shell that asks has 2 s to start;
+a question about a folder has 300 ms from the moment it is ready, and the vault that the app starts with
+is asked for once more, with 1 s.
 
 **A thread that ends by itself is replaced too** — there was no memory left, or a fault in a program.
-Nothing could be saved any more until the app is started again. The page gets `nc://vault-lost` first,
+Without that, nothing could be saved until the app is started again. The page gets `nc://vault-lost` first,
 then every waiting call is refused and none is sent a second time; *Re-open* goes on from there (§7.3
 case 8). It is not replaced when it never answered, or for the fourth time within a minute. Then every
 call is refused with `io`, and the bar of §7.2 says that the note is not saved. The text of both kinds
