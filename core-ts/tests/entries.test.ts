@@ -773,6 +773,30 @@ test('an import that runs out of room keeps the source and removes its copy', (t
   assert.deepEqual(entries(dst), [])
 })
 
+test('an import whose copy cannot be closed is refused like any other', (t) => {
+  const downloads = otherDisk(t)
+  if (downloads === undefined) return
+  const { src, dst } = importFixture(t, downloads)
+  const source = join(src, 'Holes.epub')
+  write(source, BOOK)
+  const { closeSync, openSync } = fs
+  let copy = -1
+  patchBuiltin(t, fs, {
+    openSync: (path, flags, mode) => {
+      const fd = openSync(path, flags, mode)
+      if (flags === 'wx') copy = fd
+      return fd
+    },
+    closeSync: (fd) => {
+      closeSync(fd)
+      if (fd === copy) throw Object.assign(new Error('EIO'), { code: 'EIO', errno: -5 })
+    },
+  })
+  assert.throws(() => importEpub(source, dst, new SelfWrites()), VaultError)
+  assert.equal(existsSync(source), true)
+  assert.deepEqual(entries(dst), [])
+})
+
 test('an import whose folder is renamed meanwhile leaves no copy behind', LINUX_ONLY, (t) => {
   const downloads = otherDisk(t)
   if (downloads === undefined) return

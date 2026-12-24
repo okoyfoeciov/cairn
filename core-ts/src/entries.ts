@@ -368,7 +368,7 @@ function copyBook(sourceAbs: string, tmp: string): void {
     try {
       copyWhole({ fd: input, path: sourceAbs, before: st }, { fd: output, path: tmp })
     } finally {
-      closeSync(output)
+      orIo(tmp, () => closeSync(output))
     }
   })
 }
