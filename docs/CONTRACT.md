@@ -86,7 +86,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | M64 | Search policy | §4.4 |
 | M65 | `current_vault()` returns a discriminated `VaultState` | §1.5, §7.5 |
 | M66 | The parent folder is synced after the rename on Linux (step 8b) | §7.1 |
-| M67 | Temp debris is unlinked on sight when its embedded PID is dead | §7.3 case 1 |
+| M67 | Temp debris is unlinked on sight when its embedded PID is dead, or when it is older than the start of the computer | §7.3 case 1 |
 | M68 | `0o644` for a new note, `0o600` for a new credentials note; a conflict copy gets the rights of its note; preserve the destination's mode on overwrite | §7.1 |
 | M69 | A node's mtime is updated on every content hit | §3.5 |
 | M70 | `view.setState()` on vault switch; exactly one `EditorView` per process | §4.3 |
@@ -5117,7 +5117,11 @@ assert the file hashes to either the old or the new content, and that the next v
 PID embedded in its name is not a live process (`kill(pid, 0)` → `ESRCH`); the one-hour mtime rule
 applies only to temps whose PID **is** live (another instance may be mid-write). The hour-only rule
 is STRUCK, because crash debris created minutes before the next launch survived it — and in a synced
-vault it would already have been replicated to every other device.
+vault it would already have been replicated to every other device. A temp that was last written more
+than 60 s before the computer was started goes whatever its PID, because after a power cut that number
+can belong to any program. A `.rn-` file is never deleted: it is a note in the middle of a rename (case
+10). A temp of our own that could not be deleted after a save is tried again after the next save and at
+the next opening of the vault, because it can hold the text of a credentials note.
 
 **2 — Quit / window close with a dirty buffer.** *Invariant:* no quit discards unsaved text without
 either writing it or telling the user exactly what would be lost. *Mechanism:* §1.6's handshake. A
