@@ -17,13 +17,14 @@
 import assert from 'node:assert/strict'
 import { test, before } from 'node:test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { NO_DISPLAY } from './have-display.mjs'
 import { SHELL_FILES } from './shell-files.mjs'
+import { keepPackage } from '../tools/keep-package.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
@@ -50,6 +51,29 @@ before(() => {
     cwd: ROOT,
     stdio: 'pipe',
   })
+})
+
+test('the package before this one is kept, by the time it was built', () => {
+  const out = mkdtempSync(join(tmpdir(), 'cairn-keep-'))
+  try {
+    const deb = join(out, 'cairn_1.0.0_amd64.deb')
+    assert.equal(keepPackage(deb), null, 'a clean folder has nothing to keep')
+    // Two builds with one and the same time: neither may take the other's place.
+    for (const text of ['the first', 'the second']) {
+      writeFileSync(deb, text)
+      const built = new Date(2026, 11, 3, 9, 5, 7)
+      utimesSync(deb, built, built)
+      keepPackage(deb)
+    }
+    const kept = Object.fromEntries(readdirSync(out).map((f) => [f, readFileSync(join(out, f), 'utf8')]))
+    assert.deepEqual(kept, {
+      'cairn_1.0.0_amd64.20261203-090507.deb': 'the first',
+      'cairn_1.0.0_amd64.20261203-090507-1.deb': 'the second',
+    })
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+  assert.match(readFileSync(join(ROOT, 'tools', 'package-electron.mjs'), 'utf8'), /keepPackage\(deb\)/)
 })
 
 test('the built bundle is SELF-CONTAINED — no path climbs back into the repo', { skip: SKIP }, () => {

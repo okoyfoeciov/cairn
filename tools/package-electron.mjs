@@ -19,7 +19,8 @@
  *   node tools/package-electron.mjs [--deb]
  *
  * Output: out/cairn-linux-<arch>/ and out/cairn_<version>_<arch>.deb, or
- * out/darwin-<arch>/macos/Cairn.app
+ * out/darwin-<arch>/macos/Cairn.app. A .deb that is there already is kept under
+ * the time of its build, and never deleted.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -30,6 +31,7 @@ import {
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SHELL_FILES } from '../electron-shell/shell-files.mjs'
+import { keepPackage } from './keep-package.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SHELL = join(ROOT, 'electron-shell')
@@ -207,7 +209,8 @@ function buildDeb(stage) {
   execFileSync('find', [debRoot, '-type', 'f', '!', '-perm', '/111', '-exec', 'chmod', '644', '{}', '+'])
 
   const deb = join(OUT, `cairn_${VERSION}_${DEB_ARCH}.deb`)
-  rmSync(deb, { force: true })
+  const kept = keepPackage(deb)
+  if (kept !== null) console.log(`PACKAGE kept the one before as ${kept}`)
   execFileSync('fakeroot', ['dpkg-deb', '--build', debRoot, deb], { stdio: 'inherit' })
   return deb
 }
