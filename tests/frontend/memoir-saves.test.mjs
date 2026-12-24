@@ -88,6 +88,7 @@ async function journal(t, text = 'day one\n') {
       async createNote(parent, name) {
         if (name !== 'Memoir') {
           if (page.noCopies) throw page.noCopies
+          if (page.copies.has(name + '.md')) throw { kind: 'alreadyExists' }
           page.copies.set(name + '.md', '')
           return { path: name + '.md' }
         }
@@ -493,6 +494,232 @@ test('a reading that failed is tried again after 1 s, then every 5 s, while the 
   assert.equal(j.log.reads, end)
 })
 
+/* ═══ Another version on the disk (§7.3 case 7) ═══════════════════════════ */
+
+/** An entry that another program made a conflict. */
+async function conflict(t) {
+  const j = await journal(t)
+  await j.type('mine ')
+  j.outside('theirs\n')
+  await j.wait(PAUSE)
+  assert.deepEqual(j.told(), [['conflict', 'conflict']], 'fixture')
+  j.log.writes.length = 0
+  return j
+}
+
+test('Keep mine: the other version goes beside the journal, then the entry is saved on top of it', async (t) => {
+  const j = await conflict(t)
+  const theirs = j.disk.mtimeMs
+  await j.view.keepMine()
+  assert.deepEqual([...j.copies], [['Memoir.conflict-1001.md', 'theirs\n']])
+  assert.equal(j.disk.text, 'day one\nmine ')
+  assert.deepEqual(j.log.writes.map((w) => [w.base, w.create]), [[theirs, false]])
+  assert.deepEqual(j.told(), [['ok']])
+  await j.type('more ')
+  await j.wait(PAUSE)
+  assert.equal(j.disk.text, 'day one\nmine more ', 'and it saves itself again')
+})
+
+test('Keep mine over a version that is newer than the copy is refused, and the bar is back', async (t) => {
+  const j = await conflict(t)
+  const slow = later()
+  j.gate = slow.p
+  const kept = j.view.keepMine()
+  await beats()
+  j.outside('theirs again\n')
+  slow.open()
+  await kept
+  assert.equal(j.disk.text, 'theirs again\n')
+  assert.deepEqual(j.told(), [['conflict', 'conflict']])
+  await j.view.keepMine()
+  assert.deepEqual([...j.copies.values()], ['theirs\n', 'theirs again\n'])
+  assert.equal(j.disk.text, 'day one\nmine ')
+})
+
+test('Keep mine without a copy asks first; only a yes overwrites', async (t) => {
+  const j = await conflict(t)
+  j.noCopies = EIO
+  await j.view.keepMine()
+  assert.deepEqual(j.log.asked, ['The other version could not be kept.'])
+  assert.deepEqual([j.log.writes.length, j.disk.text, j.view.isDirty()], [0, 'theirs\n', true])
+  assert.deepEqual(j.told(), [['conflict', 'conflict']])
+  j.answer = 'overwrite'
+  await j.view.keepMine()
+  assert.deepEqual(j.log.writes.map((w) => [w.base, w.create]), [[null, false]])
+  assert.equal(j.disk.text, 'day one\nmine ')
+  assert.deepEqual(j.told(), [['ok']])
+})
+
+test('typed during Keep mine: it is saved after it', async (t) => {
+  const j = await conflict(t)
+  const slow = later()
+  j.gate = slow.p
+  const kept = j.view.keepMine()
+  await beats()
+  const write = later()
+  j.gate = write.p
+  slow.open()
+  await beats()
+  await j.type('late ')
+  write.open()
+  await kept
+  assert.equal(j.disk.text, 'day one\nmine ')
+  await j.wait(PAUSE)
+  assert.equal(j.disk.text, 'day one\nmine late ')
+})
+
+test('Reload from disk: the version there, and the unsaved words are gone', async (t) => {
+  const j = await conflict(t)
+  await j.view.reloadFromDisk()
+  assert.deepEqual([j.editor.value, j.view.isDirty()], ['theirs\n', false])
+  assert.deepEqual(j.told(), [['ok']])
+  assert.equal(j.log.drafts.at(-1), null)
+  await j.type('on top ')
+  await j.wait(PAUSE)
+  assert.equal(j.disk.text, 'theirs\non top ')
+})
+
+test('Reload from disk that cannot read, or that comes after new words, drops nothing', async (t) => {
+  const j = await conflict(t)
+  j.readFails = EIO
+  await j.view.reloadFromDisk()
+  assert.equal(j.editor.value, 'day one\nmine ')
+  assert.deepEqual(j.told(), [['failed', 'io']])
+  await j.wait(5_100)
+  assert.deepEqual(j.told(), [['conflict', 'conflict']])
+  j.readFails = null
+  const slow = later()
+  j.gate = slow.p
+  const done = j.view.reloadFromDisk()
+  await beats()
+  await j.type('more ')
+  slow.open()
+  await done
+  assert.equal(j.editor.value, 'day one\nmine more ')
+  assert.deepEqual(j.told(), [['conflict', 'conflict']])
+  assert.equal(j.disk.text, 'theirs\n')
+})
+
+test('a vault switch during an answer to the bar writes nothing and changes nothing', async (t) => {
+  for (const act of ['keepMine', 'reloadFromDisk']) {
+    const j = await conflict(t)
+    const slow = later()
+    j.gate = slow.p
+    const done = j.view[act]()
+    await beats()
+    j.view.reset()
+    slow.open()
+    await done
+    await j.wait(10_000)
+    assert.deepEqual([j.log.writes.length, j.disk.text, j.editor.value, j.view.isDirty()], [0, 'theirs\n', '', false], act)
+    assert.deepEqual(j.told(), [['ok']], act)
+    t.mock.timers.reset()
+  }
+})
+
+/* ═══ Memoir.md is gone (§7.3 case 5) ═════════════════════════════════════ */
+
+async function gone(t) {
+  const j = await journal(t)
+  await j.type('mine ')
+  j.disk.text = null
+  await j.wait(PAUSE + 2_000)
+  assert.deepEqual(j.told(), [['gone', 'notFound']], 'fixture')
+  return j
+}
+
+test('a journal that is away for a moment is saved when it is back, and nothing is said', async (t) => {
+  const j = await journal(t)
+  await j.type('mine ')
+  j.disk.text = null
+  await j.wait(PAUSE)
+  assert.equal(j.log.writes.length, 1)
+  j.disk.text = 'day one\n'
+  await j.wait(1_100)
+  assert.equal(j.disk.text, 'day one\nmine ')
+  assert.deepEqual(j.told(), [])
+})
+
+test('a journal that is gone is said after 2 s, stays editable, and is not made again by itself', async (t) => {
+  const j = await gone(t)
+  await j.type('more ')
+  j.editor.dispatch('blur', {})
+  await j.wait(30_000)
+  assert.deepEqual([j.disk.text, j.log.creates, j.editor.readOnly], [null, 0, false])
+  assert.ok(j.log.writes.length >= 7 && j.log.writes.every((w) => w.base === 1000 && !w.create), 'it looks again and again')
+  assert.deepEqual(j.told(), [])
+  assert.equal(await j.view.flush().then(() => 'saved', (e) => e.kind), 'notFound')
+  assert.equal(j.view.unsaved(), true)
+})
+
+test('the journal that comes back: the old one is saved into, another one is a conflict', async (t) => {
+  for (const same of [true, false]) {
+    const j = await gone(t)
+    if (same) j.disk.text = 'day one\n'
+    else j.outside('restored\n')
+    await j.wait(5_100)
+    assert.equal(j.disk.text, same ? 'day one\nmine ' : 'restored\n')
+    assert.deepEqual(j.told(), [same ? ['ok'] : ['conflict', 'conflict']])
+    t.mock.timers.reset()
+  }
+})
+
+test('Save it again makes Memoir.md, once, with the entry in it', async (t) => {
+  const j = await gone(t)
+  const firsts = j.log.firsts
+  await j.view.saveAgain()
+  assert.deepEqual([j.disk.text, j.log.creates, j.log.firsts - firsts], ['day one\nmine ', 1, 1])
+  assert.notEqual(j.log.writes.at(-1).base, null, 'a version of another program may have come in between')
+  assert.equal(j.log.writes.at(-1).flags, FLAGS)
+  assert.deepEqual(j.told(), [['ok']])
+})
+
+test('Save it again on a journal that came back does not write over it', async (t) => {
+  for (const when of ['before', 'after the create']) {
+    const j = await gone(t)
+    const slow = later()
+    if (when === 'before') j.outside('restored\n')
+    else j.gate = slow.p
+    const done = j.view.saveAgain()
+    await beats()
+    // A sync program writes into the empty file before the page has read it.
+    if (when !== 'before') j.outside('restored\n')
+    slow.open()
+    await done
+    assert.equal(j.disk.text, 'restored\n', when)
+    assert.deepEqual(j.told(), [['conflict', 'conflict']], when)
+    assert.equal(j.editor.value, 'day one\nmine ', when)
+    t.mock.timers.reset()
+  }
+})
+
+test('Discard drops the entry and opens the journal as at the first visit', async (t) => {
+  const j = await gone(t)
+  j.view.discard()
+  await beats()
+  assert.deepEqual([j.editor.value, j.view.isDirty(), j.editor.readOnly, j.disk.text], ['', false, false, ''])
+  assert.deepEqual(j.told(), [['ok']])
+  assert.equal(j.log.drafts.at(-1), null)
+  const n = j.log.writes.length
+  await j.wait(20_000)
+  assert.equal(j.log.writes.length, n, 'the dropped entry is not saved after all')
+  await j.type('new ')
+  await j.wait(PAUSE)
+  assert.equal(j.disk.text, 'new ')
+})
+
+test('a clean page whose file goes away says nothing before there is text to lose', async (t) => {
+  const j = await journal(t)
+  j.disk.text = null
+  j.view.externalChange()
+  await j.wait(20_000)
+  assert.deepEqual(j.told(), [])
+  assert.equal(j.editor.value, 'day one\n')
+  await j.type('mine ')
+  await j.wait(PAUSE + 2_000)
+  assert.deepEqual(j.told(), [['gone', 'notFound']])
+})
+
 /* ═══ A quit while somebody types (§1.6) ══════════════════════════════════ */
 
 test('flush saves what was typed during its save, up to four times, and stops at a refusal', async (t) => {
@@ -521,4 +748,37 @@ test('flush saves what was typed during its save, up to four times, and stops at
   j.refuse = EIO
   assert.equal(await j.view.flush().then(() => 'saved', (e) => e.kind), 'io')
   assert.equal(j.log.writes.length, 1)
+})
+
+/* ═══ The core hears of Memoir.md again ═══════════════════════════════════ */
+
+test('reclaim reads a clean page at once, and an unsaved one after its next good save', async (t) => {
+  const j = await journal(t)
+  j.disk.text = 'theirs\n'
+  j.disk.mtimeMs += 100
+  j.view.reclaim()
+  await beats()
+  assert.equal(j.editor.value, 'theirs\n')
+  await j.type('mine ')
+  const reads = j.log.reads
+  j.view.reclaim()
+  await beats()
+  assert.equal(j.log.reads, reads, 'nothing is read under unsaved text')
+  await j.wait(PAUSE)
+  assert.equal(j.disk.text, 'theirs\nmine ')
+  assert.equal(j.log.reads, reads + 1)
+  await j.type('more ')
+  await j.wait(PAUSE)
+  assert.equal(j.log.reads, reads + 1, 'once is enough')
+})
+
+test('a reading that was put off does not come after the journal was left', async (t) => {
+  const j = await journal(t)
+  await j.type('mine ')
+  j.view.reclaim()
+  const reads = j.log.reads
+  await j.view.flush()
+  j.view.hide()
+  await j.wait(PAUSE)
+  assert.equal(j.log.reads, reads, 'it would take the place of the note that is opened')
 })
