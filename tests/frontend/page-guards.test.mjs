@@ -96,6 +96,46 @@ test('the secret template goes into no other note when the new file does not ope
   }
 })
 
+test('the new note takes the caret into its title only when it is the note on the screen', async () => {
+  for (const [ok, open, clicks] of [[true, 'Untitled.md', 1], [false, 'Old.md', 0], [true, 'Other.md', 0]]) {
+    let clicked = 0
+    const { got, apply } = await bootMain({
+      './ipc:createNote': () => Promise.resolve({ path: 'Untitled.md' }),
+      './editor:openNote': (a) => Promise.resolve(ok ? { ok, path: a[0] } : { ok, err: { kind: 'conflict' } }),
+      './editor:currentPath': () => open,
+    })
+    await apply()
+    const saved = [globalThis.document, globalThis.MouseEvent]
+    globalThis.document = { querySelector: (s) => (s === '.nc-title' ? { dispatchEvent() { clicked++ } } : null) }
+    globalThis.MouseEvent = class {}
+    try {
+      await quietly(async () => { got.chromeDeps.newNote(); await drain() })
+    } finally {
+      [globalThis.document, globalThis.MouseEvent] = saved
+    }
+    assert.equal(clicked, clicks, `${open}: the next words name the wrong note`)
+  }
+})
+
+test('a rename that waits for its turn is dropped when the vault is switched', async () => {
+  for (const [root, renames] of [['/tmp/A', 1], ['/tmp/B', 0]]) {
+    let turn
+    const { calls, got, apply } = await bootMain({
+      './ipc:renameEntry': (a) => Promise.resolve({ path: a[1] }),
+      './editor:runOnWriteChain': (a) => new Promise((r) => { turn = async () => r(await a[0]()) }),
+      'tree:beginRename': () => ({}),
+    })
+    await apply({ root: '/tmp/A' })
+    got.treeHost.onRenameRequest('N.md', false)
+    void calls.argsOf('beginRename')[0][1].onCommit('M.md')
+    if (root !== '/tmp/A') await apply({ root })
+    await turn()
+    await drain()
+    assert.equal(calls.countOf('renameEntry'), renames)
+    assert.equal(calls.countOf('adoptRenamedPath'), renames)
+  }
+})
+
 test('one move that fails does not stop the others, and the tree is read again', async () => {
   const { calls, got, apply } = await bootMain({
     './ipc:moveEntry': (a) => (a[0] === 'b.md' ? Promise.reject({ kind: 'io', message: 'no' }) : Promise.resolve({ path: a[1] + '/' + a[0] })),
