@@ -1869,7 +1869,7 @@ because a Copy image that cannot act is an inert control (§9 E4).
   glyph is `[C]`:** Obsidian draws `lucide-copy` on the row; Cairn draws none, like the Copy/Paste
   rows. Both pinned by `tests/frontend/chrome-ui.test.mjs`.
 - **The write is command 27, `copy_image`** (§1.3, reopened by this ruling): main-process
-  `clipboard.writeImage(nativeImage.createFromDataURL(url))`. Obsidian also writes through
+  `clipboard.write` of the PNG of `nativeImage.createFromDataURL(url)`. Obsidian also writes through
   `nativeImage` + `clipboard.writeImage` (via `createFromBuffer`). The renderer's
   `navigator.clipboard.write` was MEASURED to reject *"Document is not focused"* in an unfocused
   window — the failure that made command 23 (§0.46 E94).
@@ -3417,7 +3417,7 @@ a dated record of a ruling that added none.
 | 24 | `move_entry` | `moveEntry(path: VaultPath, destParent: VaultPath): Promise<RenameResult>` | JSON; drag-to-move |
 | 25 | `secret_notes` | `secretNotes(): Promise<string[]>` | JSON; `[]` with no vault open, never an error; other commands run while it looks (§8.5) |
 | 26 | `read_text` | `readText(): Promise<string>` | **shell** (main-process `clipboard`); the note/memoir context menu's Paste probe — the renderer is never granted `clipboard-read`, so `navigator.clipboard.readText()` rejects there |
-| 27 | `copy_image` | `copyImage(dataUrl: string): Promise<void>` | **shell** (main-process `clipboard.writeImage`); a base64 PNG or JPEG data URL, refused when it does not decode or is over 256 MiB (§0.54 E107) |
+| 27 | `copy_image` | `copyImage(dataUrl: string): Promise<void>` | **shell** (main-process `clipboard.write`); a base64 PNG or JPEG data URL, refused when it does not decode or is over 256 MiB (§0.54 E107) |
 | 28 | `read_epub` | `readEpub(path: VaultPath): Promise<ArrayBuffer>` | **raw out**; an EPUB's bytes, no frame; 256 MiB cap, `.epub` paths only (§0.55 E108) |
 | 29 | `import_epub` | `importEpub(parent: VaultPath): Promise<CreateResult \| null>` | **shell** (main-process file picker, then the core's `importEpub`); MOVES the chosen EPUB into `parent`, `null` on cancel (§0.55 E108) |
 | 30 | `read_file` | `readFile(path: VaultPath, maxBytes: number): Promise<FileRead>` | **raw out**; the `CRF1` frame of any file that is not a note: magic u32, header length u32 (24), size u64, mtime_ms i64, then the first `max_bytes` bytes, clamped to 256 MiB (`0` is a stat); a note is `invalidPath`, a folder `notFound` (§0.59 E112) |
