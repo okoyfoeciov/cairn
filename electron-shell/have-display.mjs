@@ -25,11 +25,11 @@ export const NO_DISPLAY = HAVE_DISPLAY
 /** The switches for an offscreen run that is really drawn at `dpr`.  On Wayland an
  *  offscreen page always draws at 1, because there the scale is a window's and it has
  *  none; so on Linux such a run takes the engine's own platform without a screen.
- *  Without a size that screen is 1x1, and without the last switch a capture may fail
+ *  Without a size that screen is 1x1 and the window is cut to it, and without the last switch a capture may fail
  *  while the GPU process gives up (both measured). */
 export const offscreenAt = (dpr) => [
   `--force-device-scale-factor=${dpr}`,
   ...(process.platform === 'linux'
-    ? ['--ozone-platform=headless', '--ozone-override-screen-size=1920,1200', '--disable-gpu']
+    ? ['--ozone-platform=headless', `--ozone-override-screen-size=${Math.ceil(1920 * dpr)},${Math.ceil(1200 * dpr)}`, '--disable-gpu']
     : []),
 ]

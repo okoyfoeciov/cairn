@@ -6,8 +6,8 @@
  *                             [--scale N] [--keep]
  *   node tools/pixel-gate.mjs --self-test
  *
- * DIR is a built checkout of the version to match (its electron-shell/app and
- * its core).  Both apps run headless on their own temp vault and state, are
+ * DIR is a built checkout of the version to match (its electron-shell/app, its
+ * core and its node_modules/electron).  Both apps run headless on their own temp vault and state, are
  * driven by real mouse and key events through the screens below, and every
  * screen is compared byte for byte at 1x and 1.25x.  A difference writes both
  * pictures to --out and fails; `--keep` writes them all, to look at.
@@ -33,8 +33,9 @@ import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
-import { launch, SKIP, sleep } from '../electron-shell/cdp-drive.mjs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { SKIP, sleep } from '../electron-shell/cdp-drive.mjs'
+import { offscreenAt } from '../electron-shell/have-display.mjs'
 import { fixture } from '../tests/frontend/_epub-fixture.mjs'
 import { decodePng } from './png.mjs'
 
@@ -619,13 +620,15 @@ async function positions(app) {
  * collector took it.
  */
 async function take(checkout, scale, { wanted, nudge = false }) {
+  // Its own launcher, and so its own Electron: a new engine is compared like any other change.
+  const { launch } = await import(pathToFileURL(join(checkout, 'electron-shell', 'cdp-drive.mjs')).href)
   const app = await launch({
     files: FILES,
     note: 'Second note.md',
     main: join(checkout, 'electron-shell', 'app-main.mjs'),
     // Without partial raster every picture is painted whole.  With it, a spot
     // where text once was can stay one level off in one colour.
-    args: ['--force-device-scale-factor=' + scale, '--disable-partial-raster'],
+    args: [...offscreenAt(scale), '--disable-partial-raster'],
   })
   const shots = new Map()
   const lines = new Map()
@@ -634,6 +637,8 @@ async function take(checkout, scale, { wanted, nudge = false }) {
     const d = driver(app)
     const dpr = await app.evaluate('devicePixelRatio')
     if (Math.abs(dpr - scale) > 0.001) throw new Error(`the app runs at scale ${dpr}, not at ${scale}`)
+    // At an odd scale a window without a screen gets a rounded size, and each engine rounds its own way.
+    if (!pictures) await app.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 0, mobile: false })
     await app.evaluate(`(document.head.append(Object.assign(document.createElement('style'), { id: 'quiet', textContent: ${JSON.stringify(QUIET)} })), 1)`)
     for (const [name, go] of SCENES) {
       if (!pictures && !/^(lists|edges)/.test(name)) continue
