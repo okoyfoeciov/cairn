@@ -31,6 +31,7 @@ const DIR = process.env.BADGE_DIR
 const OUT = process.env.BADGE_OUT
 const W = 640
 const H = 1120 // ten 112px cells
+const DPR = Number(app.commandLine.getSwitchValue('force-device-scale-factor'))
 app.setPath('userData', join(OUT, 'userdata'))
 app.disableHardwareAcceleration()
 
@@ -55,9 +56,12 @@ async function run() {
   const open = async (file) => {
     const w = new BrowserWindow({
       width: W, height: H, useContentSize: true, show: false,
-      webPreferences: { offscreen: true, backgroundThrottling: false },
+      // Named, or an offscreen window draws at scale 1 whatever the switch says.
+      webPreferences: { offscreen: { deviceScaleFactor: DPR }, backgroundThrottling: false },
     })
     wins.push(w)
+    // Asked for once more: a new window is cut to the height of the display.
+    w.setContentSize(W, H)
     await w.loadFile(join(DIR, file))
     w.webContents.debugger.attach('1.3')
     return w

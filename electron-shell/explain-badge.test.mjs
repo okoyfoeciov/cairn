@@ -25,7 +25,7 @@
  * repo does not carry a copy (THIRD-PARTY-NOTICES.md).  `COMART_DIR`, default
  * `~/comart`; without them the rendering rows skip and say so.
  *
- * Per dpr in DPRS (each its own process, `--force-device-scale-factor`
+ * Per dpr in DPRS (each its own process, `offscreenAt`'s scale
  * checked by the layout grid, `--force-color-profile=srgb`,
  * `--disable-partial-raster`), all eleven states:
  *   · 0 differing pixels in every badge box, at rest and with `:hover`
@@ -73,7 +73,7 @@ import * as esbuild from 'esbuild'
 import { decodePng } from '../tools/png.mjs'
 import { bundleCss } from './build-app.mjs'
 import { BIN } from './cdp-drive.mjs'
-import { NO_DISPLAY } from './have-display.mjs'
+import { NO_DISPLAY, offscreenAt } from './have-display.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
@@ -165,7 +165,7 @@ function assemble() {
       entryPoints: [join(ROOT, 'src', 'explain-render.ts')],
       outfile: join(dir, 'explain-render.js'),
       bundle: true, format: 'iife', globalName: 'CairnExplainRender',
-      platform: 'browser', target: 'chrome142', logLevel: 'silent',
+      platform: 'browser', target: 'chrome156', logLevel: 'silent',
     })
     const { css, from } = await cairnCss()
     const page = readFileSync(join(FIX, 'cairn.html'), 'utf8')
@@ -189,7 +189,7 @@ function render(dpr) {
     const state = mkdtempSync(join(work, 'state-'))
     const report = await new Promise((resolve, reject) => {
       const child = spawn(BIN, [join(FIX, 'render-main.mjs'),
-        `--force-device-scale-factor=${dpr}`, '--force-color-profile=srgb', '--disable-partial-raster'], {
+        ...offscreenAt(dpr), '--force-color-profile=srgb', '--disable-partial-raster'], {
         cwd: ROOT,
         env: { ...process.env, BADGE_DIR: dir, BADGE_OUT: out, CAIRN_STATE_DIR: state },
         stdio: ['ignore', 'pipe', 'pipe'],

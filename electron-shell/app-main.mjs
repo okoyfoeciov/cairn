@@ -509,7 +509,9 @@ app.whenReady().then(async () => {
       sandbox: true,
       // §0.61 E114: a SharedWorker's WebSocket never reaches onBeforeRequest (measured).
       disableBlinkFeatures: EGRESS_BLINK_OFF,
-      offscreen: HEADLESS,
+      // Without a number an offscreen window draws at scale 1, whatever the display has.
+      // On Wayland it does so in any case (measured; see offscreenAt in have-display.mjs).
+      offscreen: HEADLESS ? { deviceScaleFactor: display.scaleFactor } : false,
       additionalArguments: pageArguments({
         saved,
         aiBase: process.env.CAIRN_AI_BASE,

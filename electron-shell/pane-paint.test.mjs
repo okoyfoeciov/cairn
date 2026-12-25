@@ -127,6 +127,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { decodePng } from '../tools/png.mjs'
 import { SKIP } from './cdp-drive.mjs'
+import { offscreenAt } from './have-display.mjs'
 import { runProbe } from './run-probe.mjs'
 
 /** The reported shape: a nested bullet under an ordered item. */
@@ -233,9 +234,9 @@ async function runCapture({ sidebar, dpr }) {
       files: { 'Notes/bullets.md': NOTE, 'root.md': 'root file\n' },
       // The REAL scale switch AND the emulation, at the same value: the switch is
       // what makes Chromium lay out and snap on that scale's device grid (hole 1),
-      // and the emulation is what keeps a Wayland desktop at the asked-for scale
-      // where it agrees. `assertRealScale` is what says which one won.
-      args: [`--force-device-scale-factor=${dpr}`],
+      // and the emulation is what keeps the page at the asked-for scale where the
+      // desktop does not follow the switch. `assertRealScale` is what says which one won.
+      args: offscreenAt(dpr),
     })
     if (!report.ok) throw new Error('capture failed: ' + JSON.stringify(report))
     return { report, png: readFileSync(png), sidebar, dpr }

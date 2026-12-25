@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { NO_DISPLAY } from './have-display.mjs'
+import { NO_DISPLAY, offscreenAt } from './have-display.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = dirname(HERE)
@@ -309,7 +309,7 @@ test('the window opens MAXIMIZED, not at the default 1000x700', { skip: SKIP }, 
  * tab started at 7.2 instead of 7. Obsidian lays its tab out from the top and
  * never sees it.
  *
- * `--force-device-scale-factor=1.25` is what makes this test mean something
+ * The scale of 1.25 is what makes this test mean something
  * anywhere: at dpr 1 and 2 the border is exactly 1px and the OLD code passes
  * too, so on the macOS box (dpr 2) this would be green against the defect.
  * HEADLESS on purpose — this is layout, which is exact offscreen, and it needs
@@ -318,7 +318,7 @@ test('§0.26.2: the tab starts at --tab-top exactly, at a FRACTIONAL scale', { s
   const { dir, vault } = fixture()
   const child = launch(
     { CAIRN_HEADLESS: '1', CAIRN_WINDOW_PROBE: '1', CAIRN_VAULT: vault, CAIRN_STATE_DIR: dir },
-    { args: ['--force-device-scale-factor=1.25'] }
+    { args: offscreenAt(1.25) }
   )
   const { out } = await watch(child)
   const line = out.split('\n').find((l) => l.startsWith('WINDOW_PROBE '))
@@ -326,7 +326,7 @@ test('§0.26.2: the tab starts at --tab-top exactly, at a FRACTIONAL scale', { s
   const p = JSON.parse(line.slice('WINDOW_PROBE '.length)).page
   assert.ok(p && !p.error, `the page probe failed: ${p && p.error}`)
 
-  assert.equal(p.dpr, 1.25, '--force-device-scale-factor did not take; this test proves nothing at dpr 1')
+  assert.equal(p.dpr, 1.25, 'the scale did not take; this test proves nothing at dpr 1')
   assert.equal(p.tabHidden, false, '§7.4 hid the tab, so every box below is a display:none zero')
   // The premise: at this scale the strip is NOT an integer high. If Chromium
   // ever stops snapping the border, this row says so instead of the test
