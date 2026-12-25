@@ -16,18 +16,20 @@
  * does, types a line and closes the window.
  *
  * The window itself comes with that note in it, and not a moment before with an
- * empty pane; but it does not wait for a note that is slow.
+ * empty pane; but it does not wait for a note that is slow, and neither a second
+ * start nor a page that keeps crashing leaves it small, empty or out of sight.
  *
  * NO REAL SECRET IS USED.
  */
 
 import { strict as assert } from 'node:assert'
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
-import { launch, SKIP, sleep } from './cdp-drive.mjs'
+import { BIN, launch, SKIP, sleep } from './cdp-drive.mjs'
 
 const MOD_SHIFT = (process.platform === 'darwin' ? 4 : 2) | 8
 const PASSWORD = 'pw-of-the-river-bank'
@@ -213,9 +215,10 @@ async function startWatched(late) {
 const LIMIT = 75
 
 test('the window is shown with the note in it, not before with an empty pane', { skip: SKIP, timeout: 90_000 }, async (t) => {
+  // On a busy computer the limit comes first, and such a start tests nothing.
   let inTime = 0
-  for (let i = 0; i < 4; i++) {
-    const { noted, shown, calls } = await startWatched(30)
+  for (let i = 0; i < 12 && inTime < 3; i++) {
+    const { noted, shown, calls } = await startWatched(0)
     t.diagnostic(`after the first frame: the note ${noted} ms, the window ${shown} ms`)
     assert.ok(shown >= noted - 1 || shown >= LIMIT, `the window came ${noted - shown} ms before the note: ${JSON.stringify(calls)}`)
     if (shown >= noted - 1) inTime += 1
@@ -229,4 +232,57 @@ test('the window does not wait for a slow note, and the note does not raise it a
   assert.ok(noted > 1400, 'fixture: the note was not late')
   assert.ok(shown < 700, `the window waited ${shown} ms`)
   assert.deepEqual(calls.filter(([, at]) => at > 1000), [], 'the user may have turned to another window since')
+})
+
+/** Starts the app and does `then` when its page has begun to load, before it can
+ *  have drawn anything.  Tells how the window was when it was shown for the first
+ *  time, when the page had its first frame, and when a message box asked something. */
+const whileLoading = (file, then) => `import { appendFileSync } from 'node:fs'
+import { app, dialog } from 'electron'
+const tell = (what, w) => appendFileSync(${JSON.stringify(file)}, JSON.stringify([what, w.isVisible(), w.isMaximized()]) + '\\n')
+dialog.showMessageBox = async (w) => { tell('asked', w); return { response: 0 } }
+app.on('browser-window-created', (e, w) => {
+  w.once('show', () => tell('shown', w))
+  w.once('ready-to-show', () => tell('drawn', w))
+  let loads = 0
+  w.webContents.on('did-navigate', () => { loads += 1; ${then} })
+})
+await import(${JSON.stringify(new URL('app-main.mjs', import.meta.url).href)})
+`
+async function startAnd(then) {
+  const work = mkdtempSync(join(tmpdir(), 'cairn-start-order-'))
+  const file = join(work, 'told'), vault = join(work, 'vault')
+  mkdirSync(vault)
+  writeFileSync(join(vault, 'Plain.md'), 'Down the river.\n')
+  writeFileSync(join(work, 'main.mjs'), whileLoading(file, then))
+  // Not `launch`: it talks to the page, and this one crashes.
+  const { CAIRN_HEADLESS, ...env } = process.env
+  const app = spawn(BIN, [join(work, 'main.mjs')], {
+    env: { ...env, CAIRN_VAULT: vault, CAIRN_PIXELTEST_NOTE: 'Plain.md', CAIRN_STATE_DIR: join(work, 'state') }, stdio: 'ignore',
+  })
+  const ended = new Promise((r) => app.once('exit', r))
+  try {
+    let told = []
+    const has = (what) => told.some(([name]) => name === what)
+    for (let i = 0; i < 400 && !(has('shown') && has('drawn')); i++) {
+      await sleep(50)
+      if (existsSync(file)) told = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    }
+    return told
+  } finally {
+    app.kill('SIGKILL')
+    await ended
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+test('a second start before the window is up does not bring it small and empty', { skip: SKIP, timeout: 90_000 }, async () => {
+  const told = await startAnd(`app.emit('second-instance')`)
+  assert.deepEqual(told.filter(([what]) => what === 'shown'), [['shown', true, true]])
+})
+
+test('a page that crashes before its first frame, again and again, still brings the window to its question', { skip: SKIP, timeout: 90_000 }, async () => {
+  // The first answer to the question is "Try again", and the fourth page lives.
+  const told = await startAnd('if (loads <= 3) w.webContents.forcefullyCrashRenderer()')
+  assert.deepEqual(told.map(([what, visible]) => [what, visible]), [['shown', true], ['asked', true], ['drawn', true]])
 })

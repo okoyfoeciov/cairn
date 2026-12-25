@@ -170,6 +170,8 @@ app.on('second-instance', () => {
       }, 8_000)
     }
   }
+  // Still on its way: shown from here it would be small, and empty.
+  if (openWindow) return openSoon()
   if (win.isMinimized()) win.restore()
   if (!HEADLESS) win.show()
   win.focus()
@@ -545,6 +547,28 @@ app.whenReady().then(async () => {
     },
   })
 
+  /* Maximized on launch, which is Cairn's choice and not Obsidian's default; but
+     like Obsidian, before it is shown, so the small window is never painted.  Not
+     under CAIRN_PIXELTEST: gate G9 asserts the window's own size (§5.11). */
+  const startMaximized = !PIXELTEST && !HEADLESS
+  if (!HEADLESS) {
+    const show = () => {
+      if (startMaximized) win.maximize()
+      // All three, on GNOME: with the first alone, or the first two, the WM leaves
+      // the page without focus (measured).  Live preview then reveals no marker, and
+      // gate G9 fails on a state no user can be in (CONTRACT §0.23.3).
+      win.show()
+      win.focus()
+      win.webContents.focus()
+    }
+    openWindow = () => {
+      openWindow = null
+      if (!win.isDestroyed()) show()
+    }
+    // Also for a page that ends, or hangs, before it says a word.
+    win.once('ready-to-show', () => (openWindow ? openSoon() : show()))
+  }
+
   /* Nothing navigates this window and nothing opens another one.  The page is the
      whole app: a page loaded HERE would run the preload and get `window.cairn`.  A
      window the page opens gets no preload (measured), but it would be a stray app
@@ -630,6 +654,8 @@ app.whenReady().then(async () => {
     }
     console.error('cairn: the page keeps crashing; not reloading it by itself')
     if (HEADLESS) return
+    // A page that never had a frame has not brought it, and the question belongs to it.
+    openWindow?.()
     void askAfterCrashLoop({
       held: () => drafts.all(),
       ask: (options) => dialog.showMessageBox(win, options),
@@ -666,28 +692,6 @@ app.whenReady().then(async () => {
 
   // §0.5 E7.  `resize` is for a WM that changes the state without the other two.
   for (const ev of ['maximize', 'unmaximize', 'resize']) win.on(ev, () => emitWindowState())
-
-  /* Maximized on launch, which is Cairn's choice and not Obsidian's default; but
-     like Obsidian, before it is shown, so the small window is never painted.  Not
-     under CAIRN_PIXELTEST: gate G9 asserts the window's own size (§5.11). */
-  const startMaximized = !PIXELTEST && !HEADLESS
-  if (!HEADLESS) {
-    const show = () => {
-      if (startMaximized) win.maximize()
-      // All three, on GNOME: with the first alone, or the first two, the WM leaves
-      // the page without focus (measured).  Live preview then reveals no marker, and
-      // gate G9 fails on a state no user can be in (CONTRACT §0.23.3).
-      win.show()
-      win.focus()
-      win.webContents.focus()
-    }
-    openWindow = () => {
-      openWindow = null
-      if (!win.isDestroyed()) show()
-    }
-    // Also for a page that ends, or hangs, before it says a word.
-    win.once('ready-to-show', () => (openWindow ? openSoon() : show()))
-  }
 
   const probed = { win, headless: HEADLESS, size, startMaximized }
   harness?.beforeLoad(probed)
