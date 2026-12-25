@@ -6,47 +6,64 @@ releases for the author's own machines only — never in a store,
 no notarization — ad-hoc `codesign -s -` is the permanent signature and `tools/cairn.entitlements`
 is load-bearing on macOS.
 
-**Stack:** Electron 39.8.3 pinned to Obsidian's own Chromium (`Chrome/142.0.7444.265`), a Rust core
-behind a Node-API addon, TypeScript + CodeMirror 6 built with esbuild. No framework, no bundler
-config, no electron-builder, no Tauri (deleted; `cargo tree` holds zero tauri crates).
+**Stack:** Electron 39.8.3 pinned to Obsidian's own Chromium (`Chrome/142.0.7444.265`), and TypeScript
+everywhere: the vault core on Node's own modules, the page on CodeMirror 6, both bundled with esbuild.
+No framework, no bundler config, no electron-builder, no Rust, no Tauri.
 
 **Gates that do not exist, so nobody rebuilds them:** the memory position (G5a and its build-size
 children, retired by user ruling), the WebKit compositing census (G5d/G5e, engine deleted), the
 CSS/JS byte gates (retired), G-CSP (this shell ships no CSP), G6 (cold start, measured on the
 deleted engine, never re-derived), and G10 (live-Obsidian pixel diff — deleted with its tooling;
-there is currently NO pixel gate, only G9's box edges).
+there is NO pixel gate against Obsidian, only G9's box edges). `tools/pixel-gate.mjs` is another
+thing: it compares two builds of Cairn.
 
 ---
 
 ## 1. Where things are
 
 **Shell** (`electron-shell/`)
-- `app-main.mjs` — the main process: window creation (it loads `app://cairn/index.html`),
-  `cairn:invoke` dispatch, the six shell-owned commands (`pick_vault`, `open_external`,
-  `copy_text`, `read_text`, `copy_image`, `import_epub`), the §1.6 close handshake, the `CAIRN_*`
-  harness probes, and the explicit application menu (no reload roles).
+- `app-main.mjs` — the main process: window creation (it loads `app://cairn/index.html`), the
+  shell-owned commands that only pass something on, the wiring of the §1.6 close handshake, the dev
+  reload.
+- `commands.mjs` — the `cairn:invoke` handler and the shell-owned commands that hold a rule.
+  `drafts.mjs` — the unsaved text that main holds for a crashed page (E117). `menu.mjs` — the
+  application menu (no reload roles). `window-args.mjs` — the window's size and what the preload gets.
+- `harness/` — the `CAIRN_*` test probes; `harness/index.mjs` is the table of them.
 - `confine.mjs` — §0.60 E113: the `app://cairn` handler, the ai-service CORS hook and the
   `open_vault` gate; §0.61 E114: the egress rule and its levers; §0.63 E116: the clip route and
   fetch; §0.62 E115: `open_external`'s gesture check. It has no `electron` import, so
   `tests/frontend/confine.test.mjs` runs its rules under plain node.
-- `preload.cjs` — the `window.cairn` bridge. `native.mjs` — the addon loader and command map.
-- `build-native.mjs` / `build-app.mjs` — the two builds; both are also the gates for "does it build".
-- `*.test.mjs` — real-engine suites. They need `cairn.node` and `electron-shell/app/` built, and a
-  display (headless offscreen is what CI-less runs here use).
+- `preload.cjs` — the `window.cairn` bridge. `native.mjs` — loads the core and maps the commands to it.
+- `build-core.mjs` / `build-app.mjs` — the two builds, into `electron-shell/core/` and
+  `electron-shell/app/` (both git-ignored); both are also the gates for "does it build".
+- `*.test.mjs` — real-engine suites. They need both builds, and a display (headless offscreen is what
+  local runs use; CI runs only the few that need no display,
+  and `release.yml` runs `mac-app.test.mjs` with the signed app on a Mac).
 
-**Core** (`core/`) — `src/app.rs` (commands), `src/tree.rs` (arena, `Node` == 24 bytes, blob),
-`src/scan.rs`, `src/search.rs`, `src/watcher.rs`, `src/fsops.rs` (the data-loss rules: atomic write,
-trash, move), `src/prefs.rs` (`state.json`), `src/note_frame.rs` (§2 encoder), `src/path.rs`,
-`src/error.rs`. `napi/` holds the bindings; the binding layer holds no logic.
+**Core** (`core-ts/`) — TypeScript on Node's own modules, no dependency. It runs on one worker thread,
+one command at a time, so there are no locks; search has threads of its own. `src/client.ts` is its
+half in the main process (the calls, the close handshake, dead disks), `src/worker.ts` the thread,
+`src/core.ts` the commands. The data-loss rules are in `src/atomic-write.ts` (the save),
+`src/entries.ts` (create, rename, move, delete, import), `src/trash.ts` and `src/temp-names.ts`.
+`src/tree.ts` and `src/scan.ts` (the tree and its blob), `src/watcher.ts` and `src/self-writes.ts`,
+`src/search*.ts`, `src/query.ts` and `src/regex*.ts` (our own pattern engine), `src/prefs.ts`
+(`state.json`), `src/note-frame.ts` (§2 encoder), `src/path.ts`, `src/error.ts`. Its tests are
+`tests/*.test.ts` and run with no build. `docs/spec-02-backend.md` says how it all fits together.
 
-**Frontend** (`src/`) — `ipc.ts` is the ONLY shell seam. `main.ts` is entry: boot, wiring,
-cross-module flows, owns nothing else. `editor.ts`, `livepreview.ts`, `properties.ts`, `tables.ts`,
-`totp.ts`, `secrets.ts`, `memoir.ts` are the editor surface; `epub.ts` is the EPUB container and
-`reader.ts` its surface; `explain.ts` is the reader's click-to-explain band, with `explain-thread.ts`
-(one half of the band), `explain-render.ts` (its DOM) and `bookpick.ts` (the word and the passage).
+**Frontend** (`src/`) — `ipc.ts` is the ONLY shell seam, and `ipc-types.ts` holds the types that the
+page and the core share. `main.ts` is entry: boot and wiring, owns nothing else; which document is open
+is `note-tab.ts`'s, what a user does to an entry is `entry-flows.ts`'s, which vault is open is
+`session.ts`'s. `draft.ts` sends the unsaved text to main (E117). `editor.ts`, `livepreview.ts`,
+`properties.ts`, `tables.ts`,
+`totp.ts`, `secrets.ts` (both with `credential-form.ts`), `memoir.ts` are the editor surface; `epub.ts`
+is the EPUB container and `reader.ts` its surface, with `reader-render.ts`, `reader-pick.ts`,
+`reader-marks.ts`, `booktext.ts` and `bookmarks.ts`; `explain.ts` is the reader's click-to-explain band,
+with `explain-thread.ts` (one half of the band), `explain-render.ts` (its DOM) and `bookpick.ts` (the
+word and the passage). `find.ts` is Mod-F's bar, shared by the notes and the books.
 `preview.ts` (with `styles/preview.css`) is the simple preview of a non-markdown file (E112).
 `tree.ts` / `treeblob.ts`, `search.ts`, `chrome.ts`, `tabstrip.ts`, `vaultbar.ts`, `menu.ts`,
-`modal.ts`, `inline-edit.ts`, `icons.ts`, `state.ts`, `note_frame.js` (the §2 decoder).
+`modal.ts`, `inline-edit.ts`, `name-prompt.ts`, `clip.ts`, `icons.ts`, `state.ts`, `note_frame.js` (the
+§2 decoder).
 
 `src/styles/tokens.css` is the only file that declares custom properties. `src/icons.ts` is the
 only innerHTML sink. `src/main.ts` boots; if you are adding behaviour there, it probably belongs
@@ -107,7 +124,7 @@ emulation is not a rasterisation scale.
 | Do not infer identity | Never infer identity, ownership or affiliation from a path, hostname, git config or login name. |
 | Mouse, never a trackpad | Trackpad scroll feel is out of scope. |
 | No memory or size goals | Retired by user ruling; optimise later. |
-| IPC table closed at 30 | Command 30 is `read_file` (E112), an addon command. The six shell-owned commands are `pick_vault`, `open_external`, `copy_text`, `read_text`, `copy_image`, `import_epub`. `open_external`'s http/https/mailto allowlist is enforced in the MAIN process and is a ruling, not an accident. |
+| IPC table closed at 30 | Command 30 is `read_file` (E112), a command of the core. The six shell-owned commands are `pick_vault`, `open_external`, `copy_text`, `read_text`, `copy_image`, `import_epub`. `open_external`'s http/https/mailto allowlist is enforced in the MAIN process and is a ruling, not an accident. |
 | Renderer confinement (E113) | The page is `app://cairn/index.html`, served only from `electron-shell/app`'s realpath; `file:` is refused; `open_vault` takes only a picked, recent, already-opened or `CAIRN_VAULT` root; main adds CORS headers for ai-service's three page routes only. Not a CSP: B12 stands. Void if K6 ever puts Node in the page. |
 | Egress: ai-service only (E114) | Main cancels every request from the page except http to ai-service's three routes; a SharedWorker switch, FedCM turned off (`--disable-features=FedCm`), a WebRTC UDP policy, a dead proxy and host-resolver rules close what that hook cannot see. A feature that needs the network must be added to the list. One exception: main itself fetches Merriam-Webster's pronunciation clips (E116). `open_external` still sends, only right after a real click or key press (E115). |
 | No inert controls | §9 E4. The one recorded exception: `Show in Finder` on Linux errors by ruling, because the fix was cancelled. |
@@ -137,19 +154,19 @@ emulation is not a rasterisation scale.
 ## 6. Commands
 
 ```bash
-npm run electron:app                 # build addon + bundle, then launch (dev)
+npm run electron:app                 # build core + bundle, then launch (dev)
 CAIRN_STATE_DIR=$(mktemp -d) CAIRN_VAULT=/tmp/vault CAIRN_HEADLESS=1 \
   npx electron electron-shell/app-main.mjs        # hermetic launch
-node electron-shell/build-native.mjs # the Rust core -> cairn.node (gitignored)
+npm run build                        # both builds, below
+node electron-shell/build-core.mjs   # core-ts -> electron-shell/core/ (gitignored)
 node electron-shell/build-app.mjs    # esbuild bundle + inlined CSS (prints js=/css=)
-npx tsc --noEmit                     # types
-cd core && cargo test --no-fail-fast # the Rust suites, headless
-cd core && cargo clippy --lib -- -D warnings
-cd core && cargo clippy -p cairn-napi -- -D warnings
-cd core && cargo clippy --all-targets -- -D warnings   # clean; quote this one
-npm test                             # pretest (fixtures + bench self-test) + frontend glob
+npm run typecheck                    # types of the page, then of the core
+npm test                             # pretest (fixtures + bench self-test) + core + frontend globs
+node --test core-ts/tests/*.test.ts  # the core, headless, no build
+ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron --test core-ts/tests/*.test.ts   # the same in the engine that ships
 node --test tests/frontend/*.test.mjs   # THE GLOB, never the directory: node 24 breaks it
 node --test electron-shell/<suite>.test.mjs   # real-engine (needs a display; ls electron-shell/*.test.mjs lists them)
+npm run test:engine                  # all of them, one after the other
 npm run selftest:geometry            # 50 identities
 ./tools/run-g9-electron.sh           # gate G9 (box edges) at 1920x964 — OPENS A WINDOW
 node tools/scroll-bench.mjs --self-test
@@ -166,22 +183,22 @@ Every Electron test suite: give it its own `CAIRN_STATE_DIR` and temp vault, as 
 
 ## 7. Gates
 
-`docs/CONTRACT.md §6.5` is the full table. What is enforced: **G1** `Node` == 24 bytes;
-**G2** arena ≤ 768 KiB on the 5,000-note fixture; **G3** cold walk ≤ 50 ms; **G4** 4-thread scan of
-the 10 MB corpus ≤ 65 ms; **G7** no `unwrap`/`expect`/`indexing_slicing` in the six named modules;
-**G8** the vault is written to only for notes; **G9** `run-g9-electron.sh` → `report.ok` (0 failures
-and 0 skips; quote it with its dpr); **G-RT** the §2.4 round-trip, byte-identical; **G-PIN** the
-Electron build matches Obsidian's. Everything else is retired or deleted — see the header.
+`docs/CONTRACT.md §6.5` is the full table. What is enforced: **G3** cold walk ≤ 50 ms; **G4** 4-thread
+scan of the 10 MB corpus ≤ 65 ms (only when `CAIRN_VAULT_10MB` names the vault that
+`tools/gen-vault.sh` makes); **G8** the vault is written to only for notes; **G9**
+`run-g9-electron.sh` → `report.ok` (0 failures and 0 skips; quote it with its dpr); **G-RT** the §2.4
+round-trip, byte-identical; **G-PIN** the Electron build matches Obsidian's. Everything else is
+retired or deleted — see the header.
 
 ---
 
 ## 8. How to work here
 
-- **Report exact command output, never intent.** "Tests pass" is not a result; the `test result:`
-  line is.
+- **Report exact command output, never intent.** "Tests pass" is not a result; the runner's own
+  `pass` / `fail` / `skipped` counts are, and a skipped test did not run.
 - **Write real tests, and watch a new test fail before the fix.** A test that cannot fail is not a
   test.
-- **`clippy` and `tsc` must stay clean** (all invocations in §6).
+- **`npm run typecheck` must stay clean**, for the page and for the core.
 - **One owner per file.** Report what you need changed elsewhere; do not reach into another file.
 - Keep comments short and about *why*. No history, no dates, no user quotes.
 - `docs/` describes the app as it is now. When code and a doc disagree, fix the doc or ask — never
