@@ -3,7 +3,7 @@
  * note with a table is open.
  *
  * Chromium may take the text font of a table's cells before its fonts know the new
- * scale, and keeps it: every line that holds code is then a screen pixel too tall.
+ * scale, and keeps it with that scale: every line that holds code is then a screen pixel too tall.
  * The same happens at a start, but rarely, because there it is a race between the
  * window's scale and the note.  Here the note is on screen first, so it always
  * happens (src/chrome.ts, `renewFonts`).

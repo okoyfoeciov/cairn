@@ -167,7 +167,7 @@ let unusedFace: FontFace | null = null
  * Chromium's fonts learn the scale in a layout, and the style step before it may
  * ask for a font already: `min-width: 6ch` on a table's cells does.  That font is
  * then made for the old scale and kept, and every line that holds code is one
- * screen pixel too tall for as long as the page lives.  It happens at a start
+ * screen pixel too tall for as long as the scale stays.  It happens at a start
  * too: on Wayland the page is there before the window has its scale.
  *
  * So the layout comes first, and then a face that nothing uses: adding one is

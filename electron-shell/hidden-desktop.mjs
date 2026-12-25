@@ -63,12 +63,17 @@ export async function hiddenDesktop() {
     started.push(child)
   }
   const end = () => { for (const { pid } of started.splice(0)) { try { process.kill(-pid, 'SIGKILL') } catch {} } }
+  const clear = () => { try { rmSync(work, { recursive: true, force: true, maxRetries: 5 }) } catch {} }
+  // Groups of their own do not hear Ctrl+C: a test that is stopped ends them itself.
+  const stopped = () => { end(); clear(); process.exit(130) }
   process.on('exit', end)
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stopped)
   const close = async () => {
     end()
     process.off('exit', end)
+    for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, stopped)
     await sleep(100)
-    try { rmSync(work, { recursive: true, force: true, maxRetries: 5 }) } catch {}
+    clear()
   }
 
   const call = async (dest, path, method, ...args) =>
