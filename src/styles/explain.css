@@ -106,12 +106,15 @@
    comart's 16px (`.explain-content`, panel.css:355-365), no line cap.  The
    stable gutter and `.ep-scroller`'s 12px bar stay, so an answer that starts
    to overflow mid-stream never re-wraps.  No `scrollbar-color`: setting it
-   switches the `::-webkit-scrollbar` styling off. */
+   switches the `::-webkit-scrollbar` styling off.  And no `overscroll-behavior`,
+   which comart has: nothing around the band scrolls, so it would hold nothing
+   back, and the engine draws the inside of a box that has it as scrolled even
+   where all of the answer fits, which moves the edge of a badge by a few levels
+   (measured). */
 .ep-explain .ex-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding: 20px 16px 24px;
   outline: none;

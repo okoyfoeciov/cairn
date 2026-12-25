@@ -11,8 +11,9 @@
   --serif (:102) without Literata, which is not shipped: the freeze block
   pins the badge's own family, so this one only sets the words beside it.
   The pron-only row's layout (:686-695) is copied too, because it makes a
-  row badge a flex item.  Cells are tall enough that nothing scrolls (the
-  test asserts it).  The badges fall where they naturally fall; the Cairn
+  row badge a flex item.  Its `overscroll-behavior` is left out, as in the
+  band: with it the engine draws a cell as scrolled, although nothing scrolls.
+  Cells are tall enough for that (the test asserts it).  The badges fall where they naturally fall; the Cairn
   page is moved onto them.
 -->
 <html lang="en">
@@ -27,7 +28,6 @@
     width: 640px;
     height: 112px;
     overflow-y: auto;
-    overscroll-behavior: contain;
     padding: 20px 16px;
     font-family: Georgia, "Iowan Old Style", "Times New Roman", serif;
     font-size: 15.5px;
