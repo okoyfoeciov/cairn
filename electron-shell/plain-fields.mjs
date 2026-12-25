@@ -1,7 +1,7 @@
 /**
  * electron-shell/plain-fields.mjs -- every field that takes a secret or a name, for
- * the two suites that type in them: plain-fields.test.mjs plays the event macOS
- * sends, and mac-app.test.mjs presses real keys on a Mac.
+ * the two suites that look at them: plain-fields.test.mjs on every system, and
+ * mac-app.test.mjs with real keys on a Mac.
  *
  * NO REAL SECRET IS USED.
  */

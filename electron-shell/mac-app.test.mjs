@@ -362,16 +362,17 @@ describe('Cairn.app on this Mac', { skip: SKIP, timeout: 600_000 }, () => {
   })
 
   test('macOS changes no letter in a field for a secret or a name', async (t) => {
-    const app = await start({ files: { ...PLAIN_FILES, 'Memoir.md': 'old day\n' }, note: 'Creds.md' })
-    /** The shortcut "omw" that every Mac has, then two spaces, at the speed of a hand. */
+    const app = await start({ files: { ...PLAIN_FILES, 'Memoir.md': 'old day\n', 'Quick.md': 'quick\n' }, note: 'Creds.md' })
+    /** The shortcut "omw" that every Mac has, then two spaces, at the speed of a hand.
+     *  One key at a time, and after another word: only then every Mac replaces it. */
     const keys = () => osascript(
       'tell application "System Events"',
       `set frontmost of ${processOf(app)} to true`,
       'delay 0.3',
-      ...['omw', ' ', 'a', ' ', ' ', 'b'].flatMap((k) => [`keystroke "${k}"`, 'delay 0.3']),
+      ...[...'to omw a  b'].flatMap((k) => [`keystroke "${k}"`, 'delay 0.3']),
       'end tell'
     )
-    const TYPED = 'omw a  b'
+    const TYPED = 'to omw a  b'
     try {
       // First where nothing holds macOS back: a Mac that changes no text proves nothing.
       await openJournal(app, 'old day\n')
@@ -382,7 +383,17 @@ describe('Cairn.app on this Mac', { skip: SKIP, timeout: 600_000 }, () => {
       const changed = await app.evaluate(held(journalField))
       t.diagnostic(`the journal got ${JSON.stringify(changed)}`)
       assert.match(changed, /way!/, 'precondition: this Mac replaces "omw"')
-      assert.match(changed, /a\. b$/, 'precondition: this Mac makes a full stop of two spaces')
+      assert.equal(run('/usr/bin/defaults', ['read', '-g', 'NSAutomaticPeriodSubstitutionEnabled']).trim(), '1', 'precondition: this Mac makes a full stop of two spaces')
+      assert.match(changed, /a  b$/, 'the journal')
+      // Without a pause between the keys macOS puts its full stop over another letter.
+      await click(app, await row(app, 'Quick'))
+      await until('Quick does not open', async () => (await tab(app)) === 'Quick')
+      await sleep(300)
+      for (let i = 0; i < 4; i++) {
+        await app.evaluate(`(V().focus(), V().dispatch({ changes: { from: 0, to: V().state.doc.length, insert: '' } }), 1)`)
+        osascript('tell application "System Events"', `set frontmost of ${processOf(app)} to true`, 'delay 0.3', 'keystroke "one two  three"', 'delay 0.9', 'end tell')
+        assert.equal(await shown(app), 'one two  three')
+      }
 
       const wrong = []
       let fields = 0
@@ -392,11 +403,16 @@ describe('Cairn.app on this Mac', { skip: SKIP, timeout: 600_000 }, () => {
         for (const [name, field] of Object.entries(names)) {
           // Looked at for each field: a form can close when it loses the keys.
           const shows = (what) => app.evaluate(`(() => { try { return ${what}.checkVisibility() } catch { return false } })()`)
-          if (open && !(await shows(field))) {
-            await until(`${name} in ${note} cannot be opened`, () => shows(open))
-            await click(app, await app.evaluate(`(() => { const r = ${open}.getBoundingClientRect(); return [r.x + Math.min(20, r.width / 2), r.y + r.height / 2] })()`))
-          }
-          await until(`${name} in ${note} does not open`, () => app.evaluate(`(() => { try { return ${emptied(field)} } catch { return false } })()`))
+          await until(`${name} in ${note} does not open`, async () => {
+            if (await app.evaluate(`(() => { try { return ${emptied(field)} } catch { return false } })()`)) return true
+            // Again when nothing came of it: a note that is just being opened draws its
+            // title anew, and a click that is under way then is lost.
+            if (open && !(await shows(field)) && await shows(open)) {
+              await click(app, await app.evaluate(`(() => { const r = ${open}.getBoundingClientRect(); return [r.x + Math.min(20, r.width / 2), r.y + r.height / 2] })()`))
+              await sleep(500)
+            }
+            return false
+          })
           keys()
           await sleep(300)
           const seen = await app.evaluate(held(field))

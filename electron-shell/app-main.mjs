@@ -15,7 +15,7 @@
  * harness/index.mjs lists the variables that start a test probe.
  */
 
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, session, shell, systemPreferences } from 'electron'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -415,6 +415,10 @@ app.whenReady().then(() => {
     })
   }
 })
+
+/* macOS makes ". " of two spaces.  When the keys come quickly it puts it over another
+   letter, so a password could be saved with a letter missing. */
+if (process.platform === 'darwin') systemPreferences.setUserDefault('NSAutomaticPeriodSubstitutionEnabled', 'boolean', false)
 
 app.whenReady().then(async () => {
   if (PROBES_ASKED.length > 0) {
