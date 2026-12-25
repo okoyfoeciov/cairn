@@ -182,7 +182,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | E57 | **Retired** — the JS gate | §0.47 E95 |
 | E58 | A relative unit is consumed at exactly one level | §0.24.9 |
 | E59 | "Reveal in Finder" is macOS-only, permanently | §0.25 |
-| E60 | iCloud is out of scope; Dropbox and OneDrive are not claimed | §0.25, §7.3 case 9 |
+| E60 | iCloud is out of scope; gap G-d (Dropbox and OneDrive) is closed: not measured, not claimed | §0.25, §7.3 case 9 |
 | E61 | The 120 Hz run: 3.59% deficit, and above 120 Hz the bench measures its driver | §0.25, §0.53.7 |
 | E62 | No CSS margin may exist inside `.cm-content` | §0.26, §5.4.5 |
 | E63 | The tab label is 13px | §0.26 |
@@ -839,8 +839,9 @@ deferred**. `entry-flows.ts`'s delete-failure dialog still offers `Show in Finde
 on Debian produces an error toast — the user was told the behaviour and chose it.
 
 **E60 — iCloud is out of scope.** §7.3 case 9's evicted-placeholder path was never measured and the
-ask is withdrawn; Dropbox and OneDrive were never measured either and are not claimed (DATA-LOSS gap
-G-d). Case 9 was PASS on the sync client it was measured against (two real Syncthing daemons and
+ask is withdrawn; Dropbox and OneDrive are named for the same reason: never measured, and not claimed.
+**DATA-LOSS gap G-d is CLOSED** in this sense: nobody owes a test of them, and its row in that table only
+says what is not proved. Case 9 was PASS on the sync client it was measured against (two real Syncthing daemons and
 a real divergent edit — `electron-shell/sync-client.test.mjs`). The mechanism is unchanged:
 temp+rename inside one directory, the `.`-prefixed temp name, the PID-aware sweep, and sync-client
 writes handled as case 7. The measurement was taken with the core before this one and is still to be
@@ -4832,7 +4833,7 @@ half; the main frame never scrolls in any of them):
 | reader (§0.55 E108) | the sidebar's, `.ep-scroller` — **2**; the find bar adds none | ruled |
 | reader, explanation band open | the sidebar's, `.ep-scroller`, `.ex-scroll` — **3** | ruled (§0.56 E109): only while open; closed is `display: none` |
 | reader, explanation band split | the sidebar's, `.ep-scroller`, two `.ex-scroll` — **4** | ruled (§0.57 E110): only while split, and while one panel previews the right half; otherwise the right column is `display: none` |
-| secret file (§7.3 case 18) | the sidebar's, `.nc-secrets` — **2**; `.cm-scroller`'s host is `display: none` | **read in `editor.css`, not measured** |
+| secret file (§7.3 case 18) | the sidebar's, `.nc-secrets` — **2**, and one more for the `textarea.nc-secrets-area` of each open form for a text secret; `.cm-scroller`'s host is `display: none` | **read in `editor.css` and `credential-form.ts`, not measured** |
 | Memoir tab | the sidebar's, `textarea#mm-editor`, the check drawer's `.mm-scroll` — **3**, drawer open or closed | **measured, never ruled** (KNOWN-ISSUES X-14) |
 | preview (§0.59 E112) | the sidebar's, `.pv-scroller` — **2**, for every kind but a PDF (image, text, ZIP listing, audio, video, banner) | ruled (§0.59 E112); measured by `electron-shell/preview.test.mjs` |
 | preview, PDF | the sidebar's — **1**; `.pv-scroller` is `overflow: hidden` and Chromium's viewer scrolls inside its own out-of-process frame, which the page's rendered-box count cannot see | **measured** (§0.59 E112), `electron-shell/preview.test.mjs`; a hidden preview (Memoir) renders none |
@@ -5339,7 +5340,7 @@ move, which some clients handle as delete+create); the `.`-prefixed temp name, w
 ignores; and the PID-aware sweep from case 1 so debris is not replicated. Sync clients that rewrite
 mtimes are handled by the conflict guard as case 7. **iCloud Drive is OUT OF SCOPE by user ruling
 (E60)** — the evicted-placeholder path was never measured and is out of scope; Dropbox and OneDrive
-are unmeasured too and are not claimed. What case 9 claims is what was measured: two real Syncthing
+are unmeasured too and are not claimed (**DATA-LOSS gap G-d is CLOSED**, E60). What case 9 claims is what was measured: two real Syncthing
 daemons, a real divergent edit, `electron-shell/sync-client.test.mjs`. That run was made with the core
 before this one and is still to be repeated (KNOWN-ISSUES X-23, DATA-LOSS gap G-i). **Network
 filesystems (NFS, SMB) emit no watcher events at all.** The vault still works, the watcher STARTS
