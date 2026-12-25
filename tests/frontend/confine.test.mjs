@@ -680,7 +680,7 @@ test('E114 app-main — one filterless onBeforeRequest, and every lever, before 
   has(/session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) => \{?[\s\S]{0,40}egressAllowed\(d\.url, aiOrigins\(process\.env\.CAIRN_AI_BASE\)\)|session\.defaultSession\.webRequest\.onBeforeRequest\(\(d, done\) =>[\s\S]{0,200}egressAllowed\(d\.url, origins\)/,
     'the egress hook is not a filterless onBeforeRequest deciding by egressAllowed(d.url, …)')
   has(/await session\.defaultSession\.setProxy\(egressProxy\(origins\)\)/, 'the dead proxy is not set from egressProxy(origins)')
-  has(/^\s*disableBlinkFeatures: EGRESS_BLINK_OFF,$/m, 'the window does not turn SharedWorker off')
+  has(/^\s*disableBlinkFeatures: \[EGRESS_BLINK_OFF, NEW_LOOKS_OFF\]\.join\(','\),$/m, 'the window does not turn SharedWorker off')
   has(/win\.webContents\.setWebRTCIPHandlingPolicy\(WEBRTC_POLICY\)/, 'WebRTC\'s UDP is not turned off')
   const win = appMain.indexOf('win = new BrowserWindow(')
   const load = appMain.indexOf('await win.loadURL(APP_INDEX)')

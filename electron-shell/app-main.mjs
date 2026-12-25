@@ -196,6 +196,10 @@ const vaultGate = createVaultGate({
   envVault: process.env.CAIRN_VAULT,
 })
 
+/** Drawing that newer engines changed, kept as it was: the grip of a text area
+    (the secrets form).  tools/pixel-gate.mjs says when a name stops working. */
+const NEW_LOOKS_OFF = 'TextAreaResizerFixedSize'
+
 const systemClipboard = createClipboard({ clipboard, ClipboardItem, nativeImage })
 
 /** The folder of the open vault, where the picker for another one starts. */
@@ -513,7 +517,7 @@ app.whenReady().then(async () => {
       nodeIntegration: false,
       sandbox: true,
       // §0.61 E114: a SharedWorker's WebSocket never reaches onBeforeRequest (measured).
-      disableBlinkFeatures: EGRESS_BLINK_OFF,
+      disableBlinkFeatures: [EGRESS_BLINK_OFF, NEW_LOOKS_OFF].join(','),
       // Without a number an offscreen window draws at scale 1, whatever the display has.
       // On Wayland it does so in any case (measured; see offscreenAt in have-display.mjs).
       offscreen: HEADLESS ? { deviceScaleFactor: display.scaleFactor } : false,
