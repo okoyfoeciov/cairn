@@ -157,11 +157,18 @@ test('a window that is not maximized ends where its page ends', { skip: SKIP || 
   const app = await launch({ files: { 'Note.md': 'a note\n' }, note: 'Note.md', env: { CAIRN_HEADLESS: '' } })
   const size = () => app.evaluate('({ w: innerWidth, h: innerHeight, outerW: outerWidth, outerH: outerHeight })')
   try {
-    const was = await size()
-    await app.evaluate(`document.querySelector('.win-maximize').click()`)
+    // The window starts maximized, and the page may be ready before it is that wide.
+    let was = await size()
+    for (let i = 0; i < 50 && was.w <= 1200; i++) { await sleep(100); was = await size() }
+    assert.ok(was.w > 1200, `the window never was maximized: ${JSON.stringify(was)}`)
+    // The desktop drops a press that comes right after the start (measured), so press until it obeys.
     let now = was
-    for (let i = 0; i < 50 && now.w === was.w; i++) { await sleep(100); now = await size() }
-    assert.notEqual(now.w, was.w, 'the window is still maximized, and so shows no edge')
+    for (let i = 0; i < 80 && now.w >= was.w; i++) {
+      if (i % 10 === 0) await app.evaluate(`document.querySelector('.win-maximize').click()`)
+      await sleep(100)
+      now = await size()
+    }
+    assert.ok(now.w < was.w, `the window is still maximized, and so shows no edge: ${JSON.stringify({ was, now })}`)
     assert.deepEqual({ w: now.outerW, h: now.outerH }, { w: now.w, h: now.h },
       'Electron added a band around the window: it takes the clicks beside it, and the edge is not held from inside any more')
   } finally { await app.close() }
