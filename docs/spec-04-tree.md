@@ -87,8 +87,7 @@ Two consequences this spec does own, because they are frontend behaviour:
   A blob that fails a check is a hard throw, never a partial adopt (`treeblob.ts`).
 - **Every folder draws a chevron, keyed off `kind` alone.** An empty folder is still collapsible —
   Obsidian's folder item is `setCollapsible(true)` unconditionally, which is what creates its
-  `.collapse-icon` — so `hasKids()` is not the chevron predicate. It still means what it says and is
-  used elsewhere.
+  `.collapse-icon` — so `subtree[i] > 0`, "it holds something", is not the chevron predicate.
 
 ### 3.4 Transport
 
@@ -111,7 +110,6 @@ class TreeBlob {
   readonly kind: Uint8Array;     readonly names: Uint8Array
 
   isDir(i: number): boolean
-  hasKids(i: number): boolean
   nameOf(i: number): string        // display stem; `.md` stripped, never for folders
   extOf(i: number): string         // '.md' / '.MD' — the ON-DISK extension case
   pathOf(i: number): string        // vault-relative, '/'-separated, CONTRACT §1.1
