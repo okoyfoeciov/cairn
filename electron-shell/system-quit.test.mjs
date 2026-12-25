@@ -224,10 +224,17 @@ describe('the system ends the app', { concurrency: 2 }, () => {
     const app = await start()
     try {
       await type(app, 'last words\n')
+      // The close lasts as long as the page is busy, so every signal falls into it.
+      // One that comes later finds the text saved and may end what is left of the app.
+      await sleep(100)
+      await hang(app, 500)
+      await sleep(50)
+      assert.equal(disk(app), DISK, 'precondition: autosave has not run yet')
       for (let i = 0; i < 4; i++) {
         process.kill(app.pid, 'SIGTERM')
         await sleep(8)
       }
+      assert.equal(disk(app), DISK, 'precondition: the close was under way')
       assert.equal(await ending(app), 0)
       assert.equal(disk(app), DISK + 'last words\n')
     } finally { await app.close() }
