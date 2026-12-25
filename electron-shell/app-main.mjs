@@ -500,8 +500,11 @@ app.whenReady().then(async () => {
        goes, and Cairn's `.titlebar` leaves room for the lights in the top strip
        (§5.6).  Elsewhere no native button is left: the page draws them (§0.5 E7). */
     frame: false,
-    // Linux only: there Electron would draw a border, a shadow and round corners of its own.
-    ...(process.platform === 'linux' ? { hasShadow: false, roundedCorners: false } : {}),
+    /* Linux only.  There Electron gives a window without a frame a shadow, round corners
+       and a band of 10 px around it, which takes the clicks meant for what lies beside
+       the window.  Only `transparent` takes the band away (measured), and the edge is
+       held from inside again.  Nothing shines through: the background above is opaque. */
+    ...(process.platform === 'linux' ? { transparent: true, hasShadow: false, roundedCorners: false } : {}),
     titleBarStyle: 'hidden',
     trafficLightPosition: { x: 19, y: 12 },
     webPreferences: {

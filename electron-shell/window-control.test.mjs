@@ -152,6 +152,21 @@ test('§0.5 E7: a real click on ⬜ toggles the real window', { skip: SKIP }, as
   assert.equal(probe.maxBack, false, 'second click did not restore it')
 })
 
+/* Only a real window has an edge, so this one is not offscreen. */
+test('a window that is not maximized ends where its page ends', { skip: SKIP || (process.platform !== 'linux' && 'the border is Linux only') }, async () => {
+  const app = await launch({ files: { 'Note.md': 'a note\n' }, note: 'Note.md', env: { CAIRN_HEADLESS: '' } })
+  const size = () => app.evaluate('({ w: innerWidth, h: innerHeight, outerW: outerWidth, outerH: outerHeight })')
+  try {
+    const was = await size()
+    await app.evaluate(`document.querySelector('.win-maximize').click()`)
+    let now = was
+    for (let i = 0; i < 50 && now.w === was.w; i++) { await sleep(100); now = await size() }
+    assert.notEqual(now.w, was.w, 'the window is still maximized, and so shows no edge')
+    assert.deepEqual({ w: now.outerW, h: now.outerH }, { w: now.w, h: now.h },
+      'Electron added a band around the window: it takes the clicks beside it, and the edge is not held from inside any more')
+  } finally { await app.close() }
+})
+
 test('§0.5 E7: nc://window-state reaches the renderer, deduped', { skip: SKIP }, async () => {
   const { probe } = await probeOnce()
   assert.ok(Array.isArray(probe.states), 'no states array')
