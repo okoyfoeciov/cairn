@@ -9,7 +9,7 @@
  *
  *   1. `--ozone-platform=wayland` when a Wayland socket is advertised and no
  *      X display exists. With no X server an X11 backend dies before any
- *      window ("Missing X server or $DISPLAY"); this Electron (39.8.3) picks
+ *      window ("Missing X server or $DISPLAY"); this Electron (39.8.3 and 45.8.2) picks
  *      Wayland there by itself (measured), so the flag pins that choice. An
  *      appendSwitch in app-main was measured too late while the command-line
  *      flag works.

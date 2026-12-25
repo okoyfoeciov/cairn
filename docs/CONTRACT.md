@@ -41,7 +41,7 @@ Sections are numbered in the order below: §0's passes are §0.1–§0.64, then 
 | B19 | Expansion is frontend-owned, keyed on the vault-relative path | §3.4 |
 | B20 | spec-05's engine and search policy are normative | §4.1, §4.4 |
 | B21 | The same rule as B7 | §6.2 |
-| M22 | The frontend build: esbuild, `iife`, `chrome142`, CSS inlined — `electron-shell/build-app.mjs` | §6.3 |
+| M22 | The frontend build: esbuild, `iife`, `chrome156`, CSS inlined — `electron-shell/build-app.mjs` | §6.3 |
 | M23 | A **source** rule: no `src/` import of `@codemirror/language` / `@lezer/*` (they are in the bundle transitively) | §6.3 |
 | M24 | The core has no manifest of its own: it imports Node's own modules and nothing else | §6.2 |
 | M25 | One `state.json` per install, per-vault keyed | §7.6 |
@@ -553,7 +553,7 @@ script on made-up computers). **macOS packaging is verified** (packaged, signed 
 releases ship the signed `.dmg` through the 1.0.0 release; day-to-day dev still runs from
 the checkout with `npm run electron:app`.
 
-#### §0.20.6 — DELETED (Tauri was deleted — E35; the stack is Electron 39.8.3 / Chrome 142 and the TypeScript core in `core-ts/`).
+#### §0.20.6 — DELETED (Tauri was deleted — E35; the stack is Electron 45.8.2 / Chrome 156 and the TypeScript core in `core-ts/`).
 
 #### §0.20.6.1 — DELETED (the two defects the Tauri deletion found — E36; the persisted sidebar width now reaches the page via `additionalArguments`, §0.7, and `__PIXELTEST__` is not platform-gated).
 
@@ -4954,11 +4954,11 @@ One builder: **`electron-shell/build-app.mjs`**, owner 07.
 |---|---|
 | bundler | **esbuild 0.28.2** directly. No Vite, no Rollup, no PostCSS, no framework. |
 | output format | **`iife`**, one `app.js` + a plain `<script>` |
-| target | **`chrome142`** — the pinned Electron's Chrome, which is also the build being cloned |
+| target | **`chrome156`** — the pinned Electron's Chrome |
 | CSS | esbuild the CSS in **`CSS_ORDER`**, eleven sheets (`tokens.css, base.css, chrome.css, tree.css, editor.css, search.css, find.css, memoir.css, reader.css, explain.css, preview.css`), then `electron-shell/app-chrome.css` (the Electron-only drag region, §5.7) LAST, in one pass, and **string-substitute it into the page as a `<style>` block**. `.ttf` is a **`dataurl`** loader (`data:font/ttf`), so `explain.css`'s two Lora faces (§0.56 E109) are inlined too, their bytes unchanged, and the page stays one self-contained file (E34) |
 | importable | `build-app.mjs` exports `CSS_ORDER` and `bundleCss()` (the real stylesheet pass, returning the CSS without writing anything) and builds only when it is run as a script, so a unit test can check the real pass without rewriting `electron-shell/app/` |
 | size gates | **BOTH RETIRED** — CSS by §0.19 E26, JS by §0.47 E95. `build-app.mjs` still PRINTS `js=` and `css=`; neither fails the build |
-| pins | `electron` 39.8.3, `esbuild` 0.28.2, `typescript` 5.9.3; `@codemirror/state` 6.7.2, `@codemirror/view` 6.43.10, `@codemirror/commands` 6.11.0 |
+| pins | `electron` 45.8.2, `esbuild` 0.28.2, `typescript` 5.9.3; `@codemirror/state` 6.7.2, `@codemirror/view` 6.43.10, `@codemirror/commands` 6.11.0 |
 
 **M23 is a SOURCE RULE, restated:** no file in `src/` may import from `@codemirror/language`,
 `@lezer/common` or `@lezer/highlight`, and none does. They are in the bundle transitively through
@@ -5110,7 +5110,7 @@ each query. The other gates are one run each. Wall-clock timings move **up to ±
 | G8 | The vault holds only what the user put there: a whole session — create, write, rename, delete, a `state.json` flush, an external edit under a live watcher — leaves exactly the user's notes and folders; command 9 writes notes only; the preview writes nothing | 0 stray files and 0 temps, `state.json` outside the vault (§7.3 case 1; `dataloss.test.ts` "a whole session leaves exactly the user's notes"); command 9 refuses a non-note on both branches (`core.test.ts` "a file that is no note is neither read nor written as one", `native.test.mjs` command 30); the preview writes nothing (`electron-shell/preview.test.mjs` "the preview wrote nothing into the vault") |
 | G9 | `./tools/run-g9-electron.sh` → `report.ok` | **0 failures, 0 skips**, both folded into `ok` (§5.11); evaluated only on a plain `--pixeltest` run at 1920 × 964, and quote it with its dpr |
 | G-RT | The §2.4 round-trip invariant, all 7 cases | byte-identical |
-| G-PIN | `npm run verify:electron-pin`: the declared version, the lockfile's, its hash and the installed binary | `electron` 39.8.3 with `Chrome/142.0.7444.265`, Obsidian's own build |
+| G-PIN | `npm run verify:electron-pin`: the declared version, the lockfile's, its hash and the installed binary | `electron` 45.8.2 with `Chrome/156.0.8078.159`, of the same major line as Obsidian's newest installer (45.3.4) |
 
 **`npm run typecheck` is clean**, for the page and for the core, **and the core's tests pass both in
 node and in Electron's node** (`ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron --test

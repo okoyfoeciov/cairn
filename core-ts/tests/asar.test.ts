@@ -14,8 +14,10 @@ import { test } from 'node:test'
 
 const CLIENT = new URL('../src/client.ts', import.meta.url).href
 
-/** `undefined` where Electron is not installed. */
+/** `undefined` where Electron is not installed.  The package says so by a missing
+ *  file, and answers a `require` with a download of the whole program. */
 function electron(): string | undefined {
+  if (!existsSync(new URL('../../node_modules/electron/path.txt', import.meta.url))) return undefined
   try {
     const path = createRequire(import.meta.url)('electron') as unknown
     return typeof path === 'string' && existsSync(path) ? path : undefined

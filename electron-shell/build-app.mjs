@@ -70,7 +70,7 @@ export async function bundleCss() {
     bundle: true,
     write: false,
     minify: true,
-    target: 'chrome142',
+    target: 'chrome156',
     loader: { '.ttf': 'dataurl' },
   })
   return cssResult.outputFiles[0].text
@@ -94,13 +94,13 @@ async function main() {
        asserts a CLASSIC `<script>` tag at build time.
        `minify: true` -- the `js=` figure is a minified byte count; without it the
        same bundle measures ~2x and the number stops meaning anything.
-     `target` is `chrome142`: the pinned engine, Obsidian's own. */
+     `target` is `chrome156`: the pinned engine. */
   const result = await esbuild.build({
     entryPoints: [join(ROOT, 'src', 'main.ts')],
     outfile: join(OUT, 'app.js'),
     bundle: true,
     format: 'iife',
-    target: 'chrome142',
+    target: 'chrome156',
     platform: 'browser',
     minify: true,
     legalComments: 'none',

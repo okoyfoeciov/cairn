@@ -6,7 +6,7 @@ const consoleLines = []
 
 export function beforeLoad({ win }) {
   win.webContents.on('console-message', (...a) => {
-    // Electron 39 passes (event, level, message, ...) or an event object;
+    // Electron passes (event, level, message, ...) or an event object;
     // normalise so a harness run records whichever shape arrives.
     const msg = typeof a[2] === 'string' ? a[2] : (a[0] && a[0].message) || String(a[2])
     consoleLines.push(msg)

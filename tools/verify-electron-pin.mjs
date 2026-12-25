@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 /**
- * tools/verify-electron-pin.mjs -- gate G-PIN: this Electron renders with the
- * Chromium build that Obsidian ships.
+ * tools/verify-electron-pin.mjs -- gate G-PIN: this Electron is the one that Cairn
+ * was measured with, and renders with the Chromium build named below.
+ *
+ * It is of the same major line as Obsidian's newest installer (45.3.4), and not the
+ * same build: the line's later releases hold security repairs.
  *
  * Checked at four points that can each drift alone: the declared version, the
  * lockfile's version, the lockfile's hash, and the bytes of the INSTALLED binary.
@@ -15,10 +18,10 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
-const PINNED_VERSION = '39.8.3'
+const PINNED_VERSION = '45.8.2'
 const PINNED_INTEGRITY =
-  'sha512-ZhetvWz2qbI2WbBHdK/utR8I5bi1pYWJdit9tP0sGzs42CpsAFyu/FirXE88NWSh+3U8X6Wuf9jjDEYvAyrxNw=='
-const PINNED_CHROME = '142.0.7444.265'
+  'sha512-m8Nk0X0bvjDBzMiFaOAW55ZuL/Bd8E76RpWfKCLDnQSNck+pVjAVybLfSAd5ju6boPpZsetOKpTs/7/RND9mTQ=='
+const PINNED_CHROME = '156.0.8078.159'
 
 function fail(reason) {
   process.stdout.write(`G-PIN result=FAIL reason=${reason}\n`)
@@ -75,7 +78,7 @@ if (lockEntry.integrity !== PINNED_INTEGRITY) {
 // 3. The installed binary -- the number that actually renders.
 const binPath = electronBinaryPath()
 if (!binPath) fail(`unsupported-platform platform=${process.platform}`)
-if (!existsSync(binPath)) fail(`electron-not-installed path=${binPath}`)
+if (!existsSync(binPath)) fail(`electron-not-installed path=${binPath} run="node node_modules/electron/install.js"`)
 
 const chrome = findAsciiPattern(binPath, /Chrome\/[0-9.]+/)
 if (!chrome) fail('chrome-string-not-found')

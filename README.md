@@ -5,7 +5,7 @@ including a credentials note and a journal. Three layers:
 
 | Layer | Where |
 |---|---|
-| Electron 39.8.3 shell, pinned to Obsidian's own Chromium (`Chrome/142.0.7444.265`) | `electron-shell/` |
+| Electron 45.8.2 shell (`Chrome/156.0.8078.159`), the major line of Obsidian's newest installer | `electron-shell/` |
 | Vault core, TypeScript on worker threads with Node only — vault scan, watcher, file ops, search, `state.json` | `core-ts/` → `electron-shell/core/` |
 | TypeScript + CodeMirror 6 frontend — no framework, esbuild only | `src/` |
 
@@ -95,7 +95,7 @@ One owner per file; `src/styles/tokens.css` is the only file that declares custo
 Node 24 is what the machines run. No global installs, no bundler config.
 
 ```bash
-npm ci                                  # one time
+npm ci                                  # one time; it also downloads Electron and checks its hash
 npm run electron:app                    # build core + bundle, then launch
 ```
 

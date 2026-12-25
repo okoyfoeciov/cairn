@@ -847,7 +847,7 @@ test('threads start without their files once the app is open', LIMIT, async (t) 
     bundle: true,
     format: 'esm',
     platform: 'node',
-    target: 'node22',
+    target: 'node24',
     logLevel: 'error',
   })
   const bundle = (await import(pathToFileURL(join(outdir, 'client.mjs')).href)) as Client

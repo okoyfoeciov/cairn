@@ -481,7 +481,7 @@ const ESCAPABLE_RE = /[\\`*{}[\]()#+\-.!_>~|"$%&',/:;<=?@^]/
 /**
  * CM5 spells its `punctuation` class out as a 2 kB literal of every Unicode
  * punctuation code point.  `\p{P}` is the same set by name and costs 8 bytes;
- * `\p{S}` is CommonMark 0.30's widening of it.  `chrome142` is the build target
+ * `\p{S}` is CommonMark 0.30's widening of it.  `chrome156` is the build target
  * (build-app.mjs), so the `u` flag's property escapes are unconditionally there.
  */
 const PUNCT_RE = /[\p{P}\p{S}]/u

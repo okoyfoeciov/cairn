@@ -1065,7 +1065,7 @@ test('the threads run from a bundle too', async () => {
     bundle: true,
     format: 'esm',
     platform: 'node',
-    target: 'node22',
+    target: 'node24',
     logLevel: 'error',
   })
   const e = new Search({ source: threadSource('search-worker', pathToFileURL(outdir).href + '/') })

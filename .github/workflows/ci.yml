@@ -32,7 +32,7 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Install dependencies
+      - name: Install dependencies, and Electron checked by its hash
         run: npm ci
 
       - name: Electron pin (G-PIN)

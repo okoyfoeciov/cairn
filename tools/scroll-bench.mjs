@@ -129,10 +129,13 @@ const REPO = path.resolve(HERE, '..')
  * to connect with sixty seconds of silence.  CLAUDE.md §5's rule to kill
  * what you started, on the error path too, is about exactly this.
  *
- * `require('electron')` from plain node resolves to the executable path.
+ * `require('electron')` from plain node resolves to the executable path; where the
+ * program is not installed it downloads it, so then it is not asked.
  */
 const ELECTRON = (() => {
-  try { return createRequire(import.meta.url)('electron') } catch { return path.join(REPO, 'node_modules', '.bin', 'electron') }
+  const fallback = path.join(REPO, 'node_modules', '.bin', 'electron')
+  if (!fs.existsSync(path.join(REPO, 'node_modules', 'electron', 'path.txt'))) return fallback
+  try { return createRequire(import.meta.url)('electron') } catch { return fallback }
 })()
 
 /* ═══════════════════════════════════════════════════════════════════════════

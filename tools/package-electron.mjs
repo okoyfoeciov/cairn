@@ -100,7 +100,7 @@ function stageApp(appDir) {
         description: conf.description,
         // Electron sets CHROME_DESKTOP (which Chromium uses for the Wayland app_id) from this; it names the installed cairn.desktop.
         desktopName: 'cairn.desktop',
-        // ESM, because app-main.mjs is. Electron 39 loads an ESM entry point.
+        // ESM, because app-main.mjs is. Electron loads an ESM entry point.
         type: 'module',
         main: 'electron-shell/app-main.mjs',
       },
@@ -155,7 +155,7 @@ function buildDeb(stage) {
       'Icon=cairn',
       'Terminal=false',
       `Categories=${conf.category ?? 'Utility'};`,
-      'StartupWMClass=Cairn',
+      'StartupWMClass=cairn',
       '',
     ].join('\n')
   )

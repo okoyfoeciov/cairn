@@ -8,6 +8,7 @@
   "category": "Office",
   "type": "module",
   "scripts": {
+    "postinstall": "node node_modules/electron/install.js",
     "build": "node electron-shell/build-core.mjs && node electron-shell/build-app.mjs",
     "typecheck": "tsc --noEmit && tsc -p core-ts/tsconfig.json",
     "pretest": "node --test core-ts/tests/frame-fixtures.test.ts && node tools/scroll-bench.mjs --self-test",
@@ -38,7 +39,7 @@
     "@codemirror/view": "6.43.10"
   },
   "devDependencies": {
-    "electron": "39.8.3",
+    "electron": "45.8.2",
     "esbuild": "0.28.2",
     "typescript": "5.9.3"
   }

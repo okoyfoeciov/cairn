@@ -31,7 +31,7 @@ export function loadCore() {
  *
  * Handing over `buf.buffer` copies nothing, but it is the right thing only while
  * the Buffer is all of its memory.  A slice of Node's shared pool would give the
- * page 8 KiB of somebody else's bytes, so that is refused.
+ * page 64 KiB of somebody else's bytes, so that is refused.
  */
 function asArrayBuffer(buf, what) {
   if (buf.byteOffset !== 0 || buf.byteLength !== buf.buffer.byteLength) {

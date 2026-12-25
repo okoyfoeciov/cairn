@@ -26,8 +26,8 @@ try {
     bundle: true,
     format: 'esm',
     platform: 'node',
-    /* Electron 39's own Node. */
-    target: 'node22',
+    /* Electron 45's own Node. */
+    target: 'node24',
     logLevel: 'warning',
   })
   const files = readdirSync(NEW)
