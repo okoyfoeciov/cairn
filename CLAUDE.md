@@ -6,9 +6,9 @@ releases for the author's own machines only — never in a store,
 no notarization — ad-hoc `codesign -s -` is the permanent signature and `tools/cairn.entitlements`
 is load-bearing on macOS.
 
-**Stack:** Electron 39.8.3 pinned to Obsidian's own Chromium (`Chrome/142.0.7444.265`), and TypeScript
-everywhere: the vault core on Node's own modules, the page on CodeMirror 6, both bundled with esbuild.
-No framework, no bundler config, no electron-builder, no Rust, no Tauri.
+**Stack:** Electron 45.8.2 (`Chrome/156.0.8078.159`), the same main version as Obsidian's newest
+installer, and TypeScript everywhere: the vault core on Node's own modules, the page on CodeMirror 6,
+both bundled with esbuild. No framework, no bundler config, no electron-builder, no Rust, no Tauri.
 
 **Gates that do not exist, so nobody rebuilds them:** the memory position (G5a and its build-size
 children, retired by user ruling), the WebKit compositing census (G5d/G5e, engine deleted), the
@@ -187,8 +187,8 @@ Every Electron test suite: give it its own `CAIRN_STATE_DIR` and temp vault, as 
 scan of the 10 MB corpus ≤ 65 ms (only when `CAIRN_VAULT_10MB` names the vault that
 `tools/gen-vault.sh` makes); **G8** the vault is written to only for notes; **G9**
 `run-g9-electron.sh` → `report.ok` (0 failures and 0 skips; quote it with its dpr); **G-RT** the §2.4
-round-trip, byte-identical; **G-PIN** the Electron build matches Obsidian's. Everything else is
-retired or deleted — see the header.
+round-trip, byte-identical; **G-PIN** the declared, locked and installed Electron are all the
+45.8.2 build. Everything else is retired or deleted — see the header.
 
 ---
 
