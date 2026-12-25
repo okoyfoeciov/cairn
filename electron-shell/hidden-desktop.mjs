@@ -102,7 +102,8 @@ export async function hiddenDesktop() {
       up = await shell('Main.layoutManager._startingUp').then((answer) => /\(true, 'false'\)/.test(answer), () => false)
     }
     if (!up) throw new Error('the hidden desktop did not come up\n' + said.slice(-2000))
-    await shell('Main.overview.hide(); 1')
+    // Its own messages would lie over the window.
+    await shell('Main.overview.hide(); Main.messageTray.bannerBlocked = true; for (const s of Main.messageTray.getSources()) s.destroy(); 1')
     await sleep(400)
     return { env, setScale, picture, close }
   } catch (e) {

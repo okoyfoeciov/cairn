@@ -200,6 +200,9 @@ const vaultGate = createVaultGate({
     (the secrets form).  tools/pixel-gate.mjs says when a name stops working. */
 const NEW_LOOKS_OFF = 'TextAreaResizerFixedSize'
 
+/** What the window shows wherever the page has painted nothing. */
+const WINDOW_COLOUR = '#182028'
+
 const systemClipboard = createClipboard({ clipboard, ClipboardItem, nativeImage })
 
 /** The folder of the open vault, where the picker for another one starts. */
@@ -502,7 +505,7 @@ app.whenReady().then(async () => {
     height,
     show: false,
     title: 'Cairn',
-    backgroundColor: '#182028',
+    backgroundColor: WINDOW_COLOUR,
     /* Obsidian's own three values, read from its main.js (1.13.7; §0.17 E21).
        On macOS the lights, the shadow and the resize edges stay and the caption
        goes, and Cairn's `.titlebar` leaves room for the lights in the top strip
@@ -511,7 +514,8 @@ app.whenReady().then(async () => {
     /* Linux only.  There Electron gives a window without a frame a shadow, round corners
        and a band of 10 px around it, which takes the clicks meant for what lies beside
        the window.  Only `transparent` takes the band away (measured), and the edge is
-       held from inside again.  Nothing shines through: the background above is opaque. */
+       held from inside again.  The background above is then the page's alone: the window
+       itself has none, and gets one below. */
     ...(process.platform === 'linux' ? { transparent: true, hasShadow: false, roundedCorners: false } : {}),
     titleBarStyle: 'hidden',
     trafficLightPosition: { x: 19, y: 12 },
@@ -532,6 +536,10 @@ app.whenReady().then(async () => {
       }),
     },
   })
+
+  // A page that crashed paints no background, and the desktop would be seen through the
+  // window until the next page is there.
+  if (process.platform === 'linux') win.contentView.setBackgroundColor(WINDOW_COLOUR)
 
   /* Nothing navigates this window and nothing opens another one.  The page is the
      whole app: a page loaded HERE would run the preload and get `window.cairn`.  A
