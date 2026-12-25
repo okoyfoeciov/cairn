@@ -30,6 +30,8 @@
  * viewport-sized layer, so it cannot become the document's third scrollable box.
  */
 
+import { plainField } from './plain-field'
+
 /* ── the character rules (the core's RESERVED + the C0 range) ──────────────── */
 
 /** The nine characters no vault name may contain. */
@@ -326,10 +328,7 @@ export function attachNameEditor(
   input.value = opts.initial
   // A field drops line ends: what it shows, not `initial`, is what nobody changed.
   const shown = input.value
-  input.setAttribute('spellcheck', 'false')
-  input.setAttribute('autocomplete', 'off')
-  input.setAttribute('autocapitalize', 'off')
-  input.setAttribute('autocorrect', 'off')
+  plainField(input)
   input.classList.add('inline-edit-input')
 
   function setMessage(text: string | null): void {

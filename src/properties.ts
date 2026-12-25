@@ -81,6 +81,7 @@ import type { DecorationSet } from '@codemirror/view'
 import { frontmatterEnd } from './livepreview'
 import { paintIcons } from './icons'
 import type { IconName } from './icons'
+import { plainField } from './plain-field'
 
 /* ===========================================================================
  * 1.  The YAML subset.
@@ -842,8 +843,7 @@ class PropertiesWidget extends WidgetType {
     el.type = 'text'
     el.className = 'metadata-property-key-input'
     el.value = entry.key
-    el.spellcheck = false
-    el.setAttribute('autocapitalize', 'none')
+    plainField(el)
 
     /* Obsidian greys the TYPE ICON while the key has no name — `attr:
      * {"aria-disabled": !this.entry.key}` on the icon span at creation, updated
@@ -990,7 +990,7 @@ class PropertiesWidget extends WidgetType {
     const el = document.createElement('div')
     el.className = 'metadata-input-longtext'
     el.contentEditable = 'plaintext-only'
-    el.spellcheck = false
+    plainField(el)
     el.textContent = value === null ? '' : String(value)
     const initial = el.textContent
     let settled = false

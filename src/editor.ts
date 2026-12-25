@@ -78,6 +78,7 @@ import { clipMenu, imageMenu, openMenu } from './menu'
  * transport field would make it optional at exactly the call site where it is
  * the whole point. */
 import { openModal } from './modal'
+import { plainField } from './plain-field'
 import { createDraftSender } from './draft'
 import { probeClipboard, writeClipboard } from './clip'
 import type { DraftBody } from './draft'
@@ -2256,6 +2257,7 @@ function beginTitleRename(el: HTMLElement, base: string, caret?: number): void {
   const input = document.createElement('input')
   input.className = 'nc-title-edit'
   input.type = 'text'
+  plainField(input)
   input.value = base
   // A field drops line ends: what it shows, not `base`, is what nobody changed.
   const shown = input.value

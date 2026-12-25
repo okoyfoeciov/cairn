@@ -126,11 +126,14 @@ function markup(node, depth = 0) {
   ]
 }
 
+/** Of every field: a secret and its name stay as they were typed (plain-field.ts). */
+const PLAIN = ' spellcheck=false [autocomplete="off"] [autocorrect="off"] [autocapitalize="off"]'
+
 const fields = (prefix, { form = '', comment = '', hint, field, save }) => [
   `div.${prefix}-form${form} [hidden=""]`,
   `  div.${prefix}-formrow`,
-  `    input.${prefix}-input type="text" placeholder="Label (e.g. ${hint})"`,
-  `    input.${prefix}-input${comment} type="text" placeholder="Comment (optional, e.g. for work)" autocomplete="off" spellcheck=false`,
+  `    input.${prefix}-input type="text" placeholder="Label (e.g. ${hint})"${PLAIN}`,
+  `    input.${prefix}-input${comment} type="text" placeholder="Comment (optional, e.g. for work)"${PLAIN}`,
   '    ' + field,
   `    button.${prefix}-save type="button"`,
   `      "${save}"`,
@@ -139,9 +142,9 @@ const fields = (prefix, { form = '', comment = '', hint, field, save }) => [
   `  span.${prefix}-msg`,
 ]
 const seedField = (prefix) =>
-  `input.${prefix}-input.${prefix}-seed type="text" placeholder="Base32 secret, or otpauth://totp/… URI" autocomplete="off" spellcheck=false`
+  `input.${prefix}-input.${prefix}-seed type="text" placeholder="Base32 secret, or otpauth://totp/… URI"${PLAIN}`
 const textArea = (placeholder) =>
-  `textarea.nc-secrets-input.nc-secrets-area${placeholder} rows=3 autocomplete="off" spellcheck=false`
+  `textarea.nc-secrets-input.nc-secrets-area${placeholder} rows=3${PLAIN}`
 
 const MARKUP = {
   'widget Add': fields('nc-totp', { comment: '.nc-totp-comment-input', hint: 'GitHub', field: seedField('nc-totp'), save: 'Add' }),

@@ -7,6 +7,8 @@
  * for refusing what was typed and its own write into the document (`submit`).
  */
 
+import { plainField } from './plain-field'
+
 /** Written out in full by each caller, so a class name in the CSS or in a probe
  *  can be searched for. */
 export interface FormClasses {
@@ -80,8 +82,6 @@ export function credentialForm(o: {
   comment.className = o.classes.comment
   comment.type = 'text'
   comment.placeholder = 'Comment (optional, e.g. for work)'
-  comment.autocomplete = 'off'
-  comment.spellcheck = false
 
   let secret: HTMLInputElement | HTMLTextAreaElement
   if (o.field === 'seed') {
@@ -94,9 +94,8 @@ export function credentialForm(o: {
     if (o.addBtn) secret.placeholder = 'Secret text — one line or many'
   }
   secret.className = o.classes.secret
-  // No autofill offer on a secret, and no red squiggle under it.
-  secret.autocomplete = 'off'
-  secret.spellcheck = false
+  // Also: no autofill offer on a secret, and no red squiggle under it.
+  for (const field of [label, comment, secret]) plainField(field)
 
   const save = button(o.classes.save, o.addBtn ? 'Add' : 'Save')
   const cancel = button(o.classes.cancel, 'Cancel')

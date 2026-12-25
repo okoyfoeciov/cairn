@@ -938,13 +938,6 @@ These are their edges, recorded so nobody mistakes them for regressions or for c
     None appears among the 169 clips in ai-service's cache (measured);
   - **macOS is not measured**; the code is platform-neutral. C22 runs only in a private network
     namespace, so it skips there.
-- **E114 stops the spellchecker's dictionary download.** On a fresh profile the download fails at
-  once and is not retried (measured: `dict-fail en-US` 22 ms after `dict-begin`, silent). Every
-  field but one has `spellcheck=false`, its own or the editor's around it. The label in the secrets
-  viewer's forms (`src/credential-form.ts`) keeps Chromium's default (measured), so on a profile with
-  no dictionary it gets no squiggles. A profile that has one keeps it; macOS uses the system
-  spellchecker (not measured). *Closed by:* `spellcheck=false` on that label, if no spellcheck is
-  wanted anywhere; or adding the download to the list, a ruling.
 - **A symlink swapped in after the walk** is X-16's recorded gap: only the parent-folder half
   remains, for commands 8, 14, 15, 25, 28 and 30. Not repeated here.
 - **E113–E116 hold only while K6 keeps Node out of the page** (X-12: `sandbox` +
