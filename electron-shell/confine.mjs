@@ -199,17 +199,10 @@ export const WEBRTC_POLICY = 'disable_non_proxied_udp'
     ai-service at any path the page chose (measured). The browser feature is
     turned off; the Blink switch alone hides the API but still sent (measured). */
 export const EGRESS_FEATURES_OFF = 'FedCm'
-/** Nothing to do with the network: it is here because one switch carries every
-    feature that is turned off, and a second one would replace the first. A note
-    has no layer of its own, so each step of a scroll is drawn anew. When the page
-    is busy, with new lines for example, Chromium may hold that drawing back for
-    four refreshes to save work, and the note stands still for one or two of them.
-    busy-scroll.test.mjs notices when an engine no longer knows the name. */
-export const SMOOTH_FEATURES_OFF = 'DeferImplInvalidation'
 /** --disable-features with ours added, keeping whatever the command line had. */
 export function withFeaturesOff(current) {
   const have = String(current ?? '').split(',').map((f) => f.trim()).filter((f) => f !== '')
-  return [...new Set([...have, EGRESS_FEATURES_OFF, SMOOTH_FEATURES_OFF])].join(',')
+  return [...new Set([...have, EGRESS_FEATURES_OFF])].join(',')
 }
 
 /** onHeadersReceived body for the ai-service origins only. Strips any
