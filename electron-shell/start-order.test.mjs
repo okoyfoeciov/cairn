@@ -234,6 +234,32 @@ test('the window does not wait for a slow note, and the note does not raise it a
   assert.deepEqual(calls.filter(([, at]) => at > 1000), [], 'the user may have turned to another window since')
 })
 
+test('the note is laid out for the window that is seen, not for the small one before it', { skip: SKIP, timeout: 90_000 }, async (t) => {
+  const line = (i) => `${' '.repeat(4 * (i % 3))}- line ${i} ${'some words that go on '.repeat(1 + (i * 7) % 12)}`
+  const app = await launch({
+    files: { 'List.md': Array.from({ length: 3000 }, (_, i) => line(i)).join('\n') + '\n' }, note: 'List.md',
+    env: { CAIRN_HEADLESS: undefined, CAIRN_ELECTRON_GEOM: undefined },
+  })
+  try {
+    await sleep(500)
+    const tall = () => app.evaluate(`V().scrollDOM.scrollHeight`)
+    const [wide, started] = [await app.evaluate('innerWidth'), await tall()]
+    assert.ok(wide > 1000, 'fixture: the window was not maximized')
+    // What it is when the note is opened in this window.
+    await app.evaluate(`(V().setState(V().state), 1)`)
+    await sleep(300)
+    const opened = await tall()
+    t.diagnostic(`the note is ${started} px high after the start, and ${opened} px when it is opened again`)
+    assert.equal(started, opened)
+
+    // Once the user has done something, a form in the note may hold what was typed.
+    await app.evaluate(`(window.__first = V().contentDOM.firstElementChild, 1)`)
+    const same = () => app.evaluate(`(dispatchEvent(new Event('resize')), V().contentDOM.firstElementChild === window.__first)`)
+    await app.click(900, 400)
+    assert.equal(await same(), true, 'the note was drawn anew under the hands of the user')
+  } finally { await app.close() }
+})
+
 /** Starts the app and does `then` when its page has begun to load, before it can
  *  have drawn anything.  Tells how the window was when it was shown for the first
  *  time, when the page had its first frame, and when a message box asked something. */

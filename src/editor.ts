@@ -972,6 +972,8 @@ export function mountEditor(host: HTMLElement): void {
 
   registerTitleRenameHost({ begin: beginTitleRename })
 
+  window.addEventListener('resize', layOutAnew)
+
   // §7.2's unconditional flush points that belong to the window, not the shell.
   window.addEventListener('blur', () => { void backgroundFlush('blur') })
   document.addEventListener('visibilitychange', () => {
@@ -1145,6 +1147,17 @@ export function showAgain(): void {
   const text = cursors.get(cursorKey(open.path))?.text
   if (text?.doc.eq(view.state.doc)) goTo(view, text.place)
   else view.requestMeasure()
+}
+
+/** The window has another size: the note is laid out as if it were opened now.
+ *
+ *  At a start it was laid out in the small window that nobody sees yet, and when
+ *  the pane gets wider CodeMirror keeps the heights it guessed for the lines it has
+ *  not drawn: a long list stays three times too tall.  Only until the user does
+ *  something, because a new layout would empty a form in the note. */
+function layOutAnew(): void {
+  if (!view || !open || secretMode || navigator.userActivation?.hasBeenActive || view.scrollDOM.scrollTop > 0) return
+  view.setState(view.state)
 }
 
 /** §7.3 case 4 / §5.4.2: re-key the caret memo in the same step as the path. */
