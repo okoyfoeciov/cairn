@@ -442,14 +442,6 @@ async function resumeNote(): Promise<void> {
   await resumeAfterVaultRestored()
 }
 
-/** What the window opens with is in the page: main shows it with the next frame. */
-let windowShown = false
-function showWindow(): void {
-  if (windowShown) return
-  windowShown = true
-  requestAnimationFrame(() => { void showMainWindow() })
-}
-
 async function applyVaultInfo(info: VaultInfo): Promise<void> {
   const switched = vaultRoot() !== info.root
   // Asked after every `await`: a slow reply must not put this vault's scroll,
@@ -522,9 +514,10 @@ async function applyVaultInfo(info: VaultInfo): Promise<void> {
   // they are asked for BEHIND the first note.  Nothing waits for them, and they
   // wait for nothing: a note that cannot be read must not cost the marks.
   if (drawn) void markSecrets()
-  if (first !== null) await first
-  showWindow()
-  if (first !== null && replaced()) return
+  if (first !== null) {
+    await first
+    if (replaced()) return
+  }
   if (cameBack) {
     const memoir = noteTab.memoir()
     if (memoir?.unsaved()) void memoir.retry()
@@ -720,19 +713,21 @@ function boot(): void {
   // §7.4 row 3: with no note open the tab is NOT RENDERED.  `mountChrome()`
   // above has already hidden the one `index.html` ships.
 
-  // §6.1, §7.5: the window is created hidden, so no empty rectangle is on screen
-  // while the vault is walked.  `frontend-ready` tells `app-main.mjs` on this page's
-  // first frame that the page is listening; it shows the window a moment later, or
-  // as soon as `showWindow` says that the first note is in it.  The timer is for a
-  // frame that never comes: a locked screen, a covered window.
-  let ready = false
-  const readyOnce = (): void => {
-    if (ready) return
-    ready = true
-    emitFrontendReady()
-  }
-  requestAnimationFrame(readyOnce)
-  setTimeout(readyOnce, 1000)
+  // §6.1, §7.5: the window is created hidden and shown on this page's first frame,
+  // so no empty rectangle is on screen while the vault is walked.  The timer is for
+  // a frame that never comes: a locked screen, a covered window.
+  //
+  // Both calls show the window, and a second show changes nothing.
+  // `frontend-ready` also tells `app-main.mjs` that this page is listening.
+  let shown = false;
+  const showOnce = (): void => {
+    if (shown) return;
+    shown = true;
+    void showMainWindow();
+    emitFrontendReady();
+  };
+  requestAnimationFrame(showOnce);
+  setTimeout(showOnce, 1000);
 
   configurePersist(saveUiState, (err) => reportError(err, 'save-ui-state'))
 
@@ -976,7 +971,6 @@ function boot(): void {
   void currentVault()
     .then((st) => {
       if (st.state === 'none') {
-        showWindow()
         // §0.44 E89: no prompt is drawn here, by ruling; the vault bar's switcher
         // is the picker in this state too.  `null` gives its button the "Open a
         // vault" label, and a screen reader has no other way to tell.

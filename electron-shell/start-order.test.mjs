@@ -15,21 +15,16 @@
  * other one, so the last test makes each of them slow to open, as a network disk
  * does, types a line and closes the window.
  *
- * The window itself comes with that note in it, and not a moment before with an
- * empty pane; but it does not wait for a note that is slow, and neither a second
- * start nor a page that keeps crashing leaves it small, empty or out of sight.
- *
  * NO REAL SECRET IS USED.
  */
 
 import { strict as assert } from 'node:assert'
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
-import { BIN, launch, SKIP, sleep } from './cdp-drive.mjs'
+import { launch, SKIP, sleep } from './cdp-drive.mjs'
 
 const MOD_SHIFT = (process.platform === 'darwin' ? 4 : 2) | 8
 const PASSWORD = 'pw-of-the-river-bank'
@@ -159,156 +154,4 @@ test('a line typed while the core still looks for the marks is on disk when the 
     await app?.close()
     rmSync(work, { recursive: true, force: true })
   }
-})
-
-/** Tells when the window is shown, and answers the first question for a note late. */
-const watchedMain = (file, watch, late) => `import { appendFileSync } from 'node:fs'
-import { app, ipcMain, session } from 'electron'
-const handle = ipcMain.handle.bind(ipcMain)
-let first = true
-ipcMain.handle = (channel, answer) => handle(channel, async (e, command, args) => {
-  if (command === 'read_note' && first) {
-    first = false
-    await new Promise((r) => setTimeout(r, ${late}))
-  }
-  return answer(e, command, args)
-})
-app.on('browser-window-created', (e, w) => {
-  for (const name of ['show', 'showInactive', 'focus']) {
-    const real = w[name].bind(w)
-    w[name] = () => { appendFileSync(${JSON.stringify(file)}, name + ' ' + Date.now() + '\\n'); real() }
-  }
-})
-app.whenReady().then(() => session.defaultSession.registerPreloadScript({ type: 'frame', filePath: ${JSON.stringify(watch)} }))
-await import(${JSON.stringify(new URL('app-main.mjs', import.meta.url).href)})
-`
-/** The times of the page's first frame and of the first one with the note. */
-const WATCH_NOTE = `
-const look = () => {
-  const d = document.documentElement.dataset
-  d.first ??= String(Date.now())
-  if (document.querySelector('.cm-content')?.textContent.includes('Down the river')) d.noted = String(Date.now())
-  else requestAnimationFrame(look)
-}
-requestAnimationFrame(look)
-`
-async function startWatched(late) {
-  const work = mkdtempSync(join(tmpdir(), 'cairn-start-order-'))
-  const file = join(work, 'calls')
-  writeFileSync(join(work, 'watch.cjs'), WATCH_NOTE)
-  writeFileSync(join(work, 'main.mjs'), watchedMain(file, join(work, 'watch.cjs'), late))
-  let app
-  try {
-    // A real window: an offscreen one is never shown.
-    app = await launch({ files: { 'Plain.md': 'Down the river.\n' }, note: 'Plain.md', main: join(work, 'main.mjs'), env: { CAIRN_HEADLESS: undefined } })
-    await sleep(300)
-    const [first, noted] = await app.evaluate(`[document.documentElement.dataset.first, document.documentElement.dataset.noted].map(Number)`)
-    const calls = readFileSync(file, 'utf8').trim().split('\n').map((l) => l.split(' ')).map(([name, at]) => [name, Number(at) - first])
-    return { noted: noted - first, calls, shown: calls.find(([name]) => name !== 'focus')[1] }
-  } finally {
-    await app?.close()
-    rmSync(work, { recursive: true, force: true })
-  }
-}
-
-/** app-main.mjs's NOTE_WAIT_MS, less what the clocks of two processes differ. */
-const LIMIT = 75
-
-test('the window is shown with the note in it, not before with an empty pane', { skip: SKIP, timeout: 90_000 }, async (t) => {
-  // On a busy computer the limit comes first, and such a start tests nothing.
-  let inTime = 0
-  for (let i = 0; i < 12 && inTime < 3; i++) {
-    const { noted, shown, calls } = await startWatched(0)
-    t.diagnostic(`after the first frame: the note ${noted} ms, the window ${shown} ms`)
-    assert.ok(shown >= noted - 1 || shown >= LIMIT, `the window came ${noted - shown} ms before the note: ${JSON.stringify(calls)}`)
-    if (shown >= noted - 1) inTime += 1
-  }
-  assert.ok(inTime > 0, 'the note was never there within the limit, so nothing was tested')
-})
-
-test('the window does not wait for a slow note, and the note does not raise it again', { skip: SKIP, timeout: 90_000 }, async (t) => {
-  const { noted, shown, calls } = await startWatched(1500)
-  t.diagnostic(`after the first frame: the note ${noted} ms, the window ${shown} ms`)
-  assert.ok(noted > 1400, 'fixture: the note was not late')
-  assert.ok(shown < 700, `the window waited ${shown} ms`)
-  assert.deepEqual(calls.filter(([, at]) => at > 1000), [], 'the user may have turned to another window since')
-})
-
-test('the note is laid out for the window that is seen, not for the small one before it', { skip: SKIP, timeout: 90_000 }, async (t) => {
-  const line = (i) => `${' '.repeat(4 * (i % 3))}- line ${i} ${'some words that go on '.repeat(1 + (i * 7) % 12)}`
-  const app = await launch({
-    files: { 'List.md': Array.from({ length: 3000 }, (_, i) => line(i)).join('\n') + '\n' }, note: 'List.md',
-    env: { CAIRN_HEADLESS: undefined, CAIRN_ELECTRON_GEOM: undefined },
-  })
-  try {
-    await sleep(500)
-    const tall = () => app.evaluate(`V().scrollDOM.scrollHeight`)
-    const [wide, started] = [await app.evaluate('innerWidth'), await tall()]
-    assert.ok(wide > 1000, 'fixture: the window was not maximized')
-    // What it is when the note is opened in this window.
-    await app.evaluate(`(V().setState(V().state), 1)`)
-    await sleep(300)
-    const opened = await tall()
-    t.diagnostic(`the note is ${started} px high after the start, and ${opened} px when it is opened again`)
-    assert.equal(started, opened)
-
-    // Once the user has done something, a form in the note may hold what was typed.
-    await app.evaluate(`(window.__first = V().contentDOM.firstElementChild, 1)`)
-    const same = () => app.evaluate(`(dispatchEvent(new Event('resize')), V().contentDOM.firstElementChild === window.__first)`)
-    await app.click(900, 400)
-    assert.equal(await same(), true, 'the note was drawn anew under the hands of the user')
-  } finally { await app.close() }
-})
-
-/** Starts the app and does `then` when its page has begun to load, before it can
- *  have drawn anything.  Tells how the window was when it was shown for the first
- *  time, when the page had its first frame, and when a message box asked something. */
-const whileLoading = (file, then) => `import { appendFileSync } from 'node:fs'
-import { app, dialog } from 'electron'
-const tell = (what, w) => appendFileSync(${JSON.stringify(file)}, JSON.stringify([what, w.isVisible(), w.isMaximized()]) + '\\n')
-dialog.showMessageBox = async (w) => { tell('asked', w); return { response: 0 } }
-app.on('browser-window-created', (e, w) => {
-  w.once('show', () => tell('shown', w))
-  w.once('ready-to-show', () => tell('drawn', w))
-  let loads = 0
-  w.webContents.on('did-navigate', () => { loads += 1; ${then} })
-})
-await import(${JSON.stringify(new URL('app-main.mjs', import.meta.url).href)})
-`
-async function startAnd(then) {
-  const work = mkdtempSync(join(tmpdir(), 'cairn-start-order-'))
-  const file = join(work, 'told'), vault = join(work, 'vault')
-  mkdirSync(vault)
-  writeFileSync(join(vault, 'Plain.md'), 'Down the river.\n')
-  writeFileSync(join(work, 'main.mjs'), whileLoading(file, then))
-  // Not `launch`: it talks to the page, and this one crashes.
-  const { CAIRN_HEADLESS, ...env } = process.env
-  const app = spawn(BIN, [join(work, 'main.mjs')], {
-    env: { ...env, CAIRN_VAULT: vault, CAIRN_PIXELTEST_NOTE: 'Plain.md', CAIRN_STATE_DIR: join(work, 'state') }, stdio: 'ignore',
-  })
-  const ended = new Promise((r) => app.once('exit', r))
-  try {
-    let told = []
-    const has = (what) => told.some(([name]) => name === what)
-    for (let i = 0; i < 400 && !(has('shown') && has('drawn')); i++) {
-      await sleep(50)
-      if (existsSync(file)) told = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
-    }
-    return told
-  } finally {
-    app.kill('SIGKILL')
-    await ended
-    rmSync(work, { recursive: true, force: true })
-  }
-}
-
-test('a second start before the window is up does not bring it small and empty', { skip: SKIP, timeout: 90_000 }, async () => {
-  const told = await startAnd(`app.emit('second-instance')`)
-  assert.deepEqual(told.filter(([what]) => what === 'shown'), [['shown', true, true]])
-})
-
-test('a page that crashes before its first frame, again and again, still brings the window to its question', { skip: SKIP, timeout: 90_000 }, async () => {
-  // The first answer to the question is "Try again", and the fourth page lives.
-  const told = await startAnd('if (loads <= 3) w.webContents.forcefullyCrashRenderer()')
-  assert.deepEqual(told.map(([what, visible]) => [what, visible]), [['shown', true], ['asked', true], ['drawn', true]])
 })

@@ -1660,35 +1660,6 @@ test('a vault that was announced while the page asked for it is applied once', a
   assert.deepEqual(['treeSnapshot', 'openNote', 'secretNotes'].map(calls.countOf), [1, 1, 1])
 })
 
-test('§7.5: the window is asked for once, when the first note is in the page or there is none to wait for', async (t) => {
-  const inert = globalThis.requestAnimationFrame
-  t.after(() => { globalThis.requestAnimationFrame = inert })
-  const boot = async (extra) => {
-    const page = await bootPreview({ './ipc:currentVault': () => Promise.resolve({ state: 'loading' }), ...extra })
-    globalThis.requestAnimationFrame = (f) => { f(); return 0 }
-    return { ...page, asked: () => page.calls.countOf('showMainWindow') }
-  }
-  let read
-  const page = await boot({ './editor:openNote': () => new Promise((r) => { read = r }) })
-  await page.apply(vaultInfo({ lastNote: 'a.md' }))
-  assert.equal(page.asked(), 0, 'the note is still being read')
-  read({ ok: true, path: 'a.md' })
-  await drain()
-  assert.equal(page.asked(), 1)
-  await page.apply(vaultInfo({ lastNote: 'a.md' }))
-  assert.equal(page.asked(), 1, 'a refresh asks again')
-
-  const empty = await boot()
-  await empty.apply(vaultInfo({ lastNote: null }))
-  assert.equal(empty.asked(), 1, 'no last note')
-
-  let answer
-  const none = await boot({ './ipc:currentVault': () => new Promise((r) => { answer = r }) })
-  answer({ state: 'none' })
-  await drain()
-  assert.equal(none.asked(), 1, 'no vault')
-})
-
 /* ═══ §4.3 — what `releaseVault` lets go of, and when ═════════════════════ */
 
 /** `bootWithNote` with the release handed out, and the three surfaces' own part

@@ -551,8 +551,8 @@ export function emitGeometryReport(report: unknown): void {
   bridge().emit('geometry-report', report)
 }
 
-/** §6.1's show path.  The page announces its first frame, and `showMainWindow` the
- *  first note; the SHELL maps the window, so the page needs no window API. */
+/** §6.1's show path.  The page announces its first frame and the SHELL maps the
+ *  window, so the renderer never needs a window API of its own. */
 export function emitFrontendReady(): void {
   bridge().emit('frontend-ready')
 }
@@ -586,7 +586,7 @@ export function emitWindowControl(action: 'minimize' | 'toggle-maximize' | 'clos
   bridge().emit('window-control', { action })
 }
 
-/** The window may be shown.  No failure without a shell, for the harnesses. */
+/** Kept as a no-op-safe call for the harnesses that boot without a shell. */
 export async function showMainWindow(): Promise<void> {
   try {
     await call<void>('show_main_window')

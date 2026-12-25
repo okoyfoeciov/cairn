@@ -170,8 +170,6 @@ app.on('second-instance', () => {
       }, 8_000)
     }
   }
-  // Still on its way: shown from here it would be small, and empty.
-  if (openWindow) return openSoon()
   if (win.isMinimized()) win.restore()
   if (!HEADLESS) win.show()
   win.focus()
@@ -204,19 +202,6 @@ const NEW_LOOKS_OFF = 'TextAreaResizerFixedSize'
 
 const systemClipboard = createClipboard({ clipboard, ClipboardItem, nativeImage })
 
-/** How long the window stays hidden after the page's first frame for the note that
- *  is reopened: without it the file list would be on screen beside an empty pane.
- *  A dead disk or a large book takes longer, and then the window comes first. */
-const NOTE_WAIT_MS = 80
-/** Shows the window for the first time; null from then on, and before there is one. */
-let openWindow = null
-let openTimer = null
-const openSoon = () => {
-  // Gate G9 measures in the note's first frame, and needs the focus by then (§0.23.3).
-  if (PIXELTEST) openWindow?.()
-  else openTimer ??= setTimeout(() => openWindow?.(), NOTE_WAIT_MS)
-}
-
 /** The folder of the open vault, where the picker for another one starts. */
 let openRoot = null
 
@@ -227,9 +212,9 @@ const COMMANDS = {
 
   import_epub: createImportEpub({ dialog, getWindow: () => win, importEpub: (file, parent) => core.importEpub(file, parent) }),
 
-  /** The first note is in the page.  When the limit has shown the window already,
-   *  this must not raise it over what the user has turned to since. */
-  show_main_window: () => openWindow?.(),
+  show_main_window: () => {
+    if (win && !win.isDestroyed() && !HEADLESS) win.show()
+  },
 
   /** Command 22 (§0.38 E85, §0.62 E115). */
   open_external: createOpenExternal({ shell }),
@@ -321,10 +306,7 @@ ipcMain.on('cairn:emit', (_e, event, payload) => {
     drafts.put(payload)
     return
   }
-  if (event === 'frontend-ready' && win && !win.isDestroyed() && !HEADLESS) {
-    if (openWindow) openSoon()
-    else win.show() // the page is back after a crash
-  }
+  if (event === 'frontend-ready' && win && !win.isDestroyed() && !HEADLESS) win.showInactive()
   // The first publish waits until the page says it is listening: sent any earlier
   // it reaches nobody, and a window that starts maximized shows the wrong glyph.
   if (event === 'frontend-ready') emitWindowState(true)
@@ -551,28 +533,6 @@ app.whenReady().then(async () => {
     },
   })
 
-  /* Maximized on launch, which is Cairn's choice and not Obsidian's default; but
-     like Obsidian, before it is shown, so the small window is never painted.  Not
-     under CAIRN_PIXELTEST: gate G9 asserts the window's own size (§5.11). */
-  const startMaximized = !PIXELTEST && !HEADLESS
-  if (!HEADLESS) {
-    const show = () => {
-      if (startMaximized) win.maximize()
-      // All three, on GNOME: with the first alone, or the first two, the WM leaves
-      // the page without focus (measured).  Live preview then reveals no marker, and
-      // gate G9 fails on a state no user can be in (CONTRACT §0.23.3).
-      win.show()
-      win.focus()
-      win.webContents.focus()
-    }
-    openWindow = () => {
-      openWindow = null
-      if (!win.isDestroyed()) show()
-    }
-    // Also for a page that ends, or hangs, before it says a word.
-    win.once('ready-to-show', () => (openWindow ? openSoon() : show()))
-  }
-
   /* Nothing navigates this window and nothing opens another one.  The page is the
      whole app: a page loaded HERE would run the preload and get `window.cairn`.  A
      window the page opens gets no preload (measured), but it would be a stray app
@@ -658,8 +618,6 @@ app.whenReady().then(async () => {
     }
     console.error('cairn: the page keeps crashing; not reloading it by itself')
     if (HEADLESS) return
-    // A page that never had a frame has not brought it, and the question belongs to it.
-    openWindow?.()
     void askAfterCrashLoop({
       held: () => drafts.all(),
       ask: (options) => dialog.showMessageBox(win, options),
@@ -696,6 +654,22 @@ app.whenReady().then(async () => {
 
   // §0.5 E7.  `resize` is for a WM that changes the state without the other two.
   for (const ev of ['maximize', 'unmaximize', 'resize']) win.on(ev, () => emitWindowState())
+
+  /* Maximized on launch, which is Cairn's choice and not Obsidian's default; but
+     like Obsidian, before it is shown, so the small window is never painted.  Not
+     under CAIRN_PIXELTEST: gate G9 asserts the window's own size (§5.11). */
+  const startMaximized = !PIXELTEST && !HEADLESS
+  if (!HEADLESS) {
+    win.once('ready-to-show', () => {
+      if (startMaximized) win.maximize()
+      // All three, on GNOME: with the first alone, or the first two, the WM leaves
+      // the page without focus (measured).  Live preview then reveals no marker, and
+      // gate G9 fails on a state no user can be in (CONTRACT §0.23.3).
+      win.show()
+      win.focus()
+      win.webContents.focus()
+    })
+  }
 
   const probed = { win, headless: HEADLESS, size, startMaximized }
   harness?.beforeLoad(probed)
