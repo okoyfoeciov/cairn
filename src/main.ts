@@ -60,6 +60,7 @@ import {
   onFindDocChanged,
   onFlushAndClose as editorFlushAndClose,
   reloadFromDisk,
+  remeasure,
   restoreDraft,
   resumeAfterVaultRestored,
   selectRange,
@@ -936,6 +937,7 @@ function boot(): void {
       hideFind()
       markVaultLost()
     },
+    fontsRenewed: remeasure,
     onError: reportError,
   })
 

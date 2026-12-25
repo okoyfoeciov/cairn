@@ -39,6 +39,7 @@ export function mountChrome(root: ParentNode = document): void {
   applySidebarW(root)
   applyGuideWidth(root)
   applyRowH(root)
+  fontScale = screenScale()   // the layout that the line above forced
   applyNavScrollbarW(root)   // after applyPlatform: it branches on `data-os`
   // …and again whenever the window comes back: macOS switches between classic
   // and overlay bars when a mouse is connected or removed, and the probe is the
@@ -147,8 +148,41 @@ export const SIDEBAR_W_DEFAULT = 412
  */
 export function applyGuideWidth(root: ParentNode = document): void {
   const html = (root as Partial<Document>).documentElement ?? document.documentElement
-  const dpr = typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1
+  const dpr = screenScale()
   html.style.setProperty('--hairline', Math.floor(dpr) / dpr + 'px')
+}
+
+function screenScale(): number {
+  return typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1
+}
+
+/** The scale that the fonts on screen were made for. */
+let fontScale = 0
+let unusedFace: FontFace | null = null
+
+/**
+ * Makes the engine forget its fonts when the screen's scale is another one than
+ * the last time.  FALSE when there was nothing to do.
+ *
+ * Chromium's fonts learn the scale in a layout, and the style step before it may
+ * ask for a font already: `min-width: 6ch` on a table's cells does.  That font is
+ * then made for the old scale and kept, and every line that holds code is one
+ * screen pixel too tall for as long as the page lives.  It happens at a start
+ * too: on Wayland the page is there before the window has its scale.
+ *
+ * So the layout comes first, and then a face that nothing uses: adding one is
+ * what makes the engine look for every font again.  Both happen inside the
+ * `resize` of the frame that has the new scale, so no other frame is seen.
+ */
+export function renewFonts(): boolean {
+  const scale = screenScale()
+  if (scale === fontScale || !document.fonts) return false
+  fontScale = scale
+  void document.body.offsetHeight
+  unusedFace ??= new FontFace('cairn-none', 'local("cairn-none")')
+  document.fonts.delete(unusedFace)
+  document.fonts.add(unusedFace)
+  return true
 }
 
 /**
@@ -678,6 +712,8 @@ export interface ChromeDeps {
   /** §7.3 case 8, the half that is not chrome's: stop autosave, mark the buffer
    *  read-only, freeze the tree.  Called once, when the event arrives. */
   onVaultLost(path: string): void
+  /** Every line can have another height now; called before the frame is painted. */
+  fontsRenewed(): void
   /** F66 (§7.3 cases 5/7): the note bar's buttons. `keepMine` and
    *  `reloadFromDisk` resolve the conflict; `saveAsPrompt` offers Save as…
    *  for a detached note; `discardNote` empties the pane. */
@@ -855,10 +891,14 @@ export function wireChrome(deps: ChromeDeps, root: ParentNode = document): Chrom
   window.addEventListener('resize', reclampSidebar)
   offs.push(() => window.removeEventListener('resize', reclampSidebar))
   /* §0.48 E96 — a window dragged to a display with a different scale fires
-     `resize`, and the guide stripe has to be re-snapped for the new dpr. */
-  const reGuide = (): void => applyGuideWidth(root)
-  window.addEventListener('resize', reGuide)
-  offs.push(() => window.removeEventListener('resize', reGuide))
+     `resize`: the fonts are renewed, and the guide stripe has to be re-snapped for
+     the new dpr.  On the way down, so before anyone else's `resize` measures. */
+  const rescale = (): void => {
+    if (renewFonts()) deps.fontsRenewed()
+    applyGuideWidth(root)
+  }
+  window.addEventListener('resize', rescale, true)
+  offs.push(() => window.removeEventListener('resize', rescale, true))
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(reclampSidebar)
 
   /* THE BANNER BUTTONS — §7.3 case 8's two and §7.3 case 16's one.  ALL

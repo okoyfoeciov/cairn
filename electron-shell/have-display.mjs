@@ -22,6 +22,9 @@ export const NO_DISPLAY = HAVE_DISPLAY
   ? false
   : 'no DISPLAY or WAYLAND_DISPLAY -- Electron cannot map a window'
 
+/** The environment of a program that shall be on another display than ours, or on none. */
+export const onDisplay = (name) => ({ WAYLAND_DISPLAY: name, DISPLAY: undefined })
+
 /** The switches for an offscreen run that is really drawn at `dpr`.  On Wayland an
  *  offscreen page always draws at 1, because there the scale is a window's and it has
  *  none; so on Linux such a run takes the engine's own platform without a screen.

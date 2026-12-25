@@ -1147,6 +1147,12 @@ export function showAgain(): void {
   else view.requestMeasure()
 }
 
+/** The fonts were renewed.  CodeMirror looks at its lines before the next frame is
+ *  painted and keeps the reading place; by itself it would look 50 ms later. */
+export function remeasure(): void {
+  view?.requestMeasure()
+}
+
 /** §7.3 case 4 / §5.4.2: re-key the caret memo in the same step as the path. */
 function rekeyCursor(from: string, to: string): void {
   const memo = cursors.get(cursorKey(from))
