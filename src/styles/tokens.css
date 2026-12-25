@@ -249,8 +249,8 @@
      round corner and the superellipse corner give DIFFERENT anti-aliased pixel
      coverage at every corner of every tree fill and ring (0/21/71 against
      0/29/79 across a 3px sweep) — 8 pixels per ring were the residual this
-     closes.  Chrome 142 (Cairn's pinned engine) supports `corner-shape` since
-     139, verified with `CSS.supports`. */
+     closes.  Chromium supports `corner-shape` since 139, verified with
+     `CSS.supports`. */
   --tree-corner-shape: superellipse(1.33);
 
   /* ---- spacing scale (4px base) ---------------------------------------- */
@@ -268,8 +268,8 @@
      without anyone having to be right about what it resolves TO.  That matters
      here because two documents were already wrong about exactly that.
 
-     MEASURED in Electron 39.8.3 / Chrome 142 -- the same engine Obsidian ships
-     -- 13px, canvas advance for a 53-char pangram, before this change:
+     MEASURED in Chrome 142, the engine of the Obsidian on this box, at 13px:
+     canvas advance for a 53-char pangram, before this change:
          Cairn's old stack   356.656  == "Inter" exactly
          Obsidian's stack    329.329
          "Inter"             356.656

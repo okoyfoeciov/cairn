@@ -539,8 +539,8 @@ export function mountPreview(pane: HTMLElement, deps: PreviewDeps): PreviewView 
           const v = video as HTMLVideoElement
           if (v.videoWidth !== 0 || v.videoHeight !== 0) return
           // A track with no picture (or one this engine cannot decode, like
-          // HEVC on Linux) plays as audio rather than a black box: Obsidian's
-          // `xv` swap, the same URL in an <audio>.
+          // Theora) plays as audio rather than a black box: Obsidian's `xv`
+          // swap, the same URL in an <audio>.
           const audio = mediaElement('audio', blobUrl)
           audio.addEventListener('error', () => failLater(at, size))
           releaseMedia(video)

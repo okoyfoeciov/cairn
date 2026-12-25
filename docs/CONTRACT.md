@@ -459,7 +459,8 @@ select-all is the New-note path.
 
 **E21 — the Electron window options are Obsidian's own:** `frame: false` +
 `titleBarStyle: 'hidden'` + `trafficLightPosition { x: 19, y: 12 }` (`app-main.mjs`). §5.6's
-`20 / 17.5` was fitted to tao's container-height law and does not apply.
+`20 / 17.5` was fitted to tao's container-height law and does not apply. On Linux three more are
+Cairn's own `[C]`, which keep the window's edge where the page ends (§5.6).
 
 **E22 — neither create gesture prompts.** New note creates `Untitled.md`, opens it and focuses the
 title; New folder opens an inline editor on a fresh tree row (`tree.beginCreate`), and a rename opens
@@ -2599,23 +2600,23 @@ reader are untouched.
   video, the image at the top on no background. Its PDF view is `padding: 0; overflow: hidden`
   (10555). The text, the listing and the banner are `[C]`. `preview.css` declares no custom
   property and animates nothing; it is the last of `CSS_ORDER`'s sheets (§6.3).
-- **Measured in the pinned engine** (Electron 39.8.3 / Chrome 142.0.7444.265, Linux, x11, software
-  decode; macOS not measured). Images: PNG, APNG, JPEG, GIF, WebP, AVIF, BMP, ICO and SVG decode;
-  TIFF and JPEG XL do not (HEIC is unsupported in Chrome per caniuse, not measured). An SVG
+- **Measured in the pinned engine** (Electron 45.8.2 / Chrome 156.0.8078.159, Linux, Wayland, an
+  Intel graphics chip; macOS not measured). Images: PNG, APNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG
+  and JPEG XL decode; TIFF does not (HEIC is unsupported in Chrome per caniuse, not measured). An SVG
   blob decodes only when typed `image/svg+xml`. Media: H.264, AAC and MP3 ship in this build;
   WebM (VP8, VP9, AV1), MP4 (H.264, AV1), MOV (H.264) and MKV (H.264, VP9) play, as do MP3, WAV,
   Ogg Vorbis, Opus, FLAC, M4A (AAC), ADTS AAC and WebA; AVI, WMV, AIFF, CAF, WMA and ALAC fail
-  with error 4. **HEVC, Theora and ProRes decode sound only** (`videoWidth` 0): Chrome decodes HEVC
-  in hardware only and Chromium leaves VA-API off on Linux, so an HEVC phone video plays as audio on
-  Debian (a GPU machine not measured; macOS, where Chrome has a VideoToolbox path, not measured).
-  **`canPlayType` is not a predictor:** it answers `''` for `video/quicktime` and
-  `video/x-matroska` files that play, which is why the preview tries and falls back. **The PDF
+  with error 4. **HEVC plays with its picture where the graphics chip decodes it** (8 and 10 bits, in
+  MP4, MOV and MKV); with `--disable-gpu` it is sound only, because Chromium has no decoder of its own
+  for it. **Theora and ProRes decode sound only** (`videoWidth` 0).
+  **`canPlayType` is not a predictor:** it answers `''` for `video/quicktime` files that play,
+  which is why the preview tries and falls back. **The PDF
   viewer needs a typed blob:** an untyped one shows the raw `%PDF` source; `plugins` need not be set;
   `#toolbar=0` hides the toolbar and the thumbnails. Through the real `preview.ts`: an HEVC MP4
-  swaps to `<audio>`; an AVI renamed `.mkv` and an ALAC `.m4a` get the unsupported banner; a TIFF
-  gets the binary banner (`tiff`, like `heic`, `jxl` and `avi`, maps to no kind and has no sniffed
-  magic); a playing video is paused, unsourced (`networkState` 0) and its blob URL dead after
-  `hide()`. Bytes cost: 100 MiB crosses IPC in about 0.3 s and 250 MiB in about 0.75 s, and repeated
+  stays a `<video>`; a Theora OGV and a ProRes MOV swap to `<audio>`; an AVI renamed `.mkv` and an
+  ALAC `.m4a` get the unsupported banner; a TIFF and a JPEG XL get the binary banner (`tiff`, like
+  `heic`, `jxl` and `avi`, maps to no kind and has no sniffed magic); a playing video is paused, unsourced (`networkState` 0) and its blob URL dead after
+  `hide()`. Bytes cost, measured on Electron 39.8.3: 100 MiB crosses IPC in about 0.3 s and 250 MiB in about 0.75 s, and repeated
   250 MiB reads left the renderer at 954 → 1,104 → 1,290 MiB, which is why nothing is kept.
 - **Shell guards for the PDF frame** (`app-main.mjs`). `will-frame-navigate` refuses a subframe
   navigation to anything but `blob:`, `about:blank` or the viewer's
@@ -2646,7 +2647,7 @@ reader are untouched.
   through the real `ipc.ts`.
 - **Known gaps, recorded rather than hidden** (KNOWN-ISSUES X-16): an `.svg` previewed in an `<img>`
   is an isolated `SVGImage` page, the §0.50 E98 hazard class, unmeasured; HEVC has sound and no
-  picture on Linux; TIFF, HEIC, JPEG XL and AVI get a banner; an open preview never reloads on an
+  picture where no graphics chip decodes it; TIFF, HEIC, JPEG XL and AVI get a banner; an open preview never reloads on an
   outside change; embeds of and links to attachments are out of scope; a vault full of attachments
   can reach the 50,000-node cap sooner; files over 256 MiB get a banner, and text shows only its
   first 1 MiB; a text file is shown in clear; `O_NOFOLLOW` covers only the final path component, for
@@ -2903,11 +2904,9 @@ fetches the clip for it (§0.63 E116, user ruling 2026-12-07).
 - **What E114 stops that the app used:**
   - **The spellchecker's dictionary.** On a fresh profile Chromium downloads it; under E114 the
     download fails at once and is not retried (measured by review on Debian: `dict-fail en-US`
-    22 ms after `dict-begin`, nothing on stderr or the console). One field keeps Chromium's
-    default: the label in the secrets viewer's forms (`src/credential-form.ts`), which gets no
-    squiggles on a profile with no dictionary. Everything else has `spellcheck=false`; the note-title
-    rename and a totp block's label inherit it from the editor around them (measured). A profile that
-    already has a dictionary keeps it; macOS uses the system spellchecker (not measured).
+    22 ms after `dict-begin`, nothing on stderr or the console). Nothing in the app misses it: every
+    field has `spellcheck=false`, and the fields for a secret or a name also have `autocorrect=off`
+    (`src/plain-field.ts`).
 - **The pronunciation clip: user ruling (2026-12-07), §0.63 E116.** ai-service names each clip
   as `https://media.merriam-webster.com/audio/prons/…mp3`. The page's own request to that URL is
   still cancelled here (U8 pins the URL; C22 measures `net::ERR_BLOCKED_BY_CLIENT`), and the badge
@@ -3416,7 +3415,7 @@ a dated record of a ruling that added none.
 | 23 | `copy_text` | `copyText(text: string): Promise<void>` | **shell** (main-process `clipboard`); no allowlist, a 4,096-char sanity cap (§0.46 E94) |
 | 24 | `move_entry` | `moveEntry(path: VaultPath, destParent: VaultPath): Promise<RenameResult>` | JSON; drag-to-move |
 | 25 | `secret_notes` | `secretNotes(): Promise<string[]>` | JSON; `[]` with no vault open, never an error; other commands run while it looks (§8.5) |
-| 26 | `read_text` | `readText(): Promise<string>` | **shell** (main-process `clipboard`); the note/memoir context menu's Paste probe — the renderer is never granted `clipboard-read`, so `navigator.clipboard.readText()` rejects there |
+| 26 | `read_text` | `readText(): Promise<string>` | **shell** (main-process `clipboard`); the note/memoir context menu's Paste probe — the renderer is never granted `clipboard-read`, so `navigator.clipboard.readText()` rejects there; `''` when the clipboard has not answered within 1 s, and the menu then has no Paste |
 | 27 | `copy_image` | `copyImage(dataUrl: string): Promise<void>` | **shell** (main-process `clipboard.write`); a base64 PNG or JPEG data URL, refused when it does not decode or is over 256 MiB (§0.54 E107) |
 | 28 | `read_epub` | `readEpub(path: VaultPath): Promise<ArrayBuffer>` | **raw out**; an EPUB's bytes, no frame; 256 MiB cap, `.epub` paths only (§0.55 E108) |
 | 29 | `import_epub` | `importEpub(parent: VaultPath): Promise<CreateResult \| null>` | **shell** (main-process file picker, then the core's `importEpub`); MOVES the chosen EPUB into `parent`, `null` on cancel (§0.55 E108) |
@@ -3706,8 +3705,11 @@ all; then it refuses like a refused write. When everything is saved and a creden
 sent, it refuses once more and asks *"A credential is not saved."*, with the name of its note and the same
 two buttons. A `SIGTERM` and a shutdown that the system announces take this same way, each time.
 
+**When a program that owns the clipboard has still not answered command 26,** the app ends itself with
+`SIGKILL` after the save, as for a held disk: an orderly exit would wait for that answer.
+
 **On Linux the app holds logind's shutdown lock** (type `delay`), through `powerMonitor`, so the system
-waits some seconds for this handshake. Electron 39.8.3 asks for the lock only when `shutdown` is not the
+waits some seconds for this handshake. Electron asks for the lock only when `shutdown` is not the
 first listener, so an empty `suspend` listener comes first. macOS has no such listener: a shutdown there
 is a quit already, and one that was held back would switch off ⌘Q after *Keep editing* (read in
 Electron's source, not tried).
@@ -4688,6 +4690,16 @@ strip; it is **8px on Linux** (§0.5 E7), where the cluster is Cairn's own. Only
 traffic lights leave the strip, which renders a 74px hole at its left; fullscreen is not in the
 feature list, but ⌃⌘F and the green button still reach it — accepted, §9 E4.
 
+**On Linux three options are added: `transparent: true`, `hasShadow: false` and `roundedCorners:
+false`.** Without them Electron gives a window without a frame a shadow, round corners and a band of
+10 px around it that takes the clicks meant for what lies beside the window; only `transparent` takes
+the band away (measured). Such a window has no background of its own, so a page that crashed would let
+the desktop be seen: `win.contentView` gets the window's colour, `#182028`
+(`electron-shell/crashed-window.test.mjs`).
+
+**macOS makes no full stop of two spaces in the app** (`NSAutomaticPeriodSubstitutionEnabled` is off for
+Cairn alone): with quick keys it put it over another letter, in a note and in a field for a secret.
+
 ### 5.7 The drag region
 
 `.titlebar` carries **`-webkit-app-region: drag`**, and every interactive descendant takes
@@ -4995,6 +5007,7 @@ src/tables.ts            03  the table widget
 src/totp.ts              03  the totp block (§0.46)
 src/secrets.ts           03  secret notes
 src/credential-form.ts   03  the form that writes one credential, for the totp block and secret notes
+src/plain-field.ts       03  the attributes of a field for a secret or a name: the system leaves its text alone
 src/memoir.ts            03  the Memoir tab
 src/conflict-copy.ts     03  the copy of the other version before Keep mine, for a note and for the journal; the reasons on the bars
 src/draft.ts             03  E117: sends the unsaved text to main, spaced by what a send costs
@@ -5040,7 +5053,7 @@ core-ts/tests/*          02  the core's tests, run by node with no build
 electron-shell/app-main.mjs   07  the shell: window, IPC bridge, navigation, frame and download guards (E112)
 electron-shell/harness/*.mjs   07  the test probes, loaded only when a CAIRN_* harness variable asks; index.mjs is the table
 electron-shell/confine.mjs    07  E113's app:// handler, CORS hook and open_vault gate; the loopback rule and the ai-service origins; E114's egress rule and levers; E116's clip route and fetch; E115's gesture check; no electron import
-electron-shell/commands.mjs   07  the shell's own commands that hold a rule (1, 2's gate, 22) and the cairn:invoke handler; no electron import
+electron-shell/commands.mjs   07  the shell's own commands that hold a rule (1, 2's gate, 22, 23, 26, 27, 29) and the cairn:invoke handler; no electron import
 electron-shell/drafts.mjs     07  E117's in-memory hold of unsaved text, the crash-loop count and its dialog; no electron import
 electron-shell/menu.mjs       07  the application menu as data, for both systems (no reload roles); no electron import
 electron-shell/window-args.mjs 07  the window's size and the values main hands the preload; no electron import
@@ -5053,6 +5066,7 @@ electron-shell/app-chrome.css 07  the drag region (§5.7)
 electron-shell/run-probe.mjs  07  one launch of the app for a suite that reads a probe
 electron-shell/cdp-drive.mjs  07  one launch for a suite that drives the page over DevTools
 electron-shell/close-handshake-child.mjs 07 one scenario of §1.6 in a process of its own, for close-handshake.test.mjs
+electron-shell/hidden-desktop.mjs 07 a GNOME session without a screen, for a suite that needs a real window's scale or picture
 electron-shell/have-display.mjs 07 the display predicate (§0.22.2)
 electron-shell/have-inotify.mjs 07 the reason to skip a suite when no inotify instance is free
 electron-shell/*.test.mjs     07  the real-engine suites; `ls electron-shell/*.test.mjs` is the

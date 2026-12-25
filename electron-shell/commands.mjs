@@ -12,7 +12,7 @@ import { toEnvelope } from './native.mjs'
 
 /** A §1.5 condition raised by a SHELL command, in the form `native.mjs`
     recognises, so the page gets the same plain object as from the core. */
-export function vaultError(kind, fields) {
+function vaultError(kind, fields) {
   return new Error('cairn.VaultError:' + JSON.stringify({ kind, ...fields }))
 }
 

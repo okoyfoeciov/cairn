@@ -831,7 +831,7 @@ export function createTree(host: TreeHost): TreeController {
    *
    * Cairn gated the ring on `:focus-visible` instead, and CHROMIUM FLIPS A
    * MOUSE-FOCUSED BOX TO `:focus-visible` ON A BARE SHIFT KEYDOWN — measured in
-   * the pinned Chrome 142 (Alt and Control alone do not).  A person holds Shift
+   * Chrome 142 (Alt and Control alone do not).  A person holds Shift
    * before a shift-click, so the ring appeared on the row they had plain-clicked
    * first, which is the user's report.  A flag this module owns cannot be
    * flipped by the engine's heuristic.

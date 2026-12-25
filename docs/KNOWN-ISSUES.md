@@ -645,8 +645,8 @@ Read that way, the offset dates from the scaffold and affects every platform. Bu
 also left an engine cause open — baseline snapping in Chrome 142 against 150 — and nothing has ruled
 that out.
 
-*Closed by:* a measurement that separates the CSS from the engine, then a fix. Debian is the cleaner
-place to take it: its Obsidian runs Cairn's own pinned Chrome 142 (§0.52 E100).
+*Closed by:* a measurement that separates the CSS from the engine, then a fix. The two apps have
+different engines on Debian too: Obsidian runs Chrome 142 there, Cairn Chrome 156.
 
 ### UI-9 · No ruling omits Obsidian's status bar or its view header 🟡
 
@@ -785,15 +785,15 @@ recorded so nobody mistakes them for regressions:
   scale (the 24.8px line), and the same class as LP-11's tick. Not measured: it needs dpr ≠ 1 and
   the 21-launch method. *Closed by:* that measurement, or showing SVG as text or in a sandboxed
   frame (a `[C]` divergence from Obsidian).
-- **HEVC video has sound and no picture on Linux.** Chrome decodes HEVC in hardware only and
-  Chromium leaves VA-API off on Linux, so an HEVC `.mp4`/`.mov` (a phone's default) reaches
-  `loadedmetadata` with a 0×0 picture and the preview swaps it to `<audio>`, Obsidian's own fallback
-  — measured through the real `preview.ts`. Theora `.ogv` and ProRes `.mov` decode sound only too
-  (measured) and take the same swap. macOS,
-  where Chrome has a VideoToolbox path, is not measured. *Closed by:* nothing in the app; a codec
+- **HEVC video needs a graphics chip that decodes it.** Chromium decodes HEVC in hardware only, on
+  Linux too: an HEVC `.mp4`/`.mov` (a phone's default), 8 or 10 bits, plays with its picture on an
+  Intel chip (measured through the real `preview.ts`). Without the graphics chip it reaches
+  `loadedmetadata` with a 0×0 picture, and the preview swaps it to `<audio>`, Obsidian's own
+  fallback. Theora `.ogv` and ProRes `.mov` decode sound only (measured) and take the same swap.
+  macOS, where Chrome has a VideoToolbox path, is not measured. *Closed by:* nothing in the app; a codec
   the engine cannot decode is the engine's.
-- **TIFF, HEIC, JPEG XL and AVI get a banner, not a picture.** The engine decodes none of them
-  (TIFF, JPEG XL and AVI measured; HEIC unsupported in Chrome per caniuse, not measured). Their
+- **TIFF, HEIC, JPEG XL and AVI get a banner, not a picture.** The engine decodes JPEG XL and none of
+  the others (TIFF, JPEG XL and AVI measured; HEIC unsupported in Chrome per caniuse, not measured). Their
   extensions map to no kind and their magic is not sniffed, so they take the text test, fail it (a
   NUL in the first 8 KiB, or bytes that are not UTF-8) and show the BINARY banner — measured for TIFF, pinned for `tiff`/`heic`/`avi` by
   `tests/frontend/preview.test.mjs`. An AVI renamed `.mkv` and an ALAC `.m4a` get the "format is

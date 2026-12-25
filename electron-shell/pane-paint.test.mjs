@@ -18,8 +18,7 @@
  * THE LAYOUT WAS ALREADY IDENTICAL, WHICH IS WHY THIS IS A PAINT TEST
  * ===========================================================================
  * Measured in both apps at the same sidebar width, on the same engine
- * (Chrome/142.0.7444.265 / Electron 39.8.3 in BOTH — the Debian Obsidian runs
- * the build Cairn pins, so §9's version gap is a macOS fact and not this one):
+ * (Chrome/142.0.7444.265 in BOTH, so this was no difference between two engines):
  *
  *                                    Obsidian    Cairn
  *   bullet content box, rel content    22.5625    22.5625

@@ -249,8 +249,8 @@ export function applyRowH(root: ParentNode = document): void {
  *    `.mod-macos`, :3028), so its width belongs to the ENGINE and the SYSTEM
  *    setting — 15px with classic scroll bars, 0 with overlay ones.  It is
  *    therefore MEASURED, on a throwaway box carrying exactly that declaration.
- *    The same probe was taken on this Mac in both apps: 15 in Obsidian's
- *    Chrome 150, 15 in Cairn's Chrome 142 (and 11 in both under `thin`, which
+ *    The same probe was taken on this Mac in both apps: 15 in Obsidian on
+ *    Chrome 150, 15 in Cairn on Chrome 142 (and 11 in both under `thin`, which
  *    Obsidian does not set).
  *
  * Read at mount and again on every window `focus` (mountChrome): Obsidian's bar
