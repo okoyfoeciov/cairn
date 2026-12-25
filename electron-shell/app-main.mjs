@@ -196,6 +196,8 @@ const vaultGate = createVaultGate({
   envVault: process.env.CAIRN_VAULT,
 })
 
+const systemClipboard = createClipboard({ clipboard, ClipboardItem, nativeImage })
+
 /** The folder of the open vault, where the picker for another one starts. */
 let openRoot = null
 
@@ -213,7 +215,7 @@ const COMMANDS = {
   /** Command 22 (§0.38 E85, §0.62 E115). */
   open_external: createOpenExternal({ shell }),
 
-  ...createClipboard({ clipboard, ClipboardItem, nativeImage }),
+  ...systemClipboard.commands,
 }
 
 /* §0.60 E113: a folder the user did not choose is refused here, before the core
@@ -360,9 +362,9 @@ core.start(
   },
   (code, stuck = false) => {
     harness?.onQuit()
-    /* An orderly exit waits for every thread, and this one may be waiting for a
-       disk that never answers. */
-    if (stuck) process.kill(process.pid, 'SIGKILL')
+    /* An orderly exit waits for every thread, and one of them may be waiting for a
+       disk that never answers, or for the clipboard of a program that does not. */
+    if (stuck || systemClipboard.stillReading()) process.kill(process.pid, 'SIGKILL')
     else app.exit(code)
   },
   prefsPath(),

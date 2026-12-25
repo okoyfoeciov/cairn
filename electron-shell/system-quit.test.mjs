@@ -43,6 +43,13 @@ process.on('SIGUSR2', () => {
 })
 `)
 
+/** A program that owns the clipboard and never hands its text over. */
+const SILENT_CLIPBOARD = join(own, 'silent-clipboard.cjs')
+writeFileSync(SILENT_CLIPBOARD, `
+const { clipboard } = require('electron')
+clipboard.readText = () => { console.error('TEST the clipboard was asked'); return new Promise(() => {}) }
+`)
+
 async function until(what, fn, ms = 8000) {
   const end = Date.now() + ms
   let last
@@ -236,6 +243,20 @@ describe('the system ends the app', { concurrency: 2 }, () => {
       }
       assert.equal(disk(app), DISK, 'precondition: the close was under way')
       assert.equal(await ending(app), 0)
+      assert.equal(disk(app), DISK + 'last words\n')
+    } finally { await app.close() }
+  })
+
+  // The engine's own end waits for that read (measured), and the app that stays keeps
+  // the lock: Cairn could not be started again, and what it holds in memory stays too.
+  test('a clipboard that never answers does not keep the app from ending', { skip: SKIP }, async () => {
+    const app = await start({ args: ['-r', SILENT_CLIPBOARD] })
+    try {
+      assert.deepEqual(await app.evaluate(`window.cairn.invoke('read_text')`), { ok: true, value: '' })
+      assert.match(app.stderr(), /TEST the clipboard was asked/)
+      await type(app, 'last words\n')
+      process.kill(app.pid, 'SIGTERM')
+      assert.equal(await ending(app), 'SIGKILL')
       assert.equal(disk(app), DISK + 'last words\n')
     } finally { await app.close() }
   })

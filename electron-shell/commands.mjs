@@ -62,9 +62,19 @@ export function createImportEpub({ dialog, getWindow, importEpub }) {
 const READ_WAIT_MS = 1_000
 
 /** Commands 23, 26 and 27: the system clipboard.  Each write is awaited, so that a
-    copy that failed never says "Copied". */
+    copy that failed never says "Copied".  `stillReading` is true as long as the
+    engine waits for a text, also after the command has given up. */
 export function createClipboard({ clipboard, ClipboardItem, nativeImage }) {
-  return {
+  let reads = 0
+  const read = async () => {
+    reads++
+    try {
+      return await clipboard.readText()
+    } finally {
+      reads--
+    }
+  }
+  const commands = {
     /** Command 23 (§0.46 E94).  Puts text on the system clipboard.  Not
         `navigator.clipboard`: it rejects while the document has no focus (measured),
         and after a copy that failed the user pastes whatever was there before.
@@ -86,7 +96,7 @@ export function createClipboard({ clipboard, ClipboardItem, nativeImage }) {
       let timer
       const late = new Promise((r) => { timer = setTimeout(r, READ_WAIT_MS, '') })
       try {
-        return await Promise.race([clipboard.readText(), late])
+        return await Promise.race([read(), late])
       } finally {
         clearTimeout(timer)
       }
@@ -117,6 +127,7 @@ export function createClipboard({ clipboard, ClipboardItem, nativeImage }) {
       await clipboard.write([new ClipboardItem({ 'image/png': png })])
     },
   }
+  return { commands, stillReading: () => reads > 0 }
 }
 
 const VAULT_NOT_CHOSEN = 'Cairn only opens a folder you chose in the folder picker or the vault list.'

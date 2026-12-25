@@ -383,7 +383,8 @@ function clipboardOn({ write = async () => {}, read = async () => 'text' } = {})
   const nativeImage = {
     createFromDataURL: (u) => ({ isEmpty: () => u.endsWith(',EMPTY'), toPNG: () => Buffer.from('png of ' + u) }),
   }
-  return { ...createClipboard({ clipboard, ClipboardItem, nativeImage }), written }
+  const { commands, stillReading } = createClipboard({ clipboard, ClipboardItem, nativeImage })
+  return { ...commands, stillReading, written }
 }
 const PNG_URL = 'data:image/png;base64,AAAA'
 
@@ -430,6 +431,24 @@ test('read_text does not wait for ever for a program that never hands its text o
   assert.equal(got, '', 'the menu then opens without Paste')
 })
 
+test('a read that is still out is known, because the engine does not end before it does', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let answer
+  const c = clipboardOn({ read: () => new Promise((r) => { answer = r }) })
+  assert.equal(c.stillReading(), false)
+  const p = c.read_text()
+  t.mock.timers.tick(1000)
+  assert.equal(await p, '')
+  assert.equal(c.stillReading(), true, 'the command has given up, the engine has not')
+  answer('too late')
+  await new Promise(setImmediate)
+  assert.equal(c.stillReading(), false)
+  const failing = clipboardOn({ read: async () => { throw new Error('no clipboard') } })
+  await assert.rejects(failing.read_text(), /no clipboard/)
+  await new Promise(setImmediate)
+  assert.equal(failing.stillReading(), false)
+})
+
 test('E113 app-main — the wiring the unit rules depend on', () => {
   const has = (re, why) => assert.ok(re.test(appMain), why)
   // The handler, the backstop and the hook are installed, and the page is loaded from the scheme.
@@ -445,7 +464,8 @@ test('E113 app-main — the wiring the unit rules depend on', () => {
     'open_vault is not the gated wrapper')
   has(/^ {2}pick_vault: createPickVault\(\{ dialog, getWindow: \(\) => win, vaultGate, openRoot: \(\) => openRoot \}\),$/m, 'pick_vault does not tell the gate what was picked')
   has(/^ {2}import_epub: createImportEpub\(\{ dialog, getWindow: \(\) => win, importEpub: \(file, parent\) => core\.importEpub\(file, parent\) \}\),$/m, 'import_epub is not createImportEpub')
-  has(/^ {2}\.\.\.createClipboard\(\{ clipboard, ClipboardItem, nativeImage \}\),$/m, 'commands 23, 26 and 27 are not createClipboard')
+  has(/^const systemClipboard = createClipboard\(\{ clipboard, ClipboardItem, nativeImage \}\)$/m, 'the clipboard is not createClipboard')
+  has(/^ {2}\.\.\.systemClipboard\.commands,$/m, 'commands 23, 26 and 27 are not its commands')
   has(/if \(event === 'nc:\/\/vault-opened'\) \{\n {6}vaultGate\.noteOpened\(payload\?\.root\)\n {6}openRoot = payload\?\.root \?\? null\n/, 'opened roots are not recorded')
 })
 
