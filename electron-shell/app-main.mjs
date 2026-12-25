@@ -202,6 +202,19 @@ const NEW_LOOKS_OFF = 'TextAreaResizerFixedSize'
 
 const systemClipboard = createClipboard({ clipboard, ClipboardItem, nativeImage })
 
+/** How long the window stays hidden after the page's first frame for the note that
+ *  is reopened: without it the file list would be on screen beside an empty pane.
+ *  A dead disk or a large book takes longer, and then the window comes first. */
+const NOTE_WAIT_MS = 80
+/** Shows the window for the first time; null from then on, and before there is one. */
+let openWindow = null
+let openTimer = null
+const openSoon = () => {
+  // Gate G9 measures in the note's first frame, and needs the focus by then (§0.23.3).
+  if (PIXELTEST) openWindow?.()
+  else openTimer ??= setTimeout(() => openWindow?.(), NOTE_WAIT_MS)
+}
+
 /** The folder of the open vault, where the picker for another one starts. */
 let openRoot = null
 
@@ -212,9 +225,9 @@ const COMMANDS = {
 
   import_epub: createImportEpub({ dialog, getWindow: () => win, importEpub: (file, parent) => core.importEpub(file, parent) }),
 
-  show_main_window: () => {
-    if (win && !win.isDestroyed() && !HEADLESS) win.show()
-  },
+  /** The first note is in the page.  When the limit has shown the window already,
+   *  this must not raise it over what the user has turned to since. */
+  show_main_window: () => openWindow?.(),
 
   /** Command 22 (§0.38 E85, §0.62 E115). */
   open_external: createOpenExternal({ shell }),
@@ -306,7 +319,10 @@ ipcMain.on('cairn:emit', (_e, event, payload) => {
     drafts.put(payload)
     return
   }
-  if (event === 'frontend-ready' && win && !win.isDestroyed() && !HEADLESS) win.showInactive()
+  if (event === 'frontend-ready' && win && !win.isDestroyed() && !HEADLESS) {
+    if (openWindow) openSoon()
+    else win.show() // the page is back after a crash
+  }
   // The first publish waits until the page says it is listening: sent any earlier
   // it reaches nobody, and a window that starts maximized shows the wrong glyph.
   if (event === 'frontend-ready') emitWindowState(true)
@@ -656,7 +672,7 @@ app.whenReady().then(async () => {
      under CAIRN_PIXELTEST: gate G9 asserts the window's own size (§5.11). */
   const startMaximized = !PIXELTEST && !HEADLESS
   if (!HEADLESS) {
-    win.once('ready-to-show', () => {
+    const show = () => {
       if (startMaximized) win.maximize()
       // All three, on GNOME: with the first alone, or the first two, the WM leaves
       // the page without focus (measured).  Live preview then reveals no marker, and
@@ -664,7 +680,13 @@ app.whenReady().then(async () => {
       win.show()
       win.focus()
       win.webContents.focus()
-    })
+    }
+    openWindow = () => {
+      openWindow = null
+      if (!win.isDestroyed()) show()
+    }
+    // Also for a page that ends, or hangs, before it says a word.
+    win.once('ready-to-show', () => (openWindow ? openSoon() : show()))
   }
 
   const probed = { win, headless: HEADLESS, size, startMaximized }

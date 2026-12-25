@@ -193,13 +193,13 @@ export async function importMain({ calls = makeCalls(), returns = {}, document, 
   const g = globalThis
   const saved = {
     document: g.document,
-    requestAnimationFrame: g.requestAnimationFrame,
     __CAIRN_HARNESS__: g.__CAIRN_HARNESS__,
   }
   g.__CAIRN_HARNESS__ = { call }
   g.document = document
   // Inert: §6.1's show-on-first-frame is not under test, and running it would
-  // put an unawaited promise in every test's tail.
+  // put an unawaited promise in every test's tail.  It stays after boot, because
+  // the page asks for the frame with the first note when a vault is applied.
   g.requestAnimationFrame = () => 0
   try {
     // A UNIQUE module URL per boot: ESM caches by specifier, and a second boot
