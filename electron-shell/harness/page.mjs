@@ -18,10 +18,10 @@ export function reportAfter(win, tag, ms, script, { finish } = {}) {
 /** Remembers what the user has copied and gives back the function that restores
  *  it.  The receipt of a copy is the system clipboard, and a probe must not eat
  *  what was there: call this when the probe is armed, and what it returns after
- *  the read, also when the page script failed. */
+ *  the read, also when the page script failed, and wait for it before the exit. */
 export function keepClipboard() {
-  const saved = (() => { try { return clipboard.readText() } catch { return null } })()
-  return () => { try { if (saved !== null) clipboard.writeText(saved) } catch {} }
+  const saved = clipboard.readText().catch(() => null)
+  return async () => { try { const was = await saved; if (was !== null) await clipboard.writeText(was) } catch {} }
 }
 
 /** Page source.  `refBox(src, css, text)` lays `text` out in the font of `src`, in

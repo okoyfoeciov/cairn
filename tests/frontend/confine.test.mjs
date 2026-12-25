@@ -24,7 +24,7 @@ import {
 // own test rather than the whole file.
 import * as confine from '../../electron-shell/confine.mjs'
 import { createServer } from 'node:http'
-import { createInvoke, createOpenExternal, createOpenVault, createPickVault } from '../../electron-shell/commands.mjs'
+import { createClipboard, createImportEpub, createInvoke, createOpenExternal, createOpenVault, createPickVault } from '../../electron-shell/commands.mjs'
 import { SHELL_FILES } from '../../electron-shell/shell-files.mjs'
 import { braceBlock } from './_source.mjs'
 
@@ -298,7 +298,7 @@ function vaultCommands({ dialogResult, gate }) {
     notePicked: (p) => { log.push('picked:' + p); gate.notePicked(p) },
     allows: (p) => gate.allows(p),
   }
-  const pickVault = createPickVault({ dialog, getWindow: () => win, vaultGate })
+  const pickVault = createPickVault({ dialog, getWindow: () => win, vaultGate, openRoot: () => null })
   const openVault = createOpenVault({
     vaultGate,
     openVault: async (args) => { log.push('native:' + JSON.stringify(args)); return { root: args.path } },
@@ -345,6 +345,91 @@ test('U7 E113 pick_vault registers the pick before the renderer sees it; open_va
   }
 })
 
+test('pick_vault and import_epub start where their last pick was, not in Downloads', async () => {
+  const from = []
+  let answer
+  const dialog = { showOpenDialog: async (_w, o) => { from.push(o.defaultPath); return answer } }
+  let root = null
+  const pick = createPickVault({ dialog, getWindow: () => null, vaultGate: { notePicked() {} }, openRoot: () => root })
+  answer = { canceled: true, filePaths: [] }
+  await pick()
+  root = '/home/me/Notes'
+  await pick()
+  answer = { canceled: false, filePaths: ['/mnt/disk/Work'] }
+  await pick()
+  await pick()
+  assert.deepEqual(from.splice(0), [undefined, '/home/me', '/home/me', '/mnt/disk'], 'beside the open vault, then beside the last pick; a cancel changes nothing')
+
+  const imported = []
+  const importEpub = createImportEpub({ dialog, getWindow: () => null, importEpub: async (...a) => { imported.push(a); return 'made' } })
+  answer = { canceled: true, filePaths: [] }
+  assert.equal(await importEpub({ parent: 'Books' }), null)
+  answer = { canceled: false, filePaths: ['/mnt/disk/in/a.epub'] }
+  assert.equal(await importEpub({ parent: 'Books' }), 'made')
+  await importEpub({})
+  assert.deepEqual(from, [undefined, undefined, '/mnt/disk/in'])
+  assert.deepEqual(imported, [['/mnt/disk/in/a.epub', 'Books'], ['/mnt/disk/in/a.epub', '']])
+})
+
+/** Commands 23, 26 and 27 on a clipboard that answers as it is told to. */
+function clipboardOn({ write = async () => {}, read = async () => 'text' } = {}) {
+  const written = []
+  const clipboard = {
+    writeText: (t) => { written.push(t); return write() },
+    write: (items) => { written.push(...items); return write() },
+    readText: () => read(),
+  }
+  class ClipboardItem { constructor(data) { this.data = data } }
+  const nativeImage = {
+    createFromDataURL: (u) => ({ isEmpty: () => u.endsWith(',EMPTY'), toPNG: () => Buffer.from('png of ' + u) }),
+  }
+  return { ...createClipboard({ clipboard, ClipboardItem, nativeImage }), written }
+}
+const PNG_URL = 'data:image/png;base64,AAAA'
+
+test('a copy is answered only when it is done, and one that fails fails the command', async () => {
+  for (const [name, args] of [['copy_text', { text: 'a secret' }], ['copy_image', { data_url: PNG_URL }]]) {
+    let done
+    const slow = clipboardOn({ write: () => new Promise((r) => { done = r }) })
+    let answered = false
+    const p = slow[name](args).then(() => { answered = true })
+    await new Promise(setImmediate)
+    assert.equal(answered, false, name + ' answered before the write was over')
+    done()
+    await p
+    assert.equal(slow.written.length, 1)
+    await assert.rejects(clipboardOn({ write: async () => { throw new Error('no clipboard') } })[name](args), /no clipboard/, name)
+  }
+})
+
+test('copy_image writes the decoded picture as one PNG, and refuses what it cannot decode', async () => {
+  const c = clipboardOn()
+  await c.copy_image({ data_url: PNG_URL })
+  const [item] = c.written
+  assert.deepEqual(Object.keys(item.data), ['image/png'])
+  assert.equal(item.data['image/png'].type, 'image/png')
+  assert.equal(await item.data['image/png'].text(), 'png of ' + PNG_URL)
+  for (const data_url of ['data:image/png;base64,EMPTY', 'data:image/gif;base64,AAAA', 7]) {
+    await assert.rejects(c.copy_image({ data_url }), /invalidPath/)
+  }
+  for (const text of ['', undefined, 'x'.repeat(4097)]) await assert.rejects(c.copy_text({ text }), /invalidPath/)
+  assert.equal(c.written.length, 1, 'a refused copy reached the clipboard')
+})
+
+test('read_text does not wait for ever for a program that never hands its text over', async (t) => {
+  assert.equal(await clipboardOn().read_text(), 'text')
+  await assert.rejects(clipboardOn({ read: async () => { throw new Error('no clipboard') } }).read_text(), /no clipboard/)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let got
+  const p = clipboardOn({ read: () => new Promise(() => {}) }).read_text().then((x) => { got = x })
+  t.mock.timers.tick(999)
+  await new Promise(setImmediate)
+  assert.equal(got, undefined)
+  t.mock.timers.tick(1)
+  await p
+  assert.equal(got, '', 'the menu then opens without Paste')
+})
+
 test('E113 app-main — the wiring the unit rules depend on', () => {
   const has = (re, why) => assert.ok(re.test(appMain), why)
   // The handler, the backstop and the hook are installed, and the page is loaded from the scheme.
@@ -358,8 +443,10 @@ test('E113 app-main — the wiring the unit rules depend on', () => {
   // Every renderer open goes through the gate, and every open the core reports is recorded.
   has(/^COMMANDS\.open_vault = createOpenVault\(\{\n  vaultGate,\n  openVault: COMMANDS\.open_vault,\n  beforeOpen: \(\) => harness\?\.beforeOpenVault\(win\),\n\}\)$/m,
     'open_vault is not the gated wrapper')
-  has(/^ {2}pick_vault: createPickVault\(\{ dialog, getWindow: \(\) => win, vaultGate \}\),$/m, 'pick_vault does not tell the gate what was picked')
-  has(/if \(event === 'nc:\/\/vault-opened'\) vaultGate\.noteOpened\(payload\?\.root\)/, 'opened roots are not recorded')
+  has(/^ {2}pick_vault: createPickVault\(\{ dialog, getWindow: \(\) => win, vaultGate, openRoot: \(\) => openRoot \}\),$/m, 'pick_vault does not tell the gate what was picked')
+  has(/^ {2}import_epub: createImportEpub\(\{ dialog, getWindow: \(\) => win, importEpub: \(file, parent\) => core\.importEpub\(file, parent\) \}\),$/m, 'import_epub is not createImportEpub')
+  has(/^ {2}\.\.\.createClipboard\(\{ clipboard, ClipboardItem, nativeImage \}\),$/m, 'commands 23, 26 and 27 are not createClipboard')
+  has(/if \(event === 'nc:\/\/vault-opened'\) \{\n {6}vaultGate\.noteOpened\(payload\?\.root\)\n {6}openRoot = payload\?\.root \?\? null\n/, 'opened roots are not recorded')
 })
 
 /* K-4: §0.60 holds only while the window keeps these. The page cannot see the

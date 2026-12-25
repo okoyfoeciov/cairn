@@ -6,6 +6,7 @@
  * so tests/frontend/confine.test.mjs runs every rule here under plain node.
  * Make each command ONCE: "shown once" is remembered in the function returned.
  */
+import { dirname } from 'node:path'
 import { hasUserActivation } from './confine.mjs'
 import { toEnvelope } from './native.mjs'
 
@@ -15,18 +16,106 @@ export function vaultError(kind, fields) {
   return new Error('cairn.VaultError:' + JSON.stringify({ kind, ...fields }))
 }
 
+/** Electron opens a dialog that names no folder in Downloads, every time. */
+const startIn = (folder) => (folder ? { defaultPath: folder } : {})
+
 /** Command 1. §6.2's security property, kept: the dialog is opened by the
     MAIN process, never by the renderer, and no `dialog:*` capability is
     granted to the page. */
-export function createPickVault({ dialog, getWindow, vaultGate }) {
+export function createPickVault({ dialog, getWindow, vaultGate, openRoot }) {
+  let folder = null
   return async () => {
+    const root = openRoot()
     const r = await dialog.showOpenDialog(getWindow(), {
       title: 'Open folder as vault',
       properties: ['openDirectory', 'createDirectory'],
+      ...startIn(folder ?? (root && dirname(root))),
     })
     if (r.canceled || r.filePaths.length === 0) return null
+    folder = dirname(r.filePaths[0])
     vaultGate.notePicked(r.filePaths[0])   // §0.60 E113: registered BEFORE the renderer sees it
     return r.filePaths[0]
+  }
+}
+
+/** Command 29 (§0.55 E108).  The picker is the main process's for command 1's
+    reason: the page never names a path outside the vault, so a file gets in only
+    through a dialog the USER answers.  The core then MOVES the chosen EPUB into
+    `parent`, the folder the menu was opened on, '' for the vault itself. */
+export function createImportEpub({ dialog, getWindow, importEpub }) {
+  let folder = null
+  return async ({ parent }) => {
+    const r = await dialog.showOpenDialog(getWindow(), {
+      title: 'Import an EPUB file',
+      properties: ['openFile'],
+      filters: [{ name: 'EPUB books', extensions: ['epub', 'EPUB'] }],
+      ...startIn(folder),
+    })
+    if (r.canceled || r.filePaths.length === 0) return null
+    folder = dirname(r.filePaths[0])
+    return importEpub(r.filePaths[0], parent ?? '')
+  }
+}
+
+/** A program that owns the clipboard and does not answer must not keep a menu
+    from opening. */
+const READ_WAIT_MS = 1_000
+
+/** Commands 23, 26 and 27: the system clipboard.  Each write is awaited, so that a
+    copy that failed never says "Copied". */
+export function createClipboard({ clipboard, ClipboardItem, nativeImage }) {
+  return {
+    /** Command 23 (§0.46 E94).  Puts text on the system clipboard.  Not
+        `navigator.clipboard`: it rejects while the document has no focus (measured),
+        and after a copy that failed the user pastes whatever was there before.
+        The cap is a sanity bound on what the page may send, not a security rule:
+        nothing is launched with this text. */
+    async copy_text(args) {
+      const text = typeof args.text === 'string' ? args.text : ''
+      if (!text) throw vaultError('invalidPath', { path: '', reason: 'Nothing to copy.' })
+      if (text.length > 4096) {
+        throw vaultError('invalidPath', { path: '', reason: 'Refusing to copy more than 4096 characters.' })
+      }
+      await clipboard.writeText(text)
+    },
+
+    /** Command 26.  Reads text from the system clipboard, here beside the write.
+        No cap: this is what the user copied, and a shortened paste would lose data.
+        Anything that is not text reads as `''`, which hides the Paste row. */
+    async read_text() {
+      let timer
+      const late = new Promise((r) => { timer = setTimeout(r, READ_WAIT_MS, '') })
+      try {
+        return await Promise.race([clipboard.readText(), late])
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+
+    /** Command 27 (§0.54 E107).  Puts an image on the system clipboard, for the note
+        viewer's Copy image; the page cannot, for command 23's reason.
+
+        PNG and JPEG only.  `nativeImage` turns GIF, WEBP, BMP and SVG into an empty
+        image (measured), so the page redraws those as PNG first.  It trusts the
+        URL's label, so an image that comes out empty is refused here, and the page
+        then redraws that one too.  The cap is far above what a note can carry: a
+        note is at most 8 MiB, and a PNG redraw of a 24 MP photo is about 57 MiB
+        (measured). */
+    async copy_image(args) {
+      const url = typeof args.data_url === 'string' ? args.data_url : ''
+      if (!/^data:image\/(?:png|jpeg);base64,/.test(url)) {
+        throw vaultError('invalidPath', { path: '', reason: 'Only a PNG or JPEG data URL can be copied as an image.' })
+      }
+      if (url.length > 256 * 1024 * 1024) {
+        throw vaultError('invalidPath', { path: '', reason: 'Refusing to copy an image over 256 MiB.' })
+      }
+      const image = nativeImage.createFromDataURL(url)
+      if (image.isEmpty()) {
+        throw vaultError('invalidPath', { path: '', reason: 'The image could not be decoded.' })
+      }
+      const png = new Blob([image.toPNG()], { type: 'image/png' })
+      await clipboard.write([new ClipboardItem({ 'image/png': png })])
+    },
   }
 }
 

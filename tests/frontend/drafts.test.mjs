@@ -161,13 +161,13 @@ test('three crashes inside a minute stop the reloads; three spread out do not', 
 })
 
 /** Answers the crash dialog, one answer per time it is shown. */
-async function askWith(drafts, answers) {
+async function askWith(drafts, answers, copyResult = async () => {}) {
   const boxes = []
   const copied = []
   const pick = await askAfterCrashLoop({
     held: () => drafts,
     ask: async (o) => { boxes.push(o); return { response: o.buttons.indexOf(answers.shift()) } },
-    copy: (t) => copied.push(t),
+    copy: (t) => { copied.push(t); return copyResult() },
   })
   return { pick, boxes, copied }
 }
@@ -179,6 +179,21 @@ test('the crash dialog can hand over the unsaved text before quitting', async ()
   assert.equal(boxes.length, 2, 'copying does not answer the question')
   assert.match(boxes[1].detail, /[Pp]aste it/, 'the copy dies with the app on some desktops, so it says to paste first')
   assert.equal(boxes[0].buttons[boxes[0].cancelId], 'Try again', 'Escape never discards')
+})
+
+test('a copy that fails or never ends is not called copied, and the dialog comes back', async (t) => {
+  for (const [how, copyResult] of [
+    ['fails', async () => { throw new Error('no clipboard') }],
+    ['throws', () => { throw new Error('no clipboard') }],
+    ['never ends', () => { setImmediate(() => t.mock.timers.tick(2000)); return new Promise(() => {}) }],
+  ]) {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { pick, boxes } = await askWith([draft({ text: 'one' })], ['Copy unsaved text', 'Quit'], copyResult)
+    t.mock.timers.reset()
+    assert.equal(pick, 'quit', how)
+    assert.equal(boxes.length, 2, how)
+    assert.equal(boxes[1].detail, boxes[0].detail, `${how}: the text is only here, so it must still say so`)
+  }
 })
 
 test('with nothing unsaved the dialog offers no copy', async () => {

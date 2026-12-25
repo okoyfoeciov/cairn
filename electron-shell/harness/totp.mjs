@@ -72,13 +72,13 @@ export function beforeLoad({ win }) {
       }
     })()
   `, {
-    finish(out) {
+    async finish(out) {
       /* THE RECEIPT FOR COMMAND 23, and it has to be read HERE: the renderer
          cannot read the clipboard back (that needs a permission it is never
          granted), so a probe that only checked the button said "Copied" would
          be checking the label and not the copy. */
-      out.clipboard = clipboard.readText()
-      putBack()
+      out.clipboard = await clipboard.readText()
+      await putBack()
     },
   })
 }

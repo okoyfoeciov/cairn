@@ -15,13 +15,13 @@
  * harness/index.mjs lists the variables that start a test probe.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, session, shell } from 'electron'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createInvoke, createOpenExternal, createOpenVault, createPickVault, vaultError } from './commands.mjs'
+import { createClipboard, createImportEpub, createInvoke, createOpenExternal, createOpenVault, createPickVault } from './commands.mjs'
 import { menuTemplate } from './menu.mjs'
 import { loadCore, coreCommands } from './native.mjs'
 import {
@@ -196,24 +196,15 @@ const vaultGate = createVaultGate({
   envVault: process.env.CAIRN_VAULT,
 })
 
+/** The folder of the open vault, where the picker for another one starts. */
+let openRoot = null
+
 const COMMANDS = {
   ...coreCommands(core),
 
-  pick_vault: createPickVault({ dialog, getWindow: () => win, vaultGate }),
+  pick_vault: createPickVault({ dialog, getWindow: () => win, vaultGate, openRoot: () => openRoot }),
 
-  /** Command 29 (§0.55 E108).  The picker is the main process's for command 1's
-      reason: the page never names a path outside the vault, so a file gets in only
-      through a dialog the USER answers.  The core then MOVES the chosen EPUB into
-      `parent`, the folder the menu was opened on, '' for the vault itself. */
-  async import_epub({ parent }) {
-    const r = await dialog.showOpenDialog(win, {
-      title: 'Import an EPUB file',
-      properties: ['openFile'],
-      filters: [{ name: 'EPUB books', extensions: ['epub', 'EPUB'] }],
-    })
-    if (r.canceled || r.filePaths.length === 0) return null
-    return core.importEpub(r.filePaths[0], parent ?? '')
-  },
+  import_epub: createImportEpub({ dialog, getWindow: () => win, importEpub: (file, parent) => core.importEpub(file, parent) }),
 
   show_main_window: () => {
     if (win && !win.isDestroyed() && !HEADLESS) win.show()
@@ -222,48 +213,7 @@ const COMMANDS = {
   /** Command 22 (§0.38 E85, §0.62 E115). */
   open_external: createOpenExternal({ shell }),
 
-  /** Command 23 (§0.46 E94).  Puts text on the system clipboard.  Not
-      `navigator.clipboard`: it rejects while the document has no focus (measured),
-      and after a copy that failed the user pastes whatever was there before.
-      The cap is a sanity bound on what the page may send, not a security rule:
-      nothing is launched with this text. */
-  copy_text: async (args) => {
-    const text = typeof args.text === 'string' ? args.text : ''
-    if (!text) throw vaultError('invalidPath', { path: '', reason: 'Nothing to copy.' })
-    if (text.length > 4096) {
-      throw vaultError('invalidPath', { path: '', reason: 'Refusing to copy more than 4096 characters.' })
-    }
-    clipboard.writeText(text)
-  },
-
-  /** Command 26.  Reads text from the system clipboard, here beside the write.
-      No cap: this is what the user copied, and a shortened paste would lose data.
-      Anything that is not text reads as `''`, which hides the Paste row. */
-  read_text: async () => clipboard.readText(),
-
-  /** Command 27 (§0.54 E107).  Puts an image on the system clipboard, for the note
-      viewer's Copy image; the page cannot, for command 23's reason.
-
-      PNG and JPEG only.  `nativeImage` turns GIF, WEBP, BMP and SVG into an empty
-      image (measured), so the page redraws those as PNG first.  It trusts the
-      URL's label, so an image that comes out empty is refused here, and the page
-      then redraws that one too.  The cap is far above what a note can carry: a
-      note is at most 8 MiB, and a PNG redraw of a 24 MP photo is about 57 MiB
-      (measured). */
-  copy_image: async (args) => {
-    const url = typeof args.data_url === 'string' ? args.data_url : ''
-    if (!/^data:image\/(?:png|jpeg);base64,/.test(url)) {
-      throw vaultError('invalidPath', { path: '', reason: 'Only a PNG or JPEG data URL can be copied as an image.' })
-    }
-    if (url.length > 256 * 1024 * 1024) {
-      throw vaultError('invalidPath', { path: '', reason: 'Refusing to copy an image over 256 MiB.' })
-    }
-    const image = nativeImage.createFromDataURL(url)
-    if (image.isEmpty()) {
-      throw vaultError('invalidPath', { path: '', reason: 'The image could not be decoded.' })
-    }
-    clipboard.writeImage(image)
-  },
+  ...createClipboard({ clipboard, ClipboardItem, nativeImage }),
 }
 
 /* §0.60 E113: a folder the user did not choose is refused here, before the core
@@ -402,7 +352,10 @@ const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
 core.start(
   (event, payload) => {
     // §0.60 E113: every root the core opened in this process stays openable.
-    if (event === 'nc://vault-opened') vaultGate.noteOpened(payload?.root)
+    if (event === 'nc://vault-opened') {
+      vaultGate.noteOpened(payload?.root)
+      openRoot = payload?.root ?? null
+    }
     send(event, payload)
   },
   (code, stuck = false) => {

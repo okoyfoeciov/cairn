@@ -217,9 +217,9 @@ export function beforeLoad({ win }) {
       }
     })()
   `, {
-    finish(out) {
-      out.clipboard = clipboard.readText()
-      putBack()
+    async finish(out) {
+      out.clipboard = await clipboard.readText()
+      await putBack()
     },
   })
 }

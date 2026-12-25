@@ -10,8 +10,9 @@ let copied = null
 globalThis.__electron = {
   app: { exit: (code) => calls.push('exit ' + code) },
   clipboard: {
-    readText: () => { if (copied === null) throw new Error('no clipboard here'); return copied },
-    writeText: (t) => { copied = t; calls.push('copy ' + t) },
+    readText: async () => { if (copied === null) throw new Error('no clipboard here'); return copied },
+    // Done only a moment later, so a restore that nobody waited for comes after the print.
+    writeText: async (t) => { await null; await null; copied = t; calls.push('copy ' + t) },
   },
 }
 registerHooks({
@@ -54,16 +55,16 @@ for (const [how, answer, rest] of [
     const putBack = keepClipboard()
     copied = 'the probe\'s'
     const got = await report(t, answer, {
-      finish(out) { out.clipboard = copied; putBack() },
+      async finish(out) { out.clipboard = copied; await putBack() },
     })
     assert.deepEqual(got, ['run the script', 'copy the user\'s', `TAG {${rest},"clipboard":"the probe's"}`, 'exit 0'])
   })
 }
 
-test('a clipboard that cannot be read is left alone', () => {
+test('a clipboard that cannot be read is left alone', async () => {
   const putBack = keepClipboard()
   copied = 'something newer'
-  putBack()
+  await putBack()
   assert.deepEqual(calls, [])
 })
 

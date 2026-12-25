@@ -164,6 +164,24 @@ export function createCrashLoop({ limit = 3, windowMs = 60_000 } = {}) {
   }
 }
 
+/** How long a clipboard may take before the copy counts as failed. */
+const COPY_WAIT_MS = 2_000
+
+/** Whether `copy(text)` said within that time that it is done. */
+async function copyDone(copy, text) {
+  let timer
+  try {
+    return await Promise.race([
+      Promise.resolve(copy(text)).then(() => true),
+      new Promise((r) => { timer = setTimeout(r, COPY_WAIT_MS, false) }),
+    ])
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** The page has died three times in a minute, so reloading it again would only
  *  spin. The user decides, and can take the unsaved text along. */
 export async function askAfterCrashLoop({ held, ask, copy }) {
@@ -186,8 +204,7 @@ export async function askAfterCrashLoop({ held, ask, copy }) {
     })
     const pick = buttons[response]
     if (pick === 'Copy unsaved text') {
-      copy(drafts.map((d) => d.text).join('\n\n'))
-      copied = true
+      copied = await copyDone(copy, drafts.map((d) => d.text).join('\n\n'))
       continue
     }
     return pick === 'Quit' ? 'quit' : 'retry'

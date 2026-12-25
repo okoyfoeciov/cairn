@@ -211,7 +211,7 @@ test('F60: the totp/secrets probes give the clipboard back', () => {
     const src = readFileSync(join(SHELL, 'harness', f), 'utf8')
     // harness-page.test.mjs runs both halves.
     assert.match(src, /^  const putBack = keepClipboard\(\)$/m, `${f} takes no snapshot when it is armed`)
-    assert.match(src, /clipboard\.readText\(\)\n\s*putBack\(\)/, `${f} does not put it back after the read`)
+    assert.match(src, /await clipboard\.readText\(\)\n\s*await putBack\(\)/, `${f} does not put it back after the read`)
   }
 })
 
