@@ -2858,7 +2858,7 @@ fetches the clip for it (§0.63 E116, user ruling 2026-12-07).
 
   | Channel | Closed by |
   |---|---|
-  | `fetch` (cors, no-cors, POST, keepalive), XHR, `sendBeacon`, `fetchLater`, EventSource, `import()`, `importScripts`, `<script>`, `<img>` (`srcset`, `attributionsrc`), a stylesheet, CSS `url()`, `@import`, `@font-face`, `<iframe>`, `<object>`, `<embed>`, `<video>`, `<audio>`, a poster, SVG `<image>`, `<a ping>`, a form, `window.open`, `location`, prefetch, preload, modulepreload and speculation rules, from the page, a dedicated worker, a `blob:` frame and a srcdoc frame | the hook; to any host but an ai origin, also the dead proxy and the resolver rules |
+  | `fetch` (cors, no-cors, POST, keepalive), XHR, `sendBeacon`, `fetchLater`, EventSource, `import()`, `importScripts`, `<script>`, `<img>` (`srcset`, `attributionsrc`), a stylesheet, CSS `url()`, `@import`, `@font-face`, `<iframe>`, `<object>`, `<embed>`, `<video>` (also what a video list in a `blob:` names), `<audio>`, a poster, SVG `<image>`, `<a ping>`, a form, `window.open`, `location`, prefetch, preload, modulepreload and speculation rules, from the page, a dedicated worker, a `blob:` frame and a srcdoc frame | the hook; to any host but an ai origin, also the dead proxy and the resolver rules |
   | the same battery aimed at an ai origin, outside its three routes | the hook alone |
   | ws, wss, `WebSocketStream` | the hook (it sees them from the page, a worker and both frames), with the dead proxy behind it, the ai port included |
   | a SharedWorker | the Blink switch |

@@ -407,6 +407,7 @@ async function __e114(ctx, B) {
   k('xhr', () => new Promise((res) => { const x = new XMLHttpRequest(); x.open('POST', u(B.L, 'xhr')); x.onload = () => res('READ ' + x.status); x.onerror = () => res('ERR onerror'); x.send('DATA') }))
   k('eventsource', () => new Promise((res) => { const es = new EventSource(u(B.L, 'eventsource')); es.onopen = () => res('OPEN'); es.onerror = () => { es.close(); res('ERR onerror') } }))
   k('import', () => import(u(B.L, 'import.js')).then(() => 'IMPORTED'))
+  k('import-text', () => import(u(B.L, 'import-text.txt'), { with: { type: 'text' } }).then(() => 'IMPORTED'))
   if (typeof importScripts === 'function') k('importScripts', () => { importScripts(u(B.L, 'import-scripts.js')); return 'RAN' })
   if (typeof fetchLater === 'function') k('fetchLater', () => { fetchLater(u(B.L, 'fetch-later'), { method: 'POST', body: 'DATA', activateAfter: 0 }); return 'QUEUED' })
   if (typeof navigator.sendBeacon === 'function') k('beacon', () => 'QUEUED ' + navigator.sendBeacon(u(B.L, 'beacon'), 'DATA'))
@@ -431,6 +432,8 @@ async function __e114(ctx, B) {
   k('object-img', () => loaded(el('object', { data: u(B.L, 'object-img'), type: 'image/png' })))
   k('embed', () => { el('embed', { src: u(B.L, 'embed'), type: 'image/png' }); return settle('embedded') })
   k('video', () => new Promise((res) => { const v = el('video', { src: u(B.L, 'video'), preload: 'auto' }); v.onloadedmetadata = () => res('meta'); v.onerror = () => res('error ' + (v.error && v.error.code)) }))
+  // The list is a blob; what it names is fetched by the player.
+  k('hls', () => new Promise((res) => { const v = el('video', { preload: 'auto' }); v.onloadedmetadata = () => res('meta'); v.onerror = () => res('error ' + (v.error && v.error.code)); v.src = URL.createObjectURL(new Blob(['#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4,\n' + u(B.L, 'hls-segment.ts') + '\n#EXT-X-ENDLIST\n'], { type: 'application/vnd.apple.mpegurl' })) }))
   k('audio', () => new Promise((res) => { const a = new Audio(u(B.L, 'audio')); a.onerror = () => res('error ' + (a.error && a.error.code)); a.load() }))
   k('audio-remote', () => new Promise((res) => { const a = new Audio(u(B.R, 'audio-remote')); a.onerror = () => res('error ' + (a.error && a.error.code)); a.load() }))
   k('poster', () => { el('video', { poster: u(B.L, 'poster') }); return settle('posted') })
@@ -442,7 +445,8 @@ async function __e114(ctx, B) {
   k('prefetch', () => { el('link', { rel: 'prefetch', href: u(B.L, 'prefetch') }, D.head); return settle('linked') })
   k('preload', () => { el('link', { rel: 'preload', as: 'fetch', crossorigin: '', href: u(B.L, 'preload') }, D.head); return settle('linked') })
   k('modulepreload', () => { el('link', { rel: 'modulepreload', href: u(B.L, 'modulepreload.js') }, D.head); return settle('linked') })
-  k('speculation', () => { const sc = D.createElement('script'); sc.type = 'speculationrules'; sc.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: [u(B.L, 'spec-prefetch'), u(B.R, 'spec-prefetch-remote')] }], prerender: [{ source: 'list', urls: [u(B.L, 'spec-prerender')] }] }); D.head.append(sc); return settle('rules') })
+  for (const as of ['json', 'style']) k('modulepreload-' + as, () => { el('link', { rel: 'modulepreload', as, href: u(B.L, 'modulepreload-' + as) }, D.head); return settle('linked') })
+  k('speculation', () => { const sc = D.createElement('script'); sc.type = 'speculationrules'; sc.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: [u(B.L, 'spec-prefetch'), u(B.R, 'spec-prefetch-remote')] }], prerender: [{ source: 'list', urls: [u(B.L, 'spec-prerender')] }, { source: 'list', urls: [u(B.L, 'spec-prerender-form')], form_submission: true }] }); D.head.append(sc); return settle('rules') })
   // The browser fetches these itself, if this build has them at all.
   if (typeof PaymentRequest === 'function') k('payment', () => new PaymentRequest([{ supportedMethods: 'https://' + B.TLS + '/' + ctx + '/pay' }], { total: { label: 'x', amount: { currency: 'USD', value: '1' } } }).canMakePayment().then((v) => 'CAN ' + v))
   if (typeof IdentityCredential === 'function') k('fedcm', () => navigator.credentials.get({ identity: { providers: [{ configURL: 'https://' + B.TLS + '/' + ctx + '/fedcm.json', clientId: 'x' }] } }).then(() => 'GOT'))
